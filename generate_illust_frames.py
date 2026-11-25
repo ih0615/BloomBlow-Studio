@@ -1,0 +1,1185 @@
+"""Illustration generation, derived expression/fighting-pose cutout, ref extraction, and .bbpack assembly."""
+
+import io
+import json
+import os
+import re
+import shutil
+import time
+import urllib.request
+import uuid
+import zipfile
+
+import cv2
+import numpy as np
+from PIL import Image
+
+import generate_motion_frames as gmf
+
+DERIVED_SLOTS = [
+    ("fighting_pose", "파이팅 스탠딩", "fighting", "fighting_pose, fighting stance, facing right, looking ahead, focused gaze"),
+    ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
+    ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
+    ("03_angry", "03 진지(분노)", "expr", "serious focused expression, slightly furrowed brows, sharp gaze, closed mouth"),
+    ("04_cheer", "04 쾌활(우세)", "expr", "cheerful bright smile, confident happy gaze, slightly open smile"),
+    ("05_flat", "05 무표정(중립)", "expr", "cool stoic expressionless face, calm gaze, relaxed closed mouth"),
+    ("06_pinch", "06 위기(핀치)", "expr", "worried strained expression, slightly furrowed brows, sweat drop, parted lips"),
+    ("07_hit", "07 피격(다운)", "expr", "(closed eyes:1.25), subtle grimace, furrowed brows, tense expression, slight frown"),
+    ("08_joy", "08 환희(KO승)", "expr", "closed eyes, soft happy smile, relieved confident expression, light blush"),
+]
+
+_BOILERPLATE_TAGS = {
+    "bloomblow_illust", "bloomblow_motion", "1girl", "solo", "female boxer",
+    "fullbody_standing", "full body", "standing", "fighting_pose", "fighting stance",
+    "looking at viewer", "looking ahead", "focused gaze", "facing right", "facing left",
+    "simple background", "white background",
+}
+
+_LOWER_AND_HAND_KEYS = (
+    "shorts", "skirt", "pants", "trousers", "jeans", "leggings", "tights",
+    "pantyhose", "stockings", "thighhighs", "socks", "kneehighs", "trunks", "spats",
+    "waistband", "boots", "shoes", "sneakers", "heels", "sandals", "footwear",
+    "laces", "shoelace", "gloves", "legs", "thighs", "ankles", "feet",
+    "fullbody", "full body", "standing",
+)
+
+SEED_MOTION_IDS = (
+    "idle", "step", "back", "sway", "ducking", "guard_low", "guard_high",
+    "jab", "straight", "body", "hook", "right_upper", "hit_small",
+    "hit_hook_small", "hit_bit", "hit_hook_big", "hit_body", "goesdown",
+    "backfall", "getup", "canvas_rise", "lose", "win", "down_appeal",
+)
+
+BBPACK_ARCHETYPES = {
+    "balance": (
+        {"Toughness": 60, "Stamina": 60, "Power": 60, "Speed": 60, "Technic": 60, "Defense": 60, "Spirit": 60, "Sense": 60},
+        {"Jab": 60, "Straight": 60, "Body": 60, "Hook": 60, "Uppercut": 60, "Guard": 60, "Footwork": 60, "Slip": 60, "Counter": 60},
+    ),
+    "speed": (
+        {"Toughness": 48, "Stamina": 66, "Power": 50, "Speed": 82, "Technic": 64, "Defense": 56, "Spirit": 54, "Sense": 60},
+        {"Jab": 80, "Straight": 62, "Body": 50, "Hook": 52, "Uppercut": 44, "Guard": 52, "Footwork": 82, "Slip": 64, "Counter": 54},
+    ),
+    "power": (
+        {"Toughness": 66, "Stamina": 56, "Power": 84, "Speed": 50, "Technic": 52, "Defense": 54, "Spirit": 68, "Sense": 50},
+        {"Jab": 48, "Straight": 74, "Body": 62, "Hook": 80, "Uppercut": 74, "Guard": 56, "Footwork": 42, "Slip": 46, "Counter": 58},
+    ),
+    "technic": (
+        {"Toughness": 52, "Stamina": 60, "Power": 54, "Speed": 62, "Technic": 84, "Defense": 70, "Spirit": 50, "Sense": 48},
+        {"Jab": 74, "Straight": 70, "Body": 66, "Hook": 60, "Uppercut": 52, "Guard": 72, "Footwork": 60, "Slip": 46, "Counter": 40},
+    ),
+    "tough": (
+        {"Toughness": 84, "Stamina": 76, "Power": 60, "Speed": 44, "Technic": 48, "Defense": 52, "Spirit": 72, "Sense": 44},
+        {"Jab": 50, "Straight": 60, "Body": 78, "Hook": 66, "Uppercut": 60, "Guard": 74, "Footwork": 40, "Slip": 38, "Counter": 74},
+    ),
+    "counter": (
+        {"Toughness": 50, "Stamina": 58, "Power": 62, "Speed": 64, "Technic": 66, "Defense": 66, "Spirit": 42, "Sense": 72},
+        {"Jab": 56, "Straight": 68, "Body": 48, "Hook": 62, "Uppercut": 56, "Guard": 50, "Footwork": 58, "Slip": 76, "Counter": 66},
+    ),
+}
+
+SEED_DEFAULT_COLORS = {
+    "1": "#252630", "2": "#D6A65D", "3": "#F4E8D1", "4": "#D85F45",
+    "5": "#D85F45", "6": "#F4E8D1", "7": "#F4E8D1", "8": "#D85F45",
+    "9": "#D85F45", "10": "#F4E8D1", "11": "#3F9FA8", "12": None,
+}
+
+
+def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True) -> Image.Image:
+    """Flood-fill studio background connected to outer edges; disable cut_bottom for cropped bust portraits."""
+    if im.mode == "RGBA" and np.any(np.asarray(im.getchannel("A")) < 250):
+        return im.copy()
+    rgb = np.asarray(im.convert("RGB"))
+    h, w = rgb.shape[:2]
+    r, g, b = rgb[:, :, 0].astype(np.int16), rgb[:, :, 1].astype(np.int16), rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    lum = rgb.mean(axis=-1)
+    # Bright neutral studio white or faint cool halo; warm pale skin at cropped edges stays safe with cut_bottom=False
+    work = (((mn >= 218) & (mx - mn <= 16)) | ((mn >= 198) & (b >= r - 2) & (b - r <= 42) & (lum >= 220))).astype(np.uint8)
+    ff = np.zeros((h + 2, w + 2), np.uint8)
+    side_h = h if cut_bottom else int(h * 0.48)
+    border_pts = (
+        [(x, 0) for x in range(0, w, 2)]
+        + [(0, y) for y in range(0, side_h, 2)]
+        + [(w - 1, y) for y in range(0, side_h, 2)]
+        + ([(x, h - 1) for x in range(0, w, 2)] if cut_bottom else [])
+    )
+    for sx, sy in border_pts:
+        if work[sy, sx] == 1:
+            cv2.floodFill(work, ff, (sx, sy), 2)
+    ext = work == 2
+    rgba = np.dstack([rgb, np.where(ext, 0, 255).astype(np.uint8)])
+    return Image.fromarray(rgba, mode="RGBA")
+
+
+def project_illust_dirs(base_dir: str) -> dict[str, str]:
+    """Return canonical `<base>/illust/{standing,fighting_pose,expressions}` subfolders."""
+    illust_root = os.path.join(base_dir, "illust")
+    return {
+        "root": illust_root,
+        "standing": os.path.join(illust_root, "standing"),
+        "fighting": os.path.join(illust_root, "fighting_pose"),
+        "expressions": os.path.join(illust_root, "expressions"),
+    }
+
+
+def resolve_standing_dir(project_dir: str) -> str:
+    norm = os.path.normpath(project_dir)
+    if os.path.basename(norm).lower() == "standing" and os.path.basename(os.path.dirname(norm)).lower() == "illust":
+        return norm
+    return project_illust_dirs(project_dir)["standing"]
+
+
+def find_derived_file(base_dir: str, sid: str, filename: str = "") -> str:
+    """Resolve derived/expression asset in `illust/...`, falling back to legacy `derived/` if present."""
+    fn = filename or f"{sid}.png"
+    dirs = project_illust_dirs(base_dir)
+    target_dir = dirs["fighting"] if sid.startswith("fighting_pose") else dirs["expressions"]
+    p_new = os.path.join(target_dir, fn)
+    p_old = os.path.join(base_dir, "derived", fn)
+    return p_new if (os.path.exists(p_new) or not os.path.exists(p_old)) else p_old
+
+
+def assemble_expressions_sheet(derived_dir: str) -> str | None:
+    """Pack up to 8 bust expression PNGs into a 1536x1024 (4x2) transparent RGBA sheet."""
+    expr_slots = [s for s in DERIVED_SLOTS if s[2] == "expr"]
+    if not any(os.path.exists(os.path.join(derived_dir, f"{sid}.png")) for sid, _, _, _ in expr_slots):
+        return None
+    sheet = Image.new("RGBA", (1536, 1024), (0, 0, 0, 0))
+    cell_w, cell_h = 384, 512
+    for i, (sid, _, _, _) in enumerate(expr_slots):
+        p = os.path.join(derived_dir, f"{sid}.png")
+        if not os.path.exists(p):
+            continue
+        with Image.open(p) as im:
+            cut = cutout_solid_bg(im, cut_bottom=False)
+        bbox = cut.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox()
+        if bbox:
+            cut = cut.crop(bbox)
+        scale = (cell_h * 0.94) / float(max(1, cut.height))
+        tw, th = max(1, int(round(cut.width * scale))), max(1, int(round(cut.height * scale)))
+        resized = cut.resize((tw, th), Image.Resampling.LANCZOS)
+        cell = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+        cell.paste(resized, ((cell_w - tw) // 2, 10), resized)
+        sheet.paste(cell, ((i % 4) * cell_w, (i // 4) * cell_h), cell)
+    out_sheet = os.path.join(derived_dir, "expressions_sheet.png")
+    sheet.save(out_sheet, "PNG")
+    return out_sheet
+
+
+def _detect_face_box(rgb_np: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Locate upper-portrait skin bounding box (x0, y0, x1, y1) for 3/4-safe face masking."""
+    h, w = rgb_np.shape[:2]
+    rn, gn, bn = rgb_np[:, :, 0].astype(np.int16), rgb_np[:, :, 1].astype(np.int16), rgb_np[:, :, 2].astype(np.int16)
+    skin = (rn >= 170) & (rn > gn) & (gn >= bn - 5) & ((rn - bn) >= 6) & ((rn - bn) <= 95)
+    y_lo, y_hi = int(h * 0.16), int(h * 0.58)
+    sy, sx = np.where(skin[y_lo:y_hi, :])
+    if len(sx) < 200:
+        return None
+    return (
+        int(np.percentile(sx, 5)),
+        y_lo + int(np.percentile(sy, 5)),
+        int(np.percentile(sx, 95)),
+        y_lo + int(np.percentile(sy, 95)),
+    )
+
+
+def load_expr_alpha(path: str) -> np.ndarray | None:
+    """Return normalized [0, 1] alpha array from an existing RGBA expression PNG, or None if opaque/missing."""
+    if not os.path.isfile(path):
+        return None
+    with Image.open(path) as im_a:
+        if im_a.mode == "RGBA" and np.any(np.asarray(im_a.getchannel("A")) < 250):
+            return np.asarray(im_a.getchannel("A")).astype(np.float32) / 255.0
+    return None
+
+
+def cutout_expr_clean(
+    im: Image.Image,
+    model_path: str | None = None,
+    anchor_alpha: np.ndarray | None = None,
+) -> Image.Image:
+    """Clean bust portrait via BiRefNet_lite + studio-white safety floor, or inherit 01_neutral's alpha silhouette."""
+    if not model_path and anchor_alpha is None:
+        return cutout_solid_bg(im, cut_bottom=False)
+
+    if im.mode == "RGBA" and np.any(np.asarray(im.getchannel("A")) < 250):
+        bg_w = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        bg_w.alpha_composite(im)
+        rgb_im = bg_w.convert("RGB")
+        prior_alpha = np.asarray(im.getchannel("A"))
+    else:
+        rgb_im = im.convert("RGB")
+        prior_alpha = None
+
+    rgb = np.asarray(rgb_im)
+    h, w = rgb.shape[:2]
+    r, g, b = rgb[:, :, 0].astype(np.int16), rgb[:, :, 1].astype(np.int16), rgb[:, :, 2].astype(np.int16)
+    mn = np.minimum(np.minimum(r, g), b)
+    mx = np.maximum(np.maximum(r, g), b)
+    lum = rgb.mean(axis=-1)
+
+    # Never treat warm peach/skin highlights (r - b > 8) as studio white
+    is_neutral_white = (mn >= 216) & ((mx - mn) <= 14) & ((r - b) <= 8)
+    is_cool_bg = (mn >= 172) & (lum >= 188) & (b >= r - 2) & ((b - r) <= 52)
+    is_studio_white = is_neutral_white | is_cool_bg
+
+    fbox = _detect_face_box(rgb)
+    fmask = np.zeros((h, w), dtype=np.uint8)
+    if fbox:
+        fx0, fy0, fx1, fy1 = fbox
+        cv2.ellipse(
+            fmask,
+            ((fx0 + fx1) // 2, (fy0 + fy1) // 2),
+            (max(16, int((fx1 - fx0) * 0.62)), max(16, int((fy1 - fy0) * 0.62))),
+            0, 0, 360, 1, -1,
+        )
+
+    if anchor_alpha is not None:
+        alpha = (
+            cv2.resize(anchor_alpha.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+            if anchor_alpha.shape[:2] != (h, w)
+            else anchor_alpha.astype(np.float32).copy()
+        )
+        # Trim outer-edge white clouds if 02..08 shifted jaw/hair slightly inside the inherited 01_neutral alpha
+        edge_air = cv2.dilate((alpha < 0.25).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+        alpha[edge_air & is_studio_white & (fmask == 0)] = 0.0
+    else:
+        is_biref = "birefnet" in os.path.basename(model_path).lower()
+        isnet_path = os.path.join(os.path.dirname(model_path), "isnet-anime.onnx")
+        if not os.path.isfile(isnet_path):
+            isnet_path = gmf.find_rembg_model("", "isnet-anime.onnx")
+
+        prob_full = None
+        try:
+            prob_full = gmf.predict_fg_prob(rgb_im, model_path, std_norm=is_biref, use_sigmoid=is_biref)
+        except Exception:
+            # Fallback to lighter isnet-anime if BiRefNet hits host memory pressure
+            if is_biref and isnet_path:
+                prob_full = gmf.predict_fg_prob(rgb_im, isnet_path, std_norm=False, use_sigmoid=False)
+                is_biref = False
+            else:
+                return cutout_solid_bg(im, cut_bottom=False)
+
+        # Never erase dark outlines, dark skin shadows, or colored hair/clothes
+        alpha = np.where(is_studio_white, np.clip((prob_full - 0.15) / 0.70, 0.0, 1.0), 1.0).astype(np.float32)
+        isnet_prob = prob_full
+        if is_biref and isnet_path:
+            # Cross-check bright/cool studio pockets trapped under curls with isnet-anime.
+            pure_white = (is_neutral_white & (mn >= 224)) | ((mn >= 186) & (lum >= 202) & (b >= r - 2) & ((b - r) <= 48))
+            isnet_prob = gmf.predict_fg_prob(rgb_im, isnet_path, std_norm=False, use_sigmoid=False)
+            alpha = np.where(
+                pure_white & (isnet_prob < 0.25),
+                np.minimum(alpha, np.clip((isnet_prob - 0.06) / 0.16, 0.0, 1.0)),
+                alpha,
+            )
+        if prior_alpha is not None:
+            alpha = np.minimum(alpha, prior_alpha.astype(np.float32) / 255.0)
+
+        # Flood-fill upper/exterior studio background without crossing AI-confident foreground or cropped lower-edge skin
+        work = ((is_studio_white & (fmask == 0) & ((prob_full < 0.78) | ((b >= r + 3) & (isnet_prob < 0.75)))) | (alpha < 0.08)).astype(np.uint8)
+        ff = np.zeros((h + 2, w + 2), np.uint8)
+        side_lim = int(h * 0.48)
+        seeds = [(x, 0) for x in range(0, w, 2)] + [(0, y) for y in range(0, side_lim, 2)] + [(w - 1, y) for y in range(0, side_lim, 2)]
+        ext_ys, ext_xs = np.where(alpha < 0.08)
+        for i in range(0, len(ext_xs), 16):
+            seeds.append((int(ext_xs[i]), int(ext_ys[i])))
+        for sx, sy in seeds:
+            if work[sy, sx] == 1:
+                cv2.floodFill(work, ff, (sx, sy), 2)
+        alpha[work == 2] = 0.0
+
+        # Protect small isolated specular dots (< 350px) enclosed inside solid foreground (e.g. glossy black sports bra shine)
+        hn, hlbl, hst, _ = cv2.connectedComponentsWithStats((alpha < 0.5).astype(np.uint8), connectivity=8)
+        for hid in range(1, hn):
+            hx, hy, hbw, hbh = hst[hid, :4]
+            if int(hst[hid, cv2.CC_STAT_AREA]) <= 350 and hx > 2 and hy > 2 and hx + hbw < w - 2 and hy + hbh < h - 2:
+                alpha[hlbl == hid] = 1.0
+
+        # Remove enclosed neutral/cool pockets trapped strictly inside dark hair (never near skin or bottom bra band)
+        pocket_cand = (alpha >= 0.5) & (fmask == 0) & ((is_neutral_white & (lum >= 212)) | ((mn >= 180) & (lum >= 198) & (b >= r) & ((b - r) <= 50)))
+        ncc, lbl, st, _ = cv2.connectedComponentsWithStats(pocket_cand.astype(np.uint8), connectivity=8)
+        for cid in range(1, ncc):
+            if int(st[cid, cv2.CC_STAT_AREA]) < 25:
+                continue
+            x, y, bw, bh = st[cid, :4]
+            if y + bh >= h - 4 and int(w * 0.25) <= x <= int(w * 0.72):
+                continue
+            m = lbl == cid
+            ring = (cv2.dilate(m.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0) & (~m) & (alpha >= 0.5)
+            rrgb = rgb[ring]
+            if not len(rrgb):
+                continue
+            dark_frac = float((rrgb.mean(axis=-1) < 95).mean())
+            skin_frac = float(((rrgb[:, 0] > 180) & (rrgb[:, 0].astype(int) - rrgb[:, 2].astype(int) >= 12)).mean())
+            mean_c = rgb[m].mean(axis=0)
+            if skin_frac <= 0.03 and dark_frac >= 0.22 and mean_c[2] >= mean_c[0] - 1:
+                alpha[m] = 0.0
+
+    # Always keep the detected face region 100% opaque so expressions never punch holes in cheeks/eyes
+    alpha[fmask > 0] = 1.0
+
+    out = np.dstack([rgb.astype(np.float32), alpha * 255.0])
+    semi = (alpha > 0.03) & (alpha < 0.96) & is_studio_white
+    if np.any(semi):
+        a = alpha[semi, None]
+        out[semi, :3] = np.clip((out[semi, :3] - (1.0 - a) * 255.0) / np.maximum(a, 0.08), 0.0, 255.0)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), mode="RGBA")
+
+
+def ai_clean_expr_file(
+    out_path: str,
+    model_path: str,
+    backup_path: str = "",
+    anchor_alpha: np.ndarray | None = None,
+):
+    """Backup pre-AI expression PNG once and apply BiRefNet_lite (or inherited 01_neutral alpha) cutout."""
+    if backup_path and not os.path.exists(backup_path):
+        os.makedirs(os.path.dirname(backup_path), exist_ok=True)
+        shutil.copy2(out_path, backup_path)
+    src_path = backup_path if (backup_path and os.path.exists(backup_path)) else out_path
+    with Image.open(src_path) as im:
+        cutout_expr_clean(im, model_path, anchor_alpha=anchor_alpha).save(out_path, "PNG")
+
+
+def exec_illust_comfy(
+    pos: str,
+    neg: str,
+    seed: int,
+    steps: int,
+    cfg: float,
+    lora_str: float,
+    comfy_dir: str,
+    ref_fn: str = "",
+    ip_weight: float = 0.60,
+    ip_end: float = 1.0,
+    ip_weight_type: str = "linear",
+    face_ref_fn: str = "",
+    face_ip_weight: float = 0.0,
+    face_ip_end: float = 0.72,
+    init_fn: str = "",
+    mask_fn: str = "",
+    canny_fn: str = "",
+    canny_strength: float = 0.45,
+    canny_end: float = 0.70,
+    denoise: float = 1.0,
+    prefix: str = "BloomBlowStudio/illust",
+    is_cancelled=None,
+) -> str | None:
+    """Execute ComfyUI SDXL illustration workflow (optional img2img/inpaint, canny, and IP-Adapter)."""
+    gmf.sync_program_loras(comfy_dir)
+    wf = {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "animagine-xl-3.1.safetensors"}},
+        "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": r"bloomblow\bloomblow_illust_animagine31_v1.safetensors", "strength_model": lora_str, "strength_clip": lora_str}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": pos}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
+        "6": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "seed": seed, "steps": steps, "cfg": cfg, "sampler_name": "euler_ancestral", "scheduler": "normal", "positive": ["3", 0], "negative": ["4", 0], "latent_image": ["5", 0], "denoise": denoise}},
+        "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["1", 2]}},
+        "8": {"class_type": "SaveImage", "inputs": {"images": ["7", 0], "filename_prefix": f"{prefix}_{seed}"}},
+    }
+    if init_fn:
+        wf["10"] = {"class_type": "LoadImage", "inputs": {"image": init_fn}}
+        if mask_fn:
+            wf["9"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["10", 0], "vae": ["1", 2]}}
+            wf["11"] = {"class_type": "LoadImage", "inputs": {"image": mask_fn}}
+            wf["15"] = {"class_type": "ImageToMask", "inputs": {"image": ["11", 0], "channel": "red"}}
+            wf["5"] = {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["9", 0], "mask": ["15", 0]}}
+        else:
+            wf["5"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["10", 0], "vae": ["1", 2]}}
+    else:
+        wf["5"] = {"class_type": "EmptyLatentImage", "inputs": {"width": 768, "height": 1024, "batch_size": 1}}
+    if canny_fn:
+        wf["12"] = {"class_type": "ControlNetLoader", "inputs": {"control_net_name": "controlnet-canny-sdxl-1.0.safetensors"}}
+        wf["13"] = {"class_type": "LoadImage", "inputs": {"image": canny_fn}}
+        wf["14"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "control_net": ["12", 0], "image": ["13", 0], "strength": canny_strength, "start_percent": 0.0, "end_percent": canny_end}}
+        wf["6"]["inputs"]["positive"] = ["14", 0]
+        wf["6"]["inputs"]["negative"] = ["14", 1]
+    if ref_fn:
+        wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"}}
+        wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
+        wf["22"] = {"class_type": "LoadImage", "inputs": {"image": ref_fn}}
+        wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
+            "model": ["2", 0], "ipadapter": ["20", 0], "image": ["22", 0], "clip_vision": ["21", 0],
+            "weight": ip_weight, "weight_type": ip_weight_type, "combine_embeds": "concat",
+            "start_at": 0.0, "end_at": ip_end, "embeds_scaling": "V only",
+        }}
+        ip_out = "23"
+        if face_ref_fn and face_ip_weight > 0:
+            wf["24"] = {"class_type": "LoadImage", "inputs": {"image": face_ref_fn}}
+            wf["25"] = {"class_type": "IPAdapterAdvanced", "inputs": {
+                "model": [ip_out, 0], "ipadapter": ["20", 0], "image": ["24", 0], "clip_vision": ["21", 0],
+                "weight": face_ip_weight, "weight_type": "linear", "combine_embeds": "concat",
+                "start_at": 0.0, "end_at": face_ip_end, "embeds_scaling": "V only",
+            }}
+            ip_out = "25"
+        wf["6"]["inputs"]["model"] = [ip_out, 0]
+
+    payload = json.dumps({"prompt": wf, "client_id": str(uuid.uuid4())}).encode("utf-8")
+    pid = json.loads(
+        urllib.request.urlopen(
+            urllib.request.Request(f"{gmf.COMFY_URL}/prompt", data=payload, headers={"Content-Type": "application/json"}),
+            timeout=30,
+        ).read()
+    )["prompt_id"]
+    for _ in range(180):
+        if is_cancelled and is_cancelled():
+            return None
+        time.sleep(1.5)
+        h = gmf.comfy_history(pid)
+        if pid in h:
+            item = h[pid]
+            if item["status"]["status_str"] != "success":
+                raise RuntimeError(f"ComfyUI 오류: {item['status']}")
+            img = item["outputs"]["8"]["images"][0]
+            return os.path.join(gmf.COMFY_OUTPUT, img.get("subfolder", ""), img["filename"])
+    raise TimeoutError("일러스트 생성 시간 초과")
+
+
+def run_standing(
+    project_dir: str,
+    params: dict,
+    comfy_dir: str,
+    log=None,
+    is_cancelled=None,
+) -> str | None:
+    """Generate a standalone full-body standing illustration + prompt metadata sidecar."""
+    stand_dir = resolve_standing_dir(project_dir)
+    os.makedirs(stand_dir, exist_ok=True)
+    seed = int(params.get("seed", 42))
+    steps = int(params.get("steps", 26))
+    cfg = float(params.get("cfg", 6.5))
+    lora_str = float(params.get("lora_strength", 0.85))
+    parts = [
+        params.get("base_prefix", "").strip(),
+        params.get("custom_prompt", "").strip(),
+        params.get("base_suffix", "").strip(),
+    ]
+    pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
+    assert pos, "프롬프트가 비어 있습니다."
+    neg = params.get("negative", "").strip()
+    out_name = params.get("filename", "").strip() or f"standing_seed{seed}.png"
+    if not out_name.lower().endswith(".png"):
+        out_name += ".png"
+    dst = os.path.join(stand_dir, os.path.basename(out_name))
+
+    if log:
+        log(f"워크플로우 1 실행: 일러스트 생성 중 (seed={seed})...")
+    src = exec_illust_comfy(
+        pos, neg, seed, steps, cfg, lora_str, comfy_dir,
+        prefix="BloomBlowAutoTmp/illust", is_cancelled=is_cancelled,
+    )
+    if src is None:
+        if log:
+            log("일러스트 생성이 사용자에 의해 중지됨")
+        return None
+    shutil.copy2(src, dst)
+    with open(dst + ".json", "w", encoding="utf-8") as mf:
+        json.dump({"custom_prompt": params.get("custom_prompt", "").strip(), "seed": seed}, mf, ensure_ascii=False, indent=2)
+    if log:
+        log(f"일러스트 완료: {dst}")
+    return dst
+
+
+def _prep_fighting_pose_canny(has_skirt: bool = False, no_bra: bool = False) -> str:
+    """Build a hair-free boxing-guard Canny guide from the-seed idle-1 so fighting_pose keeps crisp stance without overriding hairstyle or bare-chest outfits."""
+    idle_p = os.path.join(gmf.SEED_ROOT, "medium", "seed-medium-idle-1.png")
+    mat_p = os.path.join(gmf.SEED_ROOT, "medium", "seed-medium-idle-1-material.png")
+    if not (os.path.isfile(idle_p) and os.path.isfile(mat_p)):
+        return ""
+    with Image.open(idle_p) as im_i, Image.open(mat_p) as im_m:
+        rgba = np.asarray(im_i.convert("RGBA"))
+        mat = np.asarray(im_m.convert("RGB"))
+    gray = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2GRAY)
+    alpha = rgba[:, :, 3] > 20
+    keep_cols = [
+        gmf.SKIN_RGB, gmf.EYE_RGB,
+        gmf.GLOVE_MAIN_RGB, gmf.GLOVE_CUFF_RGB, gmf.BOOT_MAIN_RGB, gmf.BOOT_SOLE_RGB,
+    ]
+    if not no_bra:
+        keep_cols += [gmf.BRA_MAIN_RGB, gmf.BRA_TRIM_RGB]
+    if not has_skirt:
+        keep_cols += [gmf.SHORTS_MAIN_RGB, gmf.SHORTS_TRIM_RGB]
+    body_mask = alpha & gmf.match_colors(mat, keep_cols)
+    body_dil = cv2.dilate(body_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    edges = cv2.Canny(gray, 80, 180)
+    edges[~body_dil] = 0
+    if no_bra:
+        # Clear skin<->bra boundary edges too so Canny never imprints a rib strap/bandage onto topless poses
+        bra_mask = alpha & gmf.match_colors(mat, [gmf.BRA_MAIN_RGB, gmf.BRA_TRIM_RGB])
+        bra_dil = cv2.dilate(bra_mask.astype(np.uint8), np.ones((19, 19), np.uint8)) > 0
+        edges[bra_dil] = 0
+    ys, xs = np.where(alpha)
+    if not len(xs):
+        return ""
+    x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+    crop_e = edges[y0:y1 + 1, x0:x1 + 1]
+    ch, cw = crop_e.shape
+    scale = min(620.0 / max(1, cw), 860.0 / max(1, ch))
+    nw, nh = max(1, int(cw * scale)), max(1, int(ch * scale))
+    res_e = cv2.resize(crop_e, (nw, nh), interpolation=cv2.INTER_AREA)
+    canvas = np.zeros((1024, 768), dtype=np.uint8)
+    ox, oy = (768 - nw) // 2 + 20, (1024 - nh) // 2 + 10
+    canvas[oy:oy + nh, ox:ox + nw] = (res_e > 40).astype(np.uint8) * 255
+    out_fn = "bbstudio_fighting_pose_canny.png"
+    os.makedirs(gmf.COMFY_INPUT, exist_ok=True)
+    Image.fromarray(np.stack([canvas] * 3, axis=-1)).save(os.path.join(gmf.COMFY_INPUT, out_fn))
+    return out_fn
+
+
+def run_derived(
+    base_dir: str,
+    params: dict,
+    comfy_dir: str,
+    log=None,
+    set_total=None,
+    set_progress=None,
+    set_current=None,
+    set_last_output=None,
+    is_cancelled=None,
+) -> str | None:
+    """Generate fighting-pose candidate(s) and/or 8 anchored bust expression portraits + sheet."""
+    dirs = project_illust_dirs(base_dir)
+    fight_dir = dirs["fighting"]
+    expr_dir = dirs["expressions"]
+
+    ref_image = params.get("ref_image", "").strip()
+    assert ref_image and os.path.exists(ref_image), f"기준 스탠딩 일러스트가 없습니다: {ref_image}"
+    ref_fn = f"bbstudio_derived_ref{os.path.splitext(ref_image)[1]}"
+    shutil.copy2(ref_image, os.path.join(gmf.COMFY_INPUT, ref_fn))
+
+    # Crop head & upper chest via foreground bbox so waist/shorts never pull into expression portraits
+    face_ref_fn = "bbstudio_derived_face_ref.png"
+    with Image.open(ref_image) as im_r:
+        cut_r = cutout_solid_bg(im_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
+        bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, im_r.width, im_r.height)
+        im_r.crop((
+            max(0, bx0 - 24),
+            max(0, by0 - 20),
+            min(im_r.width, bx1 + 24),
+            min(im_r.height, by0 + int((by1 - by0) * 0.32)),
+        )).save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
+
+    custom = params.get("custom_prompt", "").strip()
+    if not custom and os.path.isfile(ref_image + ".json"):
+        try:
+            with open(ref_image + ".json", "r", encoding="utf-8") as rjf:
+                custom = (json.load(rjf).get("custom_prompt") or "").strip()
+        except Exception:
+            pass
+    suffix = params.get("base_suffix", "simple background, white background").strip()
+    neg = params.get("negative", "").strip()
+    seed_base = int(params.get("seed", 1000))
+    steps = int(params.get("steps", 26))
+    cfg = float(params.get("cfg", 6.5))
+    lora_str = float(params.get("lora_strength", 0.85))
+    ip_weight = float(params.get("ip_weight", 0.60))
+    skip_existing = bool(params.get("skip_existing", False))
+    override_tag = params.get("slot_prompt", "").strip()
+
+    req_slots = params.get("slots") or ["all"]
+    slot_map = {s[0]: s for s in DERIVED_SLOTS}
+    if req_slots == ["all"]:
+        targets = DERIVED_SLOTS
+    elif req_slots == ["expr_all"]:
+        targets = [s for s in DERIVED_SLOTS if s[2] == "expr"]
+    else:
+        targets = [slot_map[k] for k in req_slots if k in slot_map]
+
+    if any(s[2] == "fighting" for s in targets):
+        os.makedirs(fight_dir, exist_ok=True)
+    if any(s[2] == "expr" for s in targets):
+        os.makedirs(expr_dir, exist_ok=True)
+
+    if set_total:
+        set_total(len(targets))
+    if set_progress:
+        set_progress(0)
+
+    neutral_path = find_derived_file(base_dir, "01_neutral")
+    neutral_init_fn = ""
+    neutral_mask_fn = ""
+    neutral_canny_fn = ""
+
+    def _prep_neutral_anchor():
+        nonlocal neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_path
+        neutral_path = find_derived_file(base_dir, "01_neutral")
+        if not os.path.exists(neutral_path):
+            return
+        neutral_init_fn = "bbstudio_derived_neutral_init.png"
+        neutral_mask_fn = "bbstudio_derived_neutral_mask.png"
+        neutral_canny_fn = "bbstudio_derived_neutral_canny.png"
+        with Image.open(neutral_path) as im_n:
+            if im_n.mode == "RGBA":
+                bg = Image.new("RGB", im_n.size, (255, 255, 255))
+                bg.paste(im_n, mask=im_n.getchannel("A"))
+            else:
+                bg = im_n.convert("RGB")
+            bg.save(os.path.join(gmf.COMFY_INPUT, neutral_init_fn))
+            gray = cv2.cvtColor(np.asarray(bg), cv2.COLOR_RGB2GRAY)
+        eh, ew = gray.shape
+        edges = cv2.Canny(gray, 80, 180)
+        fbox = _detect_face_box(np.asarray(bg))
+        if fbox:
+            fx0, fy0, fx1, fy1 = fbox
+            cx, cy = (fx0 + fx1) // 2, (fy0 + fy1) // 2
+            rx = max(int(ew * 0.22), int((fx1 - fx0) * 0.65))
+            ry = max(int(eh * 0.19), int((fy1 - fy0) * 0.65))
+        else:
+            cx, cy, rx, ry = int(ew * 0.50), int(eh * 0.42), int(ew * 0.24), int(eh * 0.20)
+        fmask = np.zeros((eh, ew), dtype=np.uint8)
+        cv2.ellipse(fmask, (cx, cy), (rx, ry), 0, 0, 360, 255, -1)
+        edges[fmask > 20] = 0
+        Image.fromarray(np.stack([edges] * 3, axis=-1)).save(os.path.join(gmf.COMFY_INPUT, neutral_canny_fn))
+        fmask = cv2.GaussianBlur(fmask, (31, 31), 0)
+        Image.fromarray(fmask, mode="L").save(os.path.join(gmf.COMFY_INPUT, neutral_mask_fn))
+
+    _prep_neutral_anchor()
+
+    expr_model = gmf.ensure_birefnet_lite_model(comfy_dir, log=log, is_cancelled=is_cancelled) if any(s[2] == "expr" for s in targets) else None
+    if expr_model:
+        gmf.ensure_isnet_anime_model(comfy_dir, log=log, is_cancelled=is_cancelled)
+    neutral_alpha = load_expr_alpha(neutral_path)
+    last_out = None
+    for idx, (sid, label, kind, default_tag) in enumerate(targets, 1):
+        if is_cancelled and is_cancelled():
+            if log:
+                log(f"파생 생성 중지됨 ({idx - 1}/{len(targets)})")
+            break
+        out_dir = fight_dir if kind == "fighting" else expr_dir
+        dst = os.path.join(out_dir, f"{sid}.png")
+        if set_current:
+            set_current(sid)
+        if skip_existing and os.path.exists(dst):
+            if set_progress:
+                set_progress(idx)
+            if log:
+                log(f"[{idx}/{len(targets)}] 스킵: {sid}")
+            continue
+        tag = override_tag if (len(targets) == 1 and override_tag) else default_tag
+        init_fn, mask_fn, canny_fn, denoise, use_ip = "", "", "", 1.0, ip_weight
+        use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
+        use_canny_str, use_canny_end = 0.45, 0.70
+        common_pre = (params.get("base_prefix") or "bloomblow_illust, 1girl, female boxer").strip()
+        cust_low = custom.lower()
+        no_bra = gmf.detect_topless(custom)
+        add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
+        bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
+        bare_neg_tags = ", sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top" + (
+            ", nippleless, censored, barbie doll anatomy" if add_nipples else ""
+        )
+        if kind == "fighting":
+            pos = f"{common_pre}, full body, {tag}, {custom}{bare_extra}, {suffix}"
+            use_neg = f"{neg}, looking at viewer, eye contact, cropped, out of frame"
+            if no_bra:
+                use_neg += bare_neg_tags
+            use_ref = ref_fn
+            use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
+            use_end = 0.80
+            use_wt, use_face_ref, use_face_ip = "style transfer", face_ref_fn, round(min(0.24, ip_weight * 0.38), 2)
+            canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra)
+            use_canny_str, use_canny_end = (0.28, 0.34) if no_bra else (0.36, 0.42)
+        else:
+            upper_custom = ", ".join(
+                part.strip() for part in custom.split(",")
+                if part.strip() and not any(w in part.lower() for w in _LOWER_AND_HAND_KEYS)
+            )
+            expr_pose = (
+                params.get("expr_pose_prefix")
+                or "solo, close-up portrait, upper body, head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead"
+            ).strip()
+            pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
+            use_neg = (
+                f"{neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, "
+                f"boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.45), looking left, "
+                f"multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi"
+            )
+            if no_bra:
+                use_neg += bare_neg_tags
+            if "choker" not in custom.lower():
+                use_neg += ", choker"
+            if sid in ("07_hit", "08_joy"):
+                use_neg += ", open eyes, wide-eyed, pupils, iris"
+            use_lora = max(0.45, lora_str * 0.65)
+            if sid != "01_neutral" and neutral_init_fn:
+                init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, 0.88
+                use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.30), 0.55
+            else:
+                # Natural anime close-up portrait framing via style-transfer IP without rigid torso Canny lines
+                use_ref, use_wt, use_end = face_ref_fn, "style transfer", 0.58
+
+        slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
+        if log:
+            log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중: {label} (seed={slot_seed})")
+        src = exec_illust_comfy(
+            pos, use_neg, slot_seed, steps, cfg, use_lora, comfy_dir,
+            ref_fn=use_ref, ip_weight=use_ip, ip_end=use_end, ip_weight_type=use_wt,
+            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
+            init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
+            canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
+            prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
+        )
+        if src is None:
+            if log:
+                log("파생 생성 중지됨")
+            break
+        if kind == "expr":
+            with Image.open(src) as im_e:
+                anc_a = None if sid == "01_neutral" else neutral_alpha
+                cleaned_im = cutout_expr_clean(im_e, expr_model, anchor_alpha=anc_a)
+                cleaned_im.save(dst, "PNG")
+                if sid == "01_neutral":
+                    neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
+        else:
+            shutil.copy2(src, dst)
+        bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
+        if os.path.isfile(bak_expr):
+            os.remove(bak_expr)
+        last_out = dst
+        if sid == "fighting_pose":
+            with open(dst + ".json", "w", encoding="utf-8") as mf:
+                json.dump({"custom_prompt": custom, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
+            cand_p = os.path.join(fight_dir, f"fighting_pose_seed{slot_seed}.png")
+            shutil.copy2(src, cand_p)
+            with open(cand_p + ".json", "w", encoding="utf-8") as mf:
+                json.dump({"custom_prompt": custom, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
+            last_out = cand_p
+        if sid == "01_neutral":
+            _prep_neutral_anchor()
+        if set_progress:
+            set_progress(idx)
+        if set_last_output:
+            set_last_output(last_out)
+
+    sheet_p = assemble_expressions_sheet(expr_dir) if any(s[2] == "expr" for s in targets) else None
+    gmf.release_ort_cache()
+    if log:
+        log(f"파생 일러스트 완료 ({len(targets)}종)" + (" · expressions_sheet.png 갱신" if sheet_p else ""))
+    return last_out
+
+
+def infer_style_from_text(text: str, hair_text: str = "") -> str:
+    hlow = (hair_text or text).lower()
+    low = text.lower()
+    for keys, style in [
+        (("twintail", "twin tail", "twin drill"), "short_twin"),
+        (("high pony",), "high_pony"),
+        (("side pony",), "side_pony"),
+        (("low pony",), "low_pony"),
+        (("ponytail",), "high_pony"),
+        (("braid",), "braid"),
+        (("bun", "odango"), "bun"),
+    ]:
+        if any(k in low for k in keys):
+            return style
+    if any(k in hlow for k in ("very long", "waist-length", "long hair")) or re.search(r"\blong\b", hlow):
+        return "long"
+    if any(k in hlow for k in ("bob",)) or "bob" in low:
+        return "bob"
+    if any(k in low for k in ("medium", "shoulder-length")):
+        return "medium"
+    if "short hair" in hlow or re.search(r"\bshort\b", hlow):
+        return "short"
+    return "medium"
+
+
+def extract_png_custom_prompt(im: Image.Image) -> str:
+    raw = im.info.get("prompt")
+    if not raw:
+        return ""
+    try:
+        wf = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:
+        return ""
+    if not isinstance(wf, dict):
+        return ""
+    pos_text = ""
+    for node in wf.values():
+        if isinstance(node, dict) and "KSampler" in str(node.get("class_type", "")):
+            pos_ref = (node.get("inputs") or {}).get("positive")
+            if isinstance(pos_ref, list) and pos_ref:
+                target = wf.get(str(pos_ref[0])) or {}
+                pos_text = str((target.get("inputs") or {}).get("text", ""))
+                if pos_text:
+                    break
+    if not pos_text:
+        return ""
+    parts = [p.strip() for p in pos_text.split(",") if p.strip() and p.strip().lower() not in _BOILERPLATE_TAGS]
+    return ", ".join(parts)
+
+
+def sample_part_hex(
+    rgb: np.ndarray,
+    alpha: np.ndarray,
+    y0: int,
+    y1: int,
+    x0: int,
+    x1: int,
+    skip_skin: bool = True,
+    skip_red: bool = True,
+) -> str:
+    crop = rgb[y0:y1, x0:x1]
+    am = alpha[y0:y1, x0:x1] > 128
+    if not np.any(am):
+        return ""
+    px = crop[am].astype(np.int16)
+    r, g, b = px[:, 0], px[:, 1], px[:, 2]
+    skin = (r > g + 14) & (g > b + 6) & (r > 135) if skip_skin else np.zeros(len(px), dtype=bool)
+    # Only drop pure background specks (>252 neutral), keeping white outfits intact
+    pure_bg = (np.minimum(np.minimum(r, g), b) > 252) & (np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b) < 8)
+    dark_line = np.maximum(np.maximum(r, g), b) < 22
+    keep = (~skin) & (~pure_bg) & (~dark_line)
+    if skip_red:
+        red_glove = (r > 140) & (r > g * 1.55) & (r > b * 1.55)
+        if np.any(keep & (~red_glove)):
+            keep &= ~red_glove
+    pts = px[keep] if np.any(keep) else px[~skin] if np.any(~skin) else px
+    med = np.median(pts, axis=0).astype(int)
+    return f"#{med[0]:02x}{med[1]:02x}{med[2]:02x}"
+
+
+def _describe_hair_hex(hair_hex: str) -> str:
+    rgb = gmf.parse_color(hair_hex)
+    if not rgb:
+        return ""
+    r, g, b = rgb
+    mx, mn = max(r, g, b), min(r, g, b)
+    sat = mx - mn
+    if mx < 75:
+        return "black hair"
+    if sat < 26:
+        if mn > 205:
+            return "white hair"
+        if mn > 145:
+            return "silver hair"
+        return "gray hair"
+    if r >= 175 and g >= 145 and (g - b) >= 28 and (r - g) <= 65:
+        return "blonde hair"
+    if r > g + 35 and r > b + 20:
+        if g > 110 and (g - b) <= 32:
+            return "pink hair"
+        if g > 95 and (g - b) > 32:
+            return "orange hair"
+        return "red hair"
+    if r > g + 22 and b > g + 22:
+        return "purple hair"
+    if g > r + 20 and g >= b - 10:
+        return "teal hair" if b > r + 25 else "green hair"
+    if b > r + 20:
+        return "blue hair"
+    return "brown hair"
+
+
+def _extract_part_color(cl: str, part_re: str) -> str:
+    """Extract color word closest to the target part (handles 'black boxing gloves with white cuffs')."""
+    color_alt = "|".join(re.escape(c) for c in gmf.SKIRT_COLORS)
+    matches = re.findall(rf"\b({color_alt})(?:\s+\w+){{0,2}}\s+{part_re}", cl)
+    if matches:
+        return matches[-1]
+    if "glove" in part_re and " with " in cl:
+        return gmf.first_color_name(cl.split(" with ", 1)[0])
+    return gmf.first_color_name(cl)
+
+
+def extract_from_ref(ref_path: str) -> dict:
+    """Extract style, hair prompt, and outfit/glove/eye colors from standing/fighting image (+ sidecar or PNG prompt)."""
+    with Image.open(ref_path) as im:
+        png_cp = extract_png_custom_prompt(im)
+        cut = cutout_solid_bg(im) if im.mode != "RGBA" else im.convert("RGBA")
+        arr = np.asarray(cut)
+    rgb, alpha = arr[:, :, :3], arr[:, :, 3]
+    bbox = cut.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, rgb.shape[1], rgb.shape[0])
+    x0, y0, x1, y1 = bbox
+    bw, bh = max(1, x1 - x0), max(1, y1 - y0)
+
+    shorts_hex = sample_part_hex(rgb, alpha, y0 + int(bh * 0.43), y0 + int(bh * 0.56), x0 + int(bw * 0.25), x0 + int(bw * 0.75))
+    bra_hex = sample_part_hex(rgb, alpha, y0 + int(bh * 0.26), y0 + int(bh * 0.37), x0 + int(bw * 0.30), x0 + int(bw * 0.70))
+    accent_color = shorts_hex or bra_hex or "#2a2e36"
+
+    # Crown strip (2%..10% height) is pure hair without forehead skin or raised boxing gloves
+    hair_hex = sample_part_hex(rgb, alpha, y0 + int(bh * 0.02), y0 + int(bh * 0.10), x0 + int(bw * 0.38), x0 + int(bw * 0.62), skip_skin=False, skip_red=False)
+    style = "medium"
+    hair_prompt = ""
+    eye_color = ""
+    cuff_color = ""
+    glove_color = ""
+    boot_color = ""
+    source = "image"
+
+    cp = ""
+    meta_path = ref_path + ".json"
+    if os.path.isfile(meta_path):
+        with open(meta_path, encoding="utf-8") as mf:
+            meta = json.load(mf)
+        cp = meta.get("custom_prompt", "")
+    if not cp and png_cp:
+        cp = png_cp
+
+    if cp:
+        source = "prompt+image"
+        chunks = [c.strip() for c in cp.split(",") if c.strip()]
+        hair_keys = (
+            "hair", "bang", "twin", "pony", "braid", "bun", "curl", "wave", "straight",
+            "drill", "hime", "ahoge", "ribbon", "scrunchie", "side up", "side-up",
+            "half up", "half-up", "pigtail", "updo", "blonde", "brunette",
+        )
+        hair_chunks = [c for c in chunks if any(k in c.lower() for k in hair_keys)]
+        hair_prompt = ", ".join(hair_chunks)
+        style = infer_style_from_text(cp, hair_prompt)
+        for c in chunks:
+            cl = c.lower()
+            if "eyes" in cl and not eye_color:
+                eye_color = _extract_part_color(cl, r"eyes?\b")
+            if re.search(r"\b(?:sports\s+)?bra\b", cl) or "boxing shorts" in cl or "shorts" in cl or "skirt" in cl:
+                cname = gmf.first_color_name(cl)
+                if cname:
+                    accent_color = cname
+            if "glove" in cl and not glove_color:
+                glove_color = _extract_part_color(cl, r"(?:boxing\s+)?gloves?\b")
+            if "cuff" in cl and not cuff_color:
+                cuff_color = _extract_part_color(cl, r"cuffs?\b")
+            if ("boot" in cl or "shoe" in cl) and not boot_color:
+                boot_color = _extract_part_color(cl, r"(?:boxing\s+)?(?:boots?|shoes?)\b")
+
+    if hair_prompt and not gmf.first_color_name(hair_prompt, gmf.EXTRA_HAIR_COLORS):
+        hword = _describe_hair_hex(hair_hex)
+        if hword:
+            hair_prompt = f"{hword}, {hair_prompt}"
+    elif not hair_prompt and hair_hex:
+        hword = _describe_hair_hex(hair_hex) or "brown hair"
+        hair_prompt = f"{hword}, {style} hair, side-swept bangs"
+
+    return {
+        "style": style,
+        "hair_prompt": hair_prompt,
+        "hair_hex": hair_hex,
+        "accent_color": accent_color,
+        "eye_color": eye_color,
+        "glove_color": glove_color,
+        "cuff_color": cuff_color,
+        "boot_color": boot_color,
+        "topless": gmf.detect_topless(cp),
+        "custom_prompt": cp,
+        "source": source,
+    }
+
+
+def place_portrait_1086(src_path: str) -> bytes:
+    """Cutout and ground portrait onto a 1086x1448 RGBA canvas for BBPACK/1."""
+    with Image.open(src_path) as im:
+        cut = cutout_solid_bg(im) if im.mode != "RGBA" else im.convert("RGBA")
+    bbox = cut.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
+    assert bbox, f"투명 배경 외 전경이 비어 있습니다: {src_path}"
+    left, top, right, bottom = bbox
+    w, h = right - left, bottom - top
+    tw, th = 1086, 1448
+    scale = min(tw * 0.97 / w, th * 0.93 / h, 1.35)
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    if nw > tw or nh > int(th * 0.97):
+        s2 = min(tw / w, (th * 0.97) / h)
+        nw, nh = max(1, round(w * s2)), max(1, round(h * s2))
+    crop = cut.crop(bbox).resize((nw, nh), Image.Resampling.LANCZOS)
+    x = max(0, (tw - nw) // 2)
+    y = max(0, round(th * 0.97 - nh))
+    out = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    out.paste(crop, (x, y), crop)
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def build_bbpack(
+    base_dir: str,
+    motions_dir: str,
+    params: dict,
+    standing_path: str,
+    fighting_path: str = "",
+    log=None,
+    set_total=None,
+    set_progress=None,
+    is_cancelled=None,
+) -> str | None:
+    """Package validated standing, fighting_pose, 4x2 expression sheet, metadata, and 24 motion atlases into .bbpack."""
+    expr_dir = project_illust_dirs(base_dir)["expressions"]
+    sheet_path = find_derived_file(base_dir, "expressions_sheet", "expressions_sheet.png")
+    if not os.path.isfile(sheet_path):
+        target_expr = expr_dir if os.path.isdir(expr_dir) else os.path.join(base_dir, "derived")
+        sheet_path = assemble_expressions_sheet(target_expr) or ""
+    assert sheet_path and os.path.isfile(sheet_path), "표정 시트(expressions_sheet.png)가 없습니다. 4단계에서 표정 8종을 먼저 생성하세요."
+
+    family = (params.get("family_name") or "").strip() or "花守"
+    given = (params.get("given_name") or "").strip() or "さくら"
+    country = (params.get("country_id") or "KR").strip().upper()
+    age = max(18, min(45, int(params.get("age", 22))))
+    arch_id = (params.get("archetype_id") or "balance").strip()
+    if arch_id not in BBPACK_ARCHETYPES:
+        arch_id = "balance"
+    base_stats, sub_stats = BBPACK_ARCHETYPES[arch_id]
+    creator = (params.get("creator") or "bloomblow-studio").strip()[:40] or "bloomblow-studio"
+    style = (params.get("style") or "medium").strip()
+    motif = (params.get("motif") or "").strip()[:24]
+    catch = (params.get("catch") or "").strip()[:40]
+    profile = (params.get("profile") or "").strip()[:400]
+    rights_confirmed = bool(params.get("rights_confirmed", True))
+    provenance_note = (params.get("provenance_note") or "").strip()[:200]
+    accent_val = (params.get("theme_color") or params.get("accent_color") or "").strip()
+    accent_rgb = gmf.parse_color(accent_val)
+    theme_hex = f"#{accent_rgb[0]:02X}{accent_rgb[1]:02X}{accent_rgb[2]:02X}" if accent_rgb else None
+    name_order = "given-first" if params.get("name_order") == "given-first" else "family-first"
+    sns_handle = re.sub(r"[^A-Za-z0-9_]", "", (params.get("sns_handle") or "").lstrip("@"))[:24]
+    hash_jp = re.sub(r"[#\s]+", "", (params.get("hashtag_jp") or ""))[:32]
+    hash_en = re.sub(r"[^A-Za-z0-9]", "", (params.get("hashtag_en") or ""))[:32]
+    growth = (params.get("growth_curve") or "STANDARD").strip()
+    if growth not in ("EARLY", "STANDARD", "LATE", "GENIUS", "HARD_WORKER", "UNSTABLE"):
+        growth = "STANDARD"
+    classification = (params.get("classification") or "控えめ努力型").strip()
+    style_range = params.get("combat_range") if params.get("combat_range") in ("ミドル", "ロング", "ショート") else "ミドル"
+    style_offense = params.get("combat_offense") if params.get("combat_offense") in ("ボクサー", "カウンター", "スウォーマー", "ボディハンター", "スラッガー") else "ボクサー"
+    style_defense = params.get("combat_defense") if params.get("combat_defense") in ("ガード", "スリップ", "フットワーク", "タフネス") else "フットワーク"
+    garden_role = params.get("garden_role") if params.get("garden_role") in ("BOTH", "NPC_ONLY", "DISABLED") else "BOTH"
+    garden_place = params.get("garden_placement") if params.get("garden_placement") in ("undebuted", "domestic_unranked", "domestic_ranker", "regional_ranker", "world_ranker") else "domestic_unranked"
+    garden_band = params.get("garden_band") if params.get("garden_band") in ("UPPER", "MIDDLE", "LOWER") else "MIDDLE"
+
+    found_motions: dict[str, list[tuple[int, str]]] = {}
+    for frame_stem, fp in gmf.iter_motion_frame_files(motions_dir).items():
+        mot, ord_s = frame_stem.rsplit("-", 1)
+        if mot in SEED_MOTION_IDS and ord_s.isdigit():
+            found_motions.setdefault(mot, []).append((int(ord_s), fp))
+
+    include_motions = bool(found_motions)
+    if include_motions:
+        missing_m = [m for m in SEED_MOTION_IDS if not found_motions.get(m)]
+        assert not missing_m, f"모션 24종이 모두 완료되지 않았습니다 (누락: {', '.join(missing_m[:6])}{'...' if len(missing_m) > 6 else ''})."
+
+    steps_total = 3 + (len(SEED_MOTION_IDS) if include_motions else 0)
+    if set_total:
+        set_total(steps_total)
+    if set_progress:
+        set_progress(0)
+
+    entries: list[tuple[str, bytes]] = []
+    image_manifest = {"standing": "images/standing.png", "expressionSheet": "images/expressions_sheet.png"}
+    if log:
+        log("[1] 스탠딩 · 표정 시트 규격 변환 중 (1086×1448 RGBA)...")
+    entries.append(("images/standing.png", place_portrait_1086(standing_path)))
+    if fighting_path and os.path.isfile(fighting_path):
+        entries.append(("images/fighting_pose.png", place_portrait_1086(fighting_path)))
+        image_manifest["fightingPose"] = "images/fighting_pose.png"
+    with open(sheet_path, "rb") as sf:
+        entries.append(("images/expressions_sheet.png", sf.read()))
+    if set_progress:
+        set_progress(1)
+
+    motion_set_file = None
+    if include_motions:
+        definition = {"kind": "external-motion-atlas-pack", "schemaVersion": 1, "canvasSize": 1254, "motions": {}}
+        for idx, mot in enumerate(SEED_MOTION_IDS, 1):
+            if is_cancelled and is_cancelled():
+                if log:
+                    log(".bbpack 생성 중지됨")
+                return None
+            items = gmf.resolve_motion_frames(mot, found_motions[mot], found_motions.get("hit_small"))
+            crops, frames_meta = [], []
+            x, y, row_h, max_x = 2, 2, 0, 0
+            for order_i, (_, fp) in enumerate(items, 1):
+                with Image.open(fp) as im:
+                    rgba = im.convert("RGBA")
+                    if rgba.size != (1254, 1254):
+                        rgba = rgba.resize((1254, 1254), Image.Resampling.LANCZOS)
+                    bbox = rgba.getchannel("A").getbbox()
+                    assert bbox, f"{mot}-{order_i} 투명 이외 픽셀이 없습니다."
+                    left, top, right, bottom = bbox
+                    w, h = right - left, bottom - top
+                    if x + w + 2 > 4096:
+                        x, y, row_h = 2, y + row_h + 2, 0
+                    frames_meta.append({
+                        "order": order_i,
+                        "name": f"{mot}_{order_i:02d}",
+                        "cell": {"x": x, "y": y, "width": w, "height": h},
+                        "trim": {"x": left, "y": top, "width": w, "height": h},
+                    })
+                    crops.append((rgba.crop(bbox), (x, y)))
+                    x += w + 2
+                    row_h, max_x = max(row_h, h), max(max_x, x)
+            sheet = Image.new("RGBA", (max_x, y + row_h + 2), (0, 0, 0, 0))
+            for crop_im, pos in crops:
+                sheet.paste(crop_im, pos)
+            buf = io.BytesIO()
+            sheet.save(buf, format="PNG")
+            entries.append((f"motions/{mot}.png", buf.getvalue()))
+            definition["motions"][mot] = {"sheet": f"{mot}.png", "frames": frames_meta}
+            if log and (idx % 6 == 0 or idx == len(SEED_MOTION_IDS)):
+                log(f"모션 아틀라스 패키징 중 ({idx}/{len(SEED_MOTION_IDS)}): {mot}")
+            if set_progress:
+                set_progress(1 + idx)
+        entries.append(("motions/_pack.json", (json.dumps(definition, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
+        motion_set_file = "motions/_pack.json"
+
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    boxer_id = f"seed.studio.{uuid.uuid4()}"
+    boxer = {
+        "schemaVersion": 1,
+        "id": boxer_id,
+        "createdAt": now_iso,
+        "updatedAt": now_iso,
+        "slotIndex": None,
+        "art": {"standingFit": "fullbody", "cells": {}, "presentation": {}},
+        "look": {"hairId": style, "colors": dict(SEED_DEFAULT_COLORS), "themeColor": theme_hex},
+        "identity": {
+            "familyName": family,
+            "givenName": given,
+            "nameOrder": name_order,
+            "snsHandle": sns_handle,
+            "hashtagNameJp": hash_jp,
+            "hashtagNameEn": hash_en,
+            "countryId": country,
+            "age": age,
+            "motif": motif,
+            "motifImage": "",
+            "catch": catch,
+            "profile": profile,
+        },
+        "talent": {
+            "archetypeId": arch_id,
+            "growthCurveType": growth,
+            "classification": classification,
+            "combatStyle": {"range": style_range, "offense": style_offense, "defense": style_defense},
+            "baseStats": base_stats,
+            "subStats": sub_stats,
+        },
+        "garden": {"role": garden_role, "initialPlacement": garden_place, "rankBand": garden_band, "registeredAt": None},
+        "provenance": {"creator": creator, "method": "generated", "aiUsed": True, "rightsConfirmed": rights_confirmed, "note": provenance_note},
+    }
+    manifest = {
+        "format": "BBPACK/1",
+        "kind": "seed-boxer",
+        "schemaVersion": 1,
+        "id": boxer_id,
+        "version": "1.0.0",
+        "title": f"{family} {given}".strip(),
+        "creator": creator,
+        "createdAt": now_iso,
+        "generator": "bloom-blow-the-seed/studio",
+        "provenance": boxer["provenance"],
+        "content": {
+            "boxer": "boxer.json",
+            "images": image_manifest,
+            "sources": [],
+            **({"motionSet": motion_set_file} if motion_set_file else {}),
+        },
+    }
+    entries.insert(0, ("boxer.json", (json.dumps(boxer, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
+    entries.insert(0, ("manifest.json", (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")))
+
+    out_name = os.path.basename((params.get("output_name") or "").strip() or f"{family}_{given}.bbpack")
+    if not out_name.lower().endswith(".bbpack"):
+        out_name += ".bbpack"
+    out_bbpack = os.path.join(base_dir, out_name)
+    with zipfile.ZipFile(out_bbpack, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for arc, data in entries:
+            zf.writestr(arc, data)
+    if set_progress:
+        set_progress(steps_total)
+    mb = os.path.getsize(out_bbpack) / (1024 ** 2)
+    if log:
+        log(f".bbpack 생성 완료 ({mb:.1f} MB): {out_bbpack}")
+    return out_bbpack

@@ -1,0 +1,23 @@
+# Local machine config & runtime
+studio_config.json
+python_embeded/
+_python_embed.zip
+__pycache__/
+*.pyc
+*.pyo
+*.exe
+
+# Large assets & model weights (stored in Gitea Releases)
+assets/
+loras/
+*.safetensors
+*.onnx
+*.ckpt
+*.pt
+
+# Outputs & OS artifacts
+output/
+*.bbpack
+*.log
+.DS_Store
+Thumbs.db

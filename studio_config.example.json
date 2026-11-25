@@ -1,0 +1,12 @@
+{
+  "comfy_dir": "C:\\path\\to\\ComfyUI_windows_portable\\ComfyUI",
+  "comfy_mode": "balanced",
+  "comfy_args": [
+    "--disable-dynamic-vram",
+    "--disable-async-offload",
+    "--disable-pinned-memory",
+    "--reserve-vram",
+    "1.0"
+  ],
+  "project_dir": "C:\\path\\to\\BloomBlowStudioOutput"
+}

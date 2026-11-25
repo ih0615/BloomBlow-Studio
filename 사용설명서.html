@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>BloomBlow Studio 사용 설명서</title>
+<style>
+  :root {
+    --bg: #111318;
+    --panel: #1a1d26;
+    --card: #222634;
+    --border: #2e3446;
+    --text: #e8ecf4;
+    --muted: #9aa4b8;
+    --accent: #38bdf8;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.65;
+  }
+  header {
+    padding: 18px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0 0 4px; font-size: 20px; }
+  header p { margin: 0; color: var(--muted); font-size: 13px; }
+  .toc {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;
+  }
+  .toc a {
+    color: var(--accent); text-decoration: none; font-size: 12px; font-weight: 600;
+    background: rgba(56,189,248,.10); border: 1px solid rgba(56,189,248,.32);
+    border-radius: 999px; padding: 3px 10px;
+  }
+  .toc a:hover { background: rgba(56,189,248,.22); }
+  main { max-width: 1000px; margin: 0 auto; padding: 20px 18px 70px; display: flex; flex-direction: column; gap: 16px; }
+  section {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px;
+  }
+  h2 { margin: 0 0 12px; font-size: 16px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  h3 { margin: 14px 0 6px; font-size: 14px; color: #fff; }
+  p { margin: 6px 0; }
+  ul, ol { margin: 6px 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+  code {
+    background: #101218; border: 1px solid var(--border); border-radius: 4px;
+    padding: 1px 6px; font-family: Consolas, monospace; font-size: 12px; color: #cbd5e1;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 780px) { .grid2 { grid-template-columns: 1fr; } }
+  .box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+  }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    background: rgba(56,189,248,.16); color: var(--accent); border: 1px solid rgba(56,189,248,.4);
+    margin-bottom: 6px;
+  }
+  .step-hdr {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+  }
+  .step-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 2px 9px; border-radius: 6px; font-size: 12px; font-weight: 700;
+    background: rgba(56,189,248,.18); color: var(--accent); border: 1px solid rgba(56,189,248,.45);
+  }
+  .tip {
+    background: rgba(74,222,128,.08); border: 1px solid rgba(74,222,128,.3);
+    border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 8px;
+  }
+  .warn {
+    background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.3);
+    border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 8px;
+  }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  th, td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #141720; color: var(--muted); font-weight: 600; }
+  .muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>BloomBlow Studio 사용 설명서</h1>
+  <p>스탠딩 · 파이팅 포즈 · 표정 8종 · 모션 69프레임 · 공식 <code>.bbpack</code> 생성 전체 가이드</p>
+  <nav class="toc">
+    <a href="#sec-files">1. 구성 파일</a>
+    <a href="#sec-install">2. 설치 및 초기 실행</a>
+    <a href="#sec-nav">3. 화면 조작 · 공통 버튼</a>
+    <a href="#sec-steps">4. 1~6단계 상세 작업법</a>
+    <a href="#sec-prompt">5. 프롬프트 작성 요령</a>
+    <a href="#sec-faq">6. FAQ · 문제 해결</a>
+  </nav>
+</header>
+
+<main>
+  <section id="sec-files">
+    <h2>1. 구성 파일 및 폴더 구조</h2>
+    <div class="grid2">
+      <div class="box">
+        <span class="badge">프로그램 폴더 (이 폴더 통째로 복사)</span>
+        <ul>
+          <li><code>BloomBlow-Studio.exe</code> — 더블클릭 실행 런처</li>
+          <li><code>bloomblow_studio.py</code> / <code>bloomblow_studio.html</code> — 로컬 웹 UI 서버 (기본 <code>:8788</code>)</li>
+          <li><code>generate_illust_frames.py</code> — 스탠딩·파이팅·표정 8종·<code>.bbpack</code> 생성 엔진</li>
+          <li><code>generate_motion_frames.py</code> — 모션 69프레임·GIF 합성 및 ONNX AI 누끼</li>
+          <li><code>assets/the-seed/</code> — 소체(<code>light</code>·<code>medium</code>·<code>heavy</code> 등 10종) · 마테리얼 마스크</li>
+          <li><code>loras/</code> — BloomBlow 전용 일러스트·모션 LoRA 2종</li>
+          <li><code>python_embeded/</code> — Python 3.11 + GUI/누끼 필수 패키지 내장</li>
+          <li><code>studio_config.json</code> — 마지막으로 연결한 ComfyUI 경로 자동 저장</li>
+          <li><code>사용설명서.html</code> — 본 설명서 (웹 화면 상단 <code>❓ 설명서</code>)</li>
+        </ul>
+      </div>
+      <div class="box">
+        <span class="badge">ComfyUI 쪽 (1단계에서 자동 세팅)</span>
+        <ul>
+          <li><b>ComfyUI 본체</b> (예: <code>ComfyUI_windows_portable\ComfyUI</code>)</li>
+          <li>커스텀 노드: <code>comfyui-ipadapter</code></li>
+          <li>체크포인트: <code>models/checkpoints/animagine-xl-3.1.safetensors</code></li>
+          <li>ControlNet: <code>models/controlnet/controlnet-canny-sdxl-1.0.safetensors</code></li>
+          <li>IP-Adapter: <code>models/ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors</code></li>
+          <li>CLIP Vision: <code>models/clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors</code></li>
+          <li>전용 LoRA: <code>models/loras/bloomblow/</code> (실행 시 자동 동기화)</li>
+          <li>누끼 ONNX: <code>models/rembg/BiRefNet_lite.onnx</code> (표정) · <code>isnet-anime.onnx</code> (모션·표정 보완)</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>작업 대상 폴더(캐릭터 프로젝트) 내부 구조</h3>
+    <p class="muted">캐릭터마다 1단계에서 작업 폴더를 분리해 두면 여러 선수를 깔끔하게 관리할 수 있습니다.</p>
+    <ul>
+      <li><code>illust/standing/standing_*.png</code> — 2단계에서 생성한 스탠딩 일러스트 후보들</li>
+      <li><code>illust/fighting_pose/fighting_pose*.png</code> — 3단계에서 생성한 파이팅 포즈 후보들</li>
+      <li><code>illust/expressions/01_neutral.png</code> ~ <code>08_joy.png</code> &amp; <code>expressions_sheet.png</code> — 4단계 표정 8종과 4×2 시트</li>
+      <li><code>motions/&lt;동작명&gt;/&lt;프레임&gt;.png</code> — 5단계 모션 69프레임 RGBA (<code>_dark_preview/</code> 및 <code>_motion_gifs/</code>에 어두운 배경 확인용 GIF 24종 생성)</li>
+      <li><code>illust/expressions/_before_ai/</code> · <code>motions/_before_ai/</code> — <code>✨ AI 배경 정리</code> 직전 원본 백업 (<code>↩ 원복</code> 가능)</li>
+    </ul>
+  </section>
+
+  <section id="sec-install">
+    <h2>2. 설치 및 처음 시작 (다른 PC 세팅 순서)</h2>
+    <ol>
+      <li><b>ComfyUI 준비:</b> 사용할 PC에 NVIDIA GPU 드라이버와 ComfyUI(예: <code>ComfyUI_windows_portable</code>)를 먼저 준비합니다. <span class="muted">(이 프로그램 자체 실행용 Python은 <code>python_embeded/</code>에 포함되어 별도 설치가 필요 없습니다.)</span></li>
+      <li><b>Studio 실행:</b> 이 프로그램 폴더를 원하는 위치에 두고 <code>BloomBlow-Studio.exe</code>를 더블클릭합니다. 잠시 후 브라우저에서 <code>http://127.0.0.1:8788/</code>이 자동으로 열립니다.</li>
+      <li><b>경로 연결 &amp; 전체 모델 자동 다운로드:</b> 누락된 항목이 있으면 자동으로 <b>1. 셋팅</b> 화면이 열립니다.
+        <ul>
+          <li><b>작업 대상 폴더:</b> 캐릭터 이미지·모션·<code>.bbpack</code>을 저장할 폴더 경로를 지정하고 <code>폴더 불러오기 / 전환</code>을 누릅니다.</li>
+          <li><b>ComfyUI 폴더:</b> <code>ComfyUI</code> 폴더(<code>main.py</code> 포함) 또는 그 상위 포터블 폴더 경로를 입력한 뒤 <b><code>⚙ 경로 저장 · 누락 항목 자동 다운로드</code></b>를 누릅니다.</li>
+          <li>커스텀 노드 1종 + 전용 LoRA + 공용 SDXL 모델 4종 + 누끼 ONNX 모델 2종까지 <b>총 8단계</b>를 순서대로 내려받으며 SHA-256 검증과 끊김 이어받기(<code>.part</code>)를 지원합니다.</li>
+        </ul>
+      </li>
+      <li><b>ComfyUI 실행:</b> 상단 바의 <b><code>ComfyUI 시작</code></b> 버튼을 눌러 우측 상태가 초록색(<code>ComfyUI 실행 중 (:8188)</code>)이 되면 2단계로 넘어갑니다. 이미 ComfyUI가 켜져 있다면 자동으로 바로 연결됩니다.</li>
+    </ol>
+    <div class="tip">
+      <b>같은 네트워크(LAN) 내 다른 PC에서 웹으로 접속하려면:</b> GPU PC에서 터미널로 <code>BloomBlow-Studio.exe --host 0.0.0.0 --port 8788</code> 형태로 실행한 뒤, 다른 PC 브라우저에서 <code>http://&lt;GPU_PC_IP&gt;:8788/</code>로 접속하세요(Windows 방화벽 8788 인바운드 허용 필요).
+    </div>
+  </section>
+
+  <section id="sec-nav">
+    <h2>3. 공통 화면 조작 및 버튼 안내</h2>
+    <table>
+      <thead>
+        <tr><th style="width:210px;">버튼 / 영역</th><th>설명</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>단계 드롭다운 &amp; <code>◀</code> / <code>▶</code></b></td>
+          <td>1~6단계 어디로든 즉시 점프할 수 있습니다. 키보드 <b><code>←</code> / <code>→</code></b> 방향키로도 단계를 이동합니다(입력창 포커스 중 제외).</td>
+        </tr>
+        <tr>
+          <td><b>상단 진행 바 &amp; <code>■ 중지</code></b></td>
+          <td>현재 실행 중인 단계, 진행 개수(예: <code>12/69</code>), 최근 로그를 실시간 표시합니다. <code>■ 중지</code>를 누르면 현재 프레임을 마친 뒤 안전하게 중단됩니다.</td>
+        </tr>
+        <tr>
+          <td><b><code>↻ 새로고침</code> (2~5단계 우측 상단)</b></td>
+          <td>작업 폴더에서 직접 파일을 삭제·교체했을 때 화면 목록과 시트를 즉시 다시 불러옵니다.</td>
+        </tr>
+        <tr>
+          <td><b>상단 <code>작업: ...</code> 배지</b></td>
+          <td>클릭하면 1단계의 작업 대상 폴더 칸으로 바로 이동해 다른 캐릭터 폴더로 전환할 수 있습니다.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="sec-steps">
+    <h2>4. 1~6단계 상세 작업 가이드</h2>
+
+    <div class="box" style="margin-bottom:10px;">
+      <div class="step-hdr"><span class="step-num">STEP 1</span><b>셋팅 (폴더 · 메모리 모드 · 공통 파라미터)</b></div>
+      <ul>
+        <li><b>작업 대상 폴더 / ComfyUI 폴더 · 메모리 모드:</b> 캐릭터별 결과물 위치, ComfyUI 엔진 위치 및 VRAM/RAM 실행 모드를 지정합니다.</li>
+        <li><b>공통 일러스트 생성 파라미터 · 기본 프롬프트:</b> <code>Steps</code>(26), <code>CFG</code>(6.5), <code>LoRA 강도</code>(0.85), 공통 트리거(<code>bloomblow_illust, 1girl, female boxer</code>), 배경 접미, 공통 네거티브를 관리합니다.</li>
+      </ul>
+    </div>
+
+    <div class="box" style="margin-bottom:10px;">
+      <div class="step-hdr"><span class="step-num">STEP 2</span><b>스탠딩 추출 · 선택 (<code>768×1024</code>)</b></div>
+      <ul>
+        <li><b><code>내 캐릭터 프롬프트</code></b>에는 머리색·눈색·복장·글러브·신발 등 캐릭터 특징만 적고, <b><code>스탠딩 기본 구도 · 시선</code></b>은 아래 접힌 영역에서 따로 관리합니다.</li>
+        <li><code>🎲</code> 버튼으로 시드를 바꾸며 <code>▶ 생성</code>을 여러 번 돌려 후보를 모은 뒤, 미리보기 위에서 마우스 휠 또는 <code>◀</code>/<code>▶</code>로 비교합니다.</li>
+        <li>클릭하면 크게 보며 시드/프롬프트를 수정해 바로 재뽑기(<code>⚙ 상세 · 재뽑기</code>)하거나, 필요 없는 후보는 <code>🗑 삭제</code>로 지울 수 있습니다.</li>
+        <li>가장 마음에 드는 이미지를 골라 <b><code>📌 기준 Ref로 채택</code></b>을 누르면 3·4·5단계의 기준 캐릭터로 자동 연결됩니다.</li>
+      </ul>
+    </div>
+
+    <div class="box" style="margin-bottom:10px;">
+      <div class="step-hdr"><span class="step-num">STEP 3</span><b>파이팅 포즈 · 선택 (<code>768×1024</code>)</b></div>
+      <ul>
+        <li>2단계에서 채택한 스탠딩 Ref를 기반으로 스탠딩 전용 가드 소체 Canny 윤곽과 얼굴 IP-Adapter를 결합해 일관된 복장·체형·시선의 파이팅 포즈를 뽑습니다.</li>
+        <li><b><code>파이팅 포즈 기본 구도 · 시선</code></b>(<code>fighting_pose, fighting stance, facing right, looking ahead, focused gaze</code>)은 3단계 내 별도 접힌 영역에서 수정할 수 있습니다.</li>
+        <li>시드와 <code>IP Weight</code>(기본 <code>0.60</code>)를 바꿔 여러 장 비교한 뒤 <b><code>✔ 모션 Ref + 대표 포즈 채택</code></b>을 누르세요. <span class="muted">(4단계 표정 8종은 항상 2단계 스탠딩 Ref를 유지합니다.)</span></li>
+      </ul>
+    </div>
+
+    <div class="box" style="margin-bottom:10px;">
+      <div class="step-hdr"><span class="step-num">STEP 4</span><b>표정 8종 추출 (상반신 시트 <code>1536×1024 RGBA</code>)</b></div>
+      <ul>
+        <li><b>자동 추출 원리:</b> 공통 프롬프트에서 하의·신발·글러브 태그를 자동 제외한 상반신 프롬프트로 <b><code>01_neutral</code>(기본 표정)</b>을 먼저 뽑고, <code>BiRefNet_lite</code> + 순수 흰 여백(<code>isnet-anime</code>) 교차 누끼로 머리카락·닫힌 틈 배경을 깨끗이 제거합니다. 이후 <code>02~08</code> 표정은 <code>01_neutral</code>의 얼굴 영역만 인페인트하고 <code>01_neutral</code>의 알파 실루엣을 그대로 상속받아 모든 표정의 외곽선·배경이 100% 일치합니다.</li>
+        <li><b>개별 보정 &amp; 정리 버튼:</b>
+          <ul>
+            <li>특정 표정(예: <code>07_hit</code>, <code>08_joy</code>)만 어색하면 카드를 클릭해 시드를 바꿔 개별 재뽑기하세요.</li>
+            <li><b><code>✨ 표정 AI 배경 정리 (CPU)</code></b> — GPU 생성 없이 CPU ONNX 모델만 다시 돌려 배경 할로/구멍만 정리하고 4×2 시트를 재조립합니다.</li>
+            <li><b><code>↩ 표정 AI 원복</code></b> — AI 정리 직전 원본(<code>illust/expressions/_before_ai/</code>)으로 되돌립니다.</li>
+            <li><b><code>🗑 표정 전체 제거</code></b> — 생성된 표정 8종·시트·백업만 초기화하고(파이팅 포즈는 유지) 처음부터 다시 뽑습니다.</li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+
+    <div class="box" style="margin-bottom:10px;">
+      <div class="step-hdr"><span class="step-num">STEP 5</span><b>모션 스프라이트 (69프레임 · 24동작)</b></div>
+      <ul>
+        <li>상단의 기준 Ref에서 소체 스타일·헤어 프롬프트·의상 강조색·눈색·손목 밴드를 자동 추출해 채워줍니다(필요 시 직접 수정 가능, <code>🔍 Ref에서 다시 추출</code> / <code>스탠딩 Ref 쓰기</code> 지원).</li>
+        <li><b><code>▶ 모션 69프레임 일괄 생성</code></b> 완료 후 아래 두 보기 모드로 검수하세요:
+          <ul>
+            <li><b><code>모션 GIF 24종</code>:</b> 어두운 배경 위 실제 애니메이션 루프를 한눈에 확인하고 <code>🎞 GIF 24종 갱신</code>으로 재합성할 수 있습니다.</li>
+            <li><b><code>모션 프레임 (69)</code>:</b> 동작별 필터를 고르고 튀는 프레임만 클릭해 단일 시드 재뽑기, 또는 상단 필터 선택 후 <b><code>↻ 이 동작 재뽑기</code></b>로 해당 동작 전체(예: <code>jab</code> 2~4프레임)를 다시 뽑습니다.</li>
+          </ul>
+        </li>
+        <li>프레임 외곽 잔여 흰 점이 보이면 <b><code>✨ AI 배경 정리 (CPU)</code></b>로 필터된 범위/전체를 정리할 수 있고, 머리카락 끝이 깎였으면 <b><code>↩ 전체 AI 원복</code></b>으로 즉시 복구됩니다.</li>
+      </ul>
+    </div>
+
+    <div class="box">
+      <div class="step-hdr"><span class="step-num">STEP 6</span><b>캐릭터 팩 (<code>.bbpack</code>) 내보내기</b></div>
+      <ul>
+        <li>상단 체크리스트에서 <b>스탠딩</b> · <b>파이팅 포즈</b> · <b>표정 8종 + 4×2 시트</b> · <b>모션 69프레임</b> 준비 여부를 확인합니다.</li>
+        <li>선수 정보(성·이름·이름 표기순·나이 18~45·국적·성격/대사 톤 20종·전형·성장 곡선·가든 설정)와 권리 확인 체크박스(<code>rightsConfirmed=true</code>)를 맞춥니다.</li>
+        <li><b><code>📦 .bbpack 생성하기 (BBPACK/1)</code></b>를 누르면 공식 게임 규격(<code>1086×1448</code> 스탠딩·파이팅 투명 PNG, <code>1536×1024</code> 표정 시트, 24모션 71프레임 아틀라스 — <code>hit_hook_small</code>·<code>hit_hook_big</code> 1번은 <code>hit_small-1</code> 자동 공용)으로 패키징되며 바로 다운로드 링크가 생성됩니다.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="sec-prompt">
+    <h2>5. 프롬프트 작성 &amp; 품질 향상 요령</h2>
+    <div class="grid2">
+      <div class="box">
+        <span class="badge">권장 태그 구성</span>
+        <ul>
+          <li><b>머리:</b> 길이 + 색 + 스타일 + 앞머리를 구체적으로 적으면 표정/모션 일관성이 올라갑니다.<br/><span class="muted">예: <code>silver hair, long ponytail, wavy hair, swept bangs</code></span></li>
+          <li><b>의상/색상:</b> 흰색 의상 비율이 아주 높고 배경과 겹치면 누끼 경계가 헷갈릴 수 있으므로, 가능하면 진한 테두리/트림 색(예: <code>white sports bra with blue trim</code>)을 섞어 주세요.</li>
+          <li><b>구도 태그 위치:</b> <code>standing</code>, <code>looking at viewer</code> 같은 자세/시선 태그는 2단계·3단계 전용 입력칸에만 두고, <code>공통 캐릭터 프롬프트</code>에는 넣지 마세요.</li>
+        </ul>
+      </div>
+      <div class="box">
+        <span class="badge">표정 · 모션 누끼 팁</span>
+        <ul>
+          <li>4단계에서 <code>02~08</code> 표정이 모두 공유하는 실루엣은 <b><code>01_neutral</code></b>에서 결정됩니다. 머리카락 틈이나 배경 정리가 애매하면 먼저 <code>01_neutral</code> 시드를 바꿔 깔끔한 1번을 잡은 뒤 나머지를 뽑으세요.</li>
+          <li>머리카락 바깥에 반투명 회빛 잔선이 살짝 남는 것은 원화 자체의 외곽 얇은 머리카락 결을 살리기 위해 보존하는 정상 동작입니다.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="sec-faq">
+    <h2>6. 자주 묻는 질문 / 문제 해결</h2>
+    <ul>
+      <li><b>다운로드 중 인터넷이 끊기거나 <code>■ 중지</code>를 눌렀어요:</b> 걱정하지 말고 1단계에서 다시 <code>⚙ 경로 저장 · 누락 항목 자동 다운로드</code>를 누르세요. <code>.part</code> 임시 파일에서 이어받기 됩니다.</li>
+      <li><b>모션 Ref를 파이팅 포즈로 바꿨다가 스탠딩으로 되돌리고 싶어요:</b> 5단계 상단의 <code>스탠딩 Ref 쓰기</code> 버튼을 누르거나 2단계에서 <code>📌 기준 Ref로 채택</code>을 다시 누르면 즉시 바뀝니다.</li>
+      <li><b>직접 폴더에서 이미지를 지웠는데 웹 화면에 아직 떠 있어요:</b> 해당 단계 패널 오른쪽 위의 <code>↻ 새로고침</code> 버튼을 누르세요. 그래도 이전 화면이 보이면 브라우저에서 <code>Ctrl + F5</code>로 강력 새로고침하세요.</li>
+      <li><b>포트 변경 / 수동 실행:</b> 이미 <code>8788</code> 포트를 다른 프로그램이 사용 중이면 CMD/PowerShell에서 <code>python_embeded\python.exe bloomblow_studio.py --port 8790</code>으로 다른 포트를 지정해 실행할 수 있습니다.</li>
+      <li><b>지원 환경변수(고급 사용자용):</b> <code>BLOOMBLOW_COMFY_DIR</code>, <code>BLOOMBLOW_COMFY_PY</code>, <code>BLOOMBLOW_SEED_ROOT</code>, <code>BLOOMBLOW_PROJECT_DIR</code>, <code>BLOOMBLOW_COMFY_URL</code>로 기본 경로 및 ComfyUI 포트를 덮어쓸 수 있습니다.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

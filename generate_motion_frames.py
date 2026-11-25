@@ -1,0 +1,1186 @@
+"""End-to-end automated BloomBlow motion-frame generator (the-seed + ComfyUI motion LoRA + pixel composite)."""
+
+import argparse
+import gc
+import http.client
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+import cv2
+import numpy as np
+from PIL import Image
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _first_existing(env_key: str, *candidates: str) -> str:
+    val = os.environ.get(env_key, "").strip()
+    if val:
+        return val
+    for c in candidates:
+        if os.path.exists(c):
+            return os.path.abspath(c)
+    return os.path.abspath(candidates[-1])
+
+
+COMFY_URL = os.environ.get("BLOOMBLOW_COMFY_URL", "http://127.0.0.1:8188").rstrip("/")
+COMFY_ROOT = _first_existing(
+    "BLOOMBLOW_COMFY_DIR",
+    os.path.join(_HERE, "ComfyUI"),
+    os.path.join(_HERE, "..", "ComfyUI"),
+    os.path.join(_HERE, "..", "ComfyUI_windows_portable", "ComfyUI"),
+    os.path.join(_HERE, "..", "BloomBlow-Test", "ComfyUI"),
+    r"C:\workspace\AI\BloomBlow-Test\ComfyUI",
+)
+SEED_ROOT = _first_existing(
+    "BLOOMBLOW_SEED_ROOT",
+    os.path.join(_HERE, "assets", "the-seed"),
+    os.path.join(_HERE, "the-seed"),
+    os.path.join(_HERE, "..", "the-seed"),
+    os.path.join(_HERE, "..", "BloomBlow-Asset", "the-seed"),
+    r"g:\내 드라이브\Work\BloomBlow-Asset\the-seed",
+)
+PROGRAM_LORA_DIR = os.environ.get("BLOOMBLOW_LORA_DIR", os.path.join(_HERE, "loras"))
+COMFY_INPUT = os.environ.get("BLOOMBLOW_COMFY_INPUT", os.path.join(COMFY_ROOT, "input"))
+COMFY_OUTPUT = os.environ.get("BLOOMBLOW_COMFY_OUTPUT", os.path.join(COMFY_ROOT, "output"))
+
+
+def sync_program_loras(comfy_root: str = COMFY_ROOT) -> list[str]:
+    """Ensure program-managed BloomBlow LoRAs are staged into ComfyUI/models/loras/bloomblow."""
+    if not os.path.isdir(PROGRAM_LORA_DIR) or not os.path.isdir(comfy_root):
+        return []
+    dst_dir = os.path.join(comfy_root, "models", "loras", "bloomblow")
+    os.makedirs(dst_dir, exist_ok=True)
+    copied = []
+    for fn in sorted(os.listdir(PROGRAM_LORA_DIR)):
+        if not fn.lower().endswith(".safetensors"):
+            continue
+        src = os.path.join(PROGRAM_LORA_DIR, fn)
+        dst = os.path.join(dst_dir, fn)
+        if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src):
+            shutil.copy2(src, dst)
+            copied.append(fn)
+    return copied
+
+# Exact 12-color material mask IDs from BloomBlow the-seed *-material.png
+HAIR_RGB = np.array([239, 63, 85], dtype=np.uint8)
+SKIN_RGB = np.array([197, 145, 109], dtype=np.uint8)
+EYE_RGB = np.array([126, 232, 57], dtype=np.uint8)
+SHORTS_MAIN_RGB = np.array([62, 124, 244], dtype=np.uint8)
+SHORTS_TRIM_RGB = np.array([44, 211, 221], dtype=np.uint8)
+GLOVE_MAIN_RGB = np.array([155, 89, 238], dtype=np.uint8)
+GLOVE_CUFF_RGB = np.array([242, 90, 184], dtype=np.uint8)
+BRA_MAIN_RGB = np.array([77, 220, 113], dtype=np.uint8)
+BRA_TRIM_RGB = np.array([14, 143, 92], dtype=np.uint8)
+BOOT_MAIN_RGB = np.array([250, 215, 66], dtype=np.uint8)
+BOOT_SOLE_RGB = np.array([241, 139, 40], dtype=np.uint8)
+
+
+NO_BRA_KEYS = ("topless", "nude", "naked", "no bra", "bare chest")
+
+
+def detect_topless(text: str) -> bool:
+    """Return True when a character/outfit prompt requests a bare upper torso (`topless`)."""
+    low = (text or "").lower()
+    return any(k in low for k in NO_BRA_KEYS)
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Automated BloomBlow motion sprite pipeline via ComfyUI API.")
+    p.add_argument("--style", default="short", help="Base the-seed hairstyle folder (e.g. short, bob, long)")
+    p.add_argument("--frames", nargs="+", default=["idle-1", "straight-2"], help="Frames to generate, or 'all'")
+    p.add_argument("--hair-prompt", default="silver hair, long hair, wavy hair, side-swept bangs")
+    p.add_argument("--skirt", action="store_true", help="Also replace shorts with skirt in prompt/mask")
+    p.add_argument("--topless", action="store_true", help="Replace sports bra with bare chest in prompt/mask")
+    p.add_argument("--skirt-prompt", default="teal pleated miniskirt, white waistband")
+    p.add_argument("--match-outfit", action="store_true", help="Deterministically recolor bra/boots via material mask to match palette")
+    p.add_argument("--eye-color", default="", help="Optional eye iris color name or #RRGGBB hex")
+    p.add_argument("--cuff-color", default="", help="Optional glove cuff color name or #RRGGBB hex")
+    p.add_argument("--glove-color", default="", help="Optional boxing glove main color name or #RRGGBB hex")
+    p.add_argument("--boot-color", default="", help="Optional boxing boot main color name or #RRGGBB hex")
+    p.add_argument("--accent-color", default="", help="Optional outfit accent color name for prompt text")
+    p.add_argument("--ref-image", default="", help="Optional reference character illustration for IP-Adapter color/style lock")
+    p.add_argument("--ip-weight", type=float, default=0.45, help="IP-Adapter weight when --ref-image is set")
+    p.add_argument("--lora", default=r"bloomblow\bloomblow_motion_animagine31_v1.safetensors")
+    p.add_argument("--lora-strength", type=float, default=0.9)
+    p.add_argument("--canny-strength", type=float, default=0.55)
+    p.add_argument("--denoise", type=float, default=1.0)
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--out-dir", default=os.path.join(COMFY_OUTPUT, "BloomBlowAuto"))
+    p.add_argument("--skip-existing", action="store_true", help="Skip frames whose output PNG already exists")
+    p.add_argument("--no-gif", action="store_true", help="Skip writing per-motion animated GIFs into _motion_gifs")
+    return p.parse_args()
+
+
+SKIRT_COLORS = {
+    "teal": (12, 144, 158),
+    "cyan": (12, 165, 190),
+    "blue": (32, 108, 215),
+    "navy": (28, 44, 96),
+    "black": (36, 40, 48),
+    "red": (185, 34, 42),
+    "pink": (215, 105, 148),
+    "purple": (135, 72, 195),
+    "green": (38, 168, 86),
+    "amber": (218, 148, 32),
+    "gold": (218, 165, 42),
+    "orange": (225, 122, 36),
+    "brown": (128, 76, 48),
+    "gray": (136, 142, 152),
+    "white": (232, 236, 240),
+}
+
+EXTRA_HAIR_COLORS = {
+    **SKIRT_COLORS,
+    "silver": (200, 206, 218),
+    "grey": (136, 142, 152),
+    "platinum": (228, 226, 214),
+    "blonde": (234, 202, 118),
+    "blond": (234, 202, 118),
+    "brunette": (92, 58, 38),
+    "auburn": (152, 62, 38),
+    "chestnut": (136, 72, 44),
+    "lavender": (176, 148, 224),
+    "violet": (132, 76, 196),
+    "magenta": (206, 66, 152),
+    "crimson": (176, 28, 42),
+    "scarlet": (204, 38, 42),
+    "aqua": (48, 196, 210),
+    "turquoise": (38, 186, 182),
+    "emerald": (32, 164, 96),
+    "mint": (118, 214, 174),
+    "ash": (156, 154, 150),
+    "dark": (34, 38, 46),
+}
+
+
+def first_color_name(text: str, extra: dict[str, tuple[int, int, int]] | None = None) -> str:
+    """Return the earliest mentioned palette color name (word-boundary), so 'white ... with red trim' picks 'white'."""
+    s = (text or "").lower()
+    palette = extra or SKIRT_COLORS
+    best_pos, best_name = len(s) + 1, ""
+    for name in palette:
+        m = re.search(rf"\b{re.escape(name)}\b", s)
+        if m and m.start() < best_pos:
+            best_pos, best_name = m.start(), name
+    return best_name
+
+
+def parse_color(val: str) -> tuple[int, int, int] | None:
+    s = (val or "").strip().lower()
+    if not s or s in ("keep", "orig", "original", "none"):
+        return None
+    if s.startswith("#") and len(s) == 7:
+        return (int(s[1:3], 16), int(s[3:5], 16), int(s[5:7], 16))
+    cname = first_color_name(s)
+    return SKIRT_COLORS[cname] if cname else None
+
+
+def pick_skirt_color(prompt: str) -> tuple[int, int, int]:
+    return parse_color(prompt) or (42, 46, 54)
+
+
+def recolor_part(img: np.ndarray, mask: np.ndarray, target_rgb: tuple[int, int, int]) -> np.ndarray:
+    """Recolor masked pixels while preserving satin specular sheen, shading contrast, and dark outlines."""
+    if not np.any(mask):
+        return img
+    out = img.copy()
+    rgb_f = out[:, :, :3].astype(np.float32) / 255.0
+    lum = 0.299 * rgb_f[:, :, 0] + 0.587 * rgb_f[:, :, 1] + 0.114 * rgb_f[:, :, 2]
+
+    fab = mask & (lum > 0.10)
+    if not np.any(fab):
+        fab = mask
+    p50 = max(0.08, float(np.percentile(lum[fab], 50)))
+    p90 = max(p50 + 0.04, float(np.percentile(lum[fab], 90)))
+    tgt = np.array(target_rgb, dtype=np.float32) / 255.0
+    tgt_l = 0.299 * tgt[0] + 0.587 * tgt[1] + 0.114 * tgt[2]
+
+    rel = lum / p50
+    if tgt_l > 0.72 and p50 < 0.25:
+        # Lift very dark sources (e.g. royal blue boots) only when mapping to bright white
+        shade = np.clip(0.40 + 0.60 * rel, 0.20, 1.35)
+    elif tgt_l < 0.35:
+        shade = np.clip(rel ** 1.35, 0.18, 1.55)
+    else:
+        shade = np.clip(rel ** 1.15, 0.18, 1.45)
+
+    new_rgb = np.clip(tgt[None, None, :] * shade[:, :, None], 0.0, 1.0)
+    hi = np.clip((lum - (p50 + 0.25 * (p90 - p50))) / max(0.06, p90 - p50), 0.0, 1.0)
+    spec_strength = 0.42 if tgt_l < 0.35 else (0.55 if tgt_l < 0.72 else 0.75)
+    spec = (hi ** 1.4) * spec_strength
+    new_rgb = new_rgb * (1.0 - spec[:, :, None]) + spec[:, :, None]
+
+    dark_w = np.clip((lum - 0.03) / 0.10, 0.0, 1.0)[:, :, None]
+    gray = np.repeat(lum[:, :, None], 3, axis=2)
+    new_rgb = gray * (1.0 - dark_w) + new_rgb * dark_w
+
+    apply = mask & (out[:, :, 3] > 20) if out.shape[2] == 4 else mask
+    out[apply, :3] = np.clip(new_rgb[apply] * 255.0, 0, 255).astype(np.uint8)
+    return out
+
+
+def _iris_mask(img: np.ndarray, mat: np.ndarray) -> np.ndarray:
+    """Select green/yellow-lime iris pixels (including 1px AA rim) while leaving sclera, lashes, and warm skin untouched."""
+    eye_box = cv2.dilate(match_colors(mat, [EYE_RGB]).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    r, g, b = img[:, :, 0].astype(np.int16), img[:, :, 1].astype(np.int16), img[:, :, 2].astype(np.int16)
+    return eye_box & (g >= r - 12) & (g >= b + 18) & (g >= 45)
+
+
+def recolor_outfit(
+    rgba: np.ndarray,
+    mat: np.ndarray,
+    accent_rgb: tuple[int, int, int],
+    include_shorts: bool = False,
+    eye_rgb: tuple[int, int, int] | None = None,
+    cuff_rgb: tuple[int, int, int] | None = None,
+    glove_rgb: tuple[int, int, int] | None = None,
+    boot_rgb: tuple[int, int, int] | None = None,
+) -> np.ndarray:
+    """Sync bra, boots (and optionally shorts, iris, boxing gloves, glove cuffs) deterministically via material IDs."""
+    out = recolor_part(rgba, match_colors(mat, [BRA_MAIN_RGB]), accent_rgb)
+    out = recolor_part(out, match_colors(mat, [BRA_TRIM_RGB]), (234, 238, 242))
+    out = recolor_part(out, match_colors(mat, [BOOT_MAIN_RGB]), boot_rgb if boot_rgb is not None else (232, 236, 240))
+    out = recolor_part(out, match_colors(mat, [BOOT_SOLE_RGB]), (195, 28, 32))
+    if include_shorts:
+        out = recolor_part(out, match_colors(mat, [SHORTS_MAIN_RGB]), accent_rgb)
+        out = recolor_part(out, match_colors(mat, [SHORTS_TRIM_RGB]), (234, 238, 242))
+    if glove_rgb is not None:
+        out = recolor_part(out, match_colors(mat, [GLOVE_MAIN_RGB]), glove_rgb)
+    if cuff_rgb is not None:
+        out = recolor_part(out, match_colors(mat, [GLOVE_CUFF_RGB]), cuff_rgb)
+    if eye_rgb is not None:
+        out = recolor_part(out, _iris_mask(out, mat), eye_rgb)
+    return out
+
+
+def match_colors(mat: np.ndarray, colors: list[np.ndarray]) -> np.ndarray:
+    mask = np.zeros(mat.shape[:2], dtype=bool)
+    for c in colors:
+        mask |= np.all(mat == c, axis=-1)
+    return mask
+
+
+def build_face_hair_masks(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
+    """Return (hair_raw, hair_zone, eye_protect, has_open_eye) strictly anchored to material masks."""
+    scale = mat.shape[0] / 1254.0
+    hair_raw = match_colors(mat, [HAIR_RGB])
+    eye_raw = match_colors(mat, [EYE_RGB])
+    min_eye_area = max(6, int(round(20 * scale * scale)))
+    if np.any(eye_raw):
+        n_el, e_lbl, e_stats, _ = cv2.connectedComponentsWithStats(eye_raw.astype(np.uint8))
+        keep_e = np.zeros_like(eye_raw)
+        for ei in range(1, n_el):
+            if e_stats[ei, cv2.CC_STAT_AREA] >= min_eye_area:
+                keep_e |= (e_lbl == ei)
+        eye_raw = keep_e
+
+    skin_raw = match_colors(mat, [SKIN_RGB])
+    gloves_raw = match_colors(mat, [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB])
+    if np.any(eye_raw):
+        # Open-eye frames: never expand into forehead skin/eyebrows/eyes
+        eye_protect = (skin_raw | (cv2.dilate(eye_raw.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)) & (~hair_raw) & (~gloves_raw)
+        hair_zone = (cv2.dilate(hair_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~skin_raw) & (~eye_raw)
+    else:
+        # No-open-eye frames: close only tiny <13px bang pinch crevices (lose-3) while keeping cheeks/mouth/lashes intact
+        k_pinch = max(9, int(round(13 * scale)) | 1)
+        hair_pinch = cv2.morphologyEx(hair_raw.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_pinch, k_pinch))) > 0
+        eye_protect = skin_raw & (~hair_pinch) & (~gloves_raw)
+        hair_zone = (cv2.dilate(hair_pinch.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~eye_protect)
+    return hair_raw, hair_zone, eye_protect, bool(np.any(eye_raw))
+
+
+def _infer_hair_rgb(hair_prompt: str) -> tuple[int, int, int] | None:
+    hp = (hair_prompt or "").lower()
+    if any(k in hp for k in ("multicolor", "rainbow", "two-tone", "two tone", "gradient", "ombre")):
+        return None
+    # Prefer the color word attached directly to 'hair' (e.g. 'black hair'), else earliest extended color
+    m = re.search(r"\b([a-z]+)\s+hair\b", hp)
+    if m and m.group(1) in EXTRA_HAIR_COLORS:
+        return EXTRA_HAIR_COLORS[m.group(1)]
+    cname = first_color_name(hp, EXTRA_HAIR_COLORS)
+    return EXTRA_HAIR_COLORS[cname] if cname else None
+
+
+def prepare_inputs(
+    style: str,
+    frame: str,
+    skirt: bool,
+    work_prefix: str,
+    skirt_rgb: tuple[int, int, int] = (12, 144, 158),
+    match_outfit: bool = False,
+    hair_prompt: str = "",
+    eye_rgb: tuple[int, int, int] | None = None,
+    cuff_rgb: tuple[int, int, int] | None = None,
+    glove_rgb: tuple[int, int, int] | None = None,
+    boot_rgb: tuple[int, int, int] | None = None,
+    topless: bool = False,
+) -> tuple[str, str, str, dict]:
+    stem = f"seed-{style}-{frame}"
+    sprite_path = os.path.join(SEED_ROOT, style, f"{stem}.png")
+    mat_path = os.path.join(SEED_ROOT, style, f"{stem}-material.png")
+    if not os.path.exists(sprite_path) or not os.path.exists(mat_path):
+        raise FileNotFoundError(f"Missing {stem} sprite/material in {SEED_ROOT}/{style}")
+
+    size = 1024
+    with Image.open(sprite_path) as im_s, Image.open(mat_path) as im_m:
+        orig_1254 = np.asarray(im_s.convert("RGBA"))
+        mat_1254 = np.asarray(im_m.convert("RGB"))
+        if match_outfit:
+            orig_1254 = recolor_outfit(
+                orig_1254, mat_1254, skirt_rgb, include_shorts=not skirt,
+                eye_rgb=eye_rgb, cuff_rgb=cuff_rgb, glove_rgb=glove_rgb, boot_rgb=boot_rgb,
+            )
+        elif eye_rgb is not None or cuff_rgb is not None or glove_rgb is not None or boot_rgb is not None:
+            if glove_rgb is not None:
+                orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [GLOVE_MAIN_RGB]), glove_rgb)
+            if cuff_rgb is not None:
+                orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [GLOVE_CUFF_RGB]), cuff_rgb)
+            if boot_rgb is not None:
+                orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [BOOT_MAIN_RGB]), boot_rgb)
+            if eye_rgb is not None:
+                orig_1254 = recolor_part(orig_1254, _iris_mask(orig_1254, mat_1254), eye_rgb)
+        rgba_work = np.asarray(Image.fromarray(orig_1254, mode="RGBA").resize((size, size), Image.Resampling.LANCZOS))
+        mat_work = np.asarray(im_m.convert("RGB").resize((size, size), Image.Resampling.NEAREST))
+
+    # White background composite at SDXL native 1024 resolution
+    white = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+    white.paste(Image.fromarray(rgba_work, mode="RGBA"), (0, 0), Image.fromarray(rgba_work, mode="RGBA"))
+    rgb_work = np.asarray(white.convert("RGB"))
+
+    hair_raw, hair_clean, eye_protect, has_open_eye = build_face_hair_masks(mat_work)
+    shorts_raw = match_colors(mat_work, [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB])
+    bra_raw = match_colors(mat_work, [BRA_MAIN_RGB, BRA_TRIM_RGB])
+    boots_raw = match_colors(mat_work, [BOOT_MAIN_RGB, BOOT_SOLE_RGB])
+    skin_raw = match_colors(mat_work, [SKIN_RGB])
+    opaque = rgba_work[:, :, 3] > 128
+    # Use alpha silhouette (not material != 0) so black closed eyes/mouths/outlines stay solid inside body_solid
+    body_solid = cv2.morphologyEx((opaque & ~hair_raw).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)) > 0
+
+    # Asymmetric hair growth: cv2.dilate shifts toward opposite side of kernel center (top half -> down, right half -> left)
+    k_round = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (109, 109))
+    hair_exp = cv2.dilate(hair_clean.astype(np.uint8), k_round, iterations=1) > 0
+    k_left = np.zeros((95, 121), np.uint8)
+    k_left[35:, 50:] = 1  # stretches up and leftward behind head
+    hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_left, iterations=1) > 0
+    hp_low = hair_prompt.lower()
+    if any(k in hp_low for k in ("long", "twin", "drill", "tail", "side up", "side-up", "pigtail")):
+        # Allow long hair / twintails / two-side-up tails to grow downward & backward behind torso
+        k_tail = np.zeros((281, 241), np.uint8)
+        k_tail[:145, 95:] = 1
+        hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_tail, iterations=1) > 0
+    if any(k in hp_low for k in ("side up", "side-up", "half up", "half-up", "twin", "pony", "bun", "updo", "pigtail")):
+        # Allow tied side-up / high-tied hair tails & ribbons to expand upward and outward above the crown
+        k_up = np.zeros((131, 131), np.uint8)
+        k_up[55:, :] = 1
+        hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_up, iterations=1) > 0
+
+    gloves_raw = match_colors(mat_work, [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB])
+    glove_shield = cv2.dilate(gloves_raw.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)), iterations=1) > 0
+
+    hair_region = hair_clean | (hair_exp & (~body_solid) & (~glove_shield))
+    # Never let dilated hair jump across torso/shoulder into armpit/chest gaps
+    n_hc, hc_lbl = cv2.connectedComponents(hair_region.astype(np.uint8))
+    touch_ids = set(np.unique(hc_lbl[hair_clean])) - {0}
+    inpaint_mask = np.isin(hc_lbl, list(touch_ids)) if touch_ids else hair_clean.copy()
+
+    # Shaded hair base: tint slightly dilated hair rim so 1-2px cyan fringe specs never survive at lower LoRA strengths
+    gray_work = cv2.cvtColor(rgb_work, cv2.COLOR_RGB2GRAY)
+    hair_tint = (cv2.dilate(hair_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~skin_raw) & (~gloves_raw) & (~match_colors(mat_work, [EYE_RGB]))
+    hair_rgb = _infer_hair_rgb(hair_prompt)
+    if hair_rgb is not None:
+        base_for_inpaint = recolor_part(rgb_work, hair_tint, hair_rgb)
+    else:
+        bright_hair = not any(k in hp_low for k in ("black", "dark", "navy", "brown", "brunette"))
+        silv = np.clip(gray_work.astype(np.float32) * 0.72 + (80.0 if bright_hair else 25.0), 20, 248).astype(np.uint8)
+        base_for_inpaint = rgb_work.copy()
+        base_for_inpaint[hair_tint] = np.stack([silv] * 3, axis=-1)[hair_tint]
+
+    # Preserve interior bang strand Canny near face skin unless prompt asks for a different bang/silhouette style
+    canny_edges = cv2.Canny(gray_work, 80, 180)
+    keep_bangs = not any(k in hp_low for k in ("blunt", "hime", "twin", "drill", "side up", "side-up"))
+    face_bangs = (
+        (cv2.erode(hair_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+        & (cv2.dilate(skin_raw.astype(np.uint8), np.ones((65, 65), np.uint8)) > 0)
+        if keep_bangs
+        else np.zeros_like(hair_raw)
+    )
+    canny_erase = (cv2.dilate(hair_clean.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0) & (~eye_protect) & (~face_bangs)
+
+    eye_box_protect = cv2.dilate(match_colors(mat_work, [EYE_RGB]).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    bare_body_mask = np.zeros_like(hair_raw)
+    bra_full = np.zeros_like(hair_raw)
+    if topless and np.any(bra_raw):
+        bra_shield = gloves_raw | boots_raw | eye_box_protect | (np.zeros_like(hair_raw) if skirt else shorts_raw)
+        # MORPH_CLOSE captures internal mat==(0,0,0) seam/outline pixels inside the bra
+        bra_full = (cv2.morphologyEx(bra_raw.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8)) > 0) & (~bra_shield)
+        bra_zone = (cv2.dilate(bra_full.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0) & (~bra_shield)
+        inpaint_mask |= bra_zone
+        bare_body_mask |= bra_zone
+        bra_clean_m = bra_full | ((cv2.dilate(bra_full.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~skin_raw) & (~opaque) & (~bra_shield))
+        base_for_inpaint = cv2.inpaint(base_for_inpaint, bra_clean_m.astype(np.uint8) * 255, 11, cv2.INPAINT_TELEA)
+        canny_erase |= cv2.dilate(bra_full.astype(np.uint8), np.ones((17, 17), np.uint8)) > 0
+
+    if skirt:
+        k_sk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (49, 49))
+        shorts_exp = cv2.dilate(shorts_raw.astype(np.uint8), k_sk, iterations=1) > 0
+        k_down = np.zeros((65, 33), np.uint8)
+        k_down[32:, :] = 1
+        shorts_exp |= cv2.dilate(shorts_raw.astype(np.uint8), k_down, iterations=1) > 0
+
+        upper_protect = match_colors(mat_work, [BRA_MAIN_RGB, BRA_TRIM_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB]) | gloves_raw
+        upper_protect = cv2.dilate(upper_protect.astype(np.uint8), np.ones((7, 7), np.uint8), iterations=1) > 0
+        skirt_mask = (shorts_raw | shorts_exp) & (~upper_protect)
+        inpaint_mask |= skirt_mask
+        # Bridge the shorts leg-split air gap in base_for_inpaint so the latent starts as a continuous skirt silhouette
+        shorts_bridge = cv2.morphologyEx(shorts_raw.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((25, 65), np.uint8)) > 0
+        skirt_fill = (shorts_raw | (shorts_bridge & (~opaque))) & (~upper_protect)
+        base_for_inpaint[skirt_fill] = skirt_rgb
+        canny_erase |= (cv2.dilate(shorts_raw.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0)
+
+    canny_edges[canny_erase] = 0
+    canny_rgb = np.stack([canny_edges] * 3, axis=-1)
+    inpaint_mask = (inpaint_mask & ((~eye_protect) | bare_body_mask)) & (~eye_box_protect)
+    soft_mask = cv2.GaussianBlur(np.where(inpaint_mask, 255, 0).astype(np.uint8), (7, 7), 0)
+    # Keep 100% denoise inside narrow hair strands & bare-body garment zones so old seams never linger
+    soft_mask[hair_clean] = 255
+    if topless and np.any(bra_full):
+        soft_mask[bra_full & (~gloves_raw)] = 255
+    skin_core = (cv2.erode(skin_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~hair_clean) & (~bare_body_mask)
+    soft_mask[skin_core | eye_box_protect | gloves_raw] = 0
+
+    base_fn = f"{work_prefix}_{stem}_base.png"
+    mask_fn = f"{work_prefix}_{stem}_mask.png"
+    canny_fn = f"{work_prefix}_{stem}_canny.png"
+    Image.fromarray(base_for_inpaint).save(os.path.join(COMFY_INPUT, base_fn))
+    Image.fromarray(soft_mask, mode="L").save(os.path.join(COMFY_INPUT, mask_fn))
+    Image.fromarray(canny_rgb).save(os.path.join(COMFY_INPUT, canny_fn))
+
+    ctx = {
+        "orig_1254": orig_1254,
+        "mat_1254": mat_1254,
+        "inpaint_mask_768": inpaint_mask,
+        "has_eyes": has_open_eye,
+    }
+    return base_fn, mask_fn, canny_fn, ctx
+
+
+def _color_label(val: str) -> str:
+    """Resolve a color name or #RRGGBB hex to its closest palette color name for SDXL prompts."""
+    cname = first_color_name(val)
+    if cname:
+        return cname
+    rgb = parse_color(val)
+    if not rgb:
+        return ""
+    return min(
+        SKIRT_COLORS.items(),
+        key=lambda kv: sum((a - b) ** 2 for a, b in zip(rgb, kv[1])),
+    )[0]
+
+
+def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str, args, has_eyes: bool = True) -> str:
+    motion_name, order_str = frame.rsplit("-", 1)
+    motion_tag = f"motion_{motion_name}, frame_{int(order_str):02d}"
+    accent_col = _color_label(getattr(args, "accent_color", "")) or (first_color_name(getattr(args, "skirt_prompt", "")) if args.skirt else "")
+    bra_col = accent_col or "teal"
+    glove_col = _color_label(getattr(args, "glove_color", ""))
+    cuff_col = _color_label(getattr(args, "cuff_color", ""))
+    boot_col = _color_label(getattr(args, "boot_color", ""))
+    glove_txt = f"{glove_col or 'red'} boxing gloves" + (f" with {cuff_col} cuffs" if cuff_col else "")
+    boot_txt = f"{boot_col} boxing boots" if boot_col else ("white boxing boots" if args.match_outfit else "blue boots")
+    topless = bool(getattr(args, "topless", False))
+    top_txt = "topless, bare chest, breasts, nipples, nsfw" if topless else f"{bra_col} sports bra"
+    if args.skirt:
+        bot_txt = f"{args.skirt_prompt}, pleated skirt, skirt hem"
+    elif args.match_outfit:
+        bot_txt = f"{bra_col} boxing shorts with white trim"
+    else:
+        bot_txt = "cyan shorts"
+    outfit_txt = f"{top_txt}, {bot_txt}, {boot_txt}, {glove_txt}"
+    hp_low = args.hair_prompt.lower()
+    hair_pos = args.hair_prompt
+    neg = (
+        "lowres, bad anatomy, extra arms, extra hands, blurry, watermark, text, photorealistic, 3d, "
+        "chromatic aberration, color fringing, white outline, blue outline, sticker"
+    )
+    if topless:
+        neg += ", sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top, nippleless, censored, barbie doll anatomy"
+    if not any(k in hp_low for k in ("blue", "cyan", "teal", "aqua", "navy", "azure", "indigo")):
+        neg += ", blue hair"
+    if any(k in hp_low for k in ("black", "dark", "brunette")) and not any(k in hp_low for k in ("silver", "grey", "gray", "white", "ash")):
+        neg += ", silver hair, grey hair, gray hair, white hair"
+    tied_keys = ("ponytail", "twin", "tied", "bun", "side up", "side-up", "half up", "half-up", "pigtail", "updo", "drill")
+    if not any(k in hp_low for k in tied_keys):
+        hair_pos += ", hair down, loose hair"
+        neg += ", ponytail, high ponytail, side ponytail, twin tails, tied hair, hair tie, hairband, hair ribbon, red ribbon"
+    if not has_eyes:
+        hair_pos += ", hair over eyes, bangs covering eyes"
+        neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
+    free_hair = any(k in hp_low for k in ("twin", "drill", "blunt", "hime", "side up", "side-up", "half up", "half-up", "pigtail"))
+    base_d = 1.0 if topless else (0.92 if free_hair else 0.80)
+    denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.95 if topless else (0.85 if free_hair else 0.75))
+    lora_str = min(args.lora_strength, 0.45) if topless else args.lora_strength
+    pos = (
+        f"bloomblow_motion, 1girl, female boxer, boxing gloves, facing right, side view, {motion_tag}, "
+        f"{hair_pos}, {outfit_txt}, crisp dark outline, simple background, white background"
+    )
+    if args.skirt:
+        neg += ", boxing shorts, shorts, dolphin shorts, gym shorts, split hem"
+        sp_low = args.skirt_prompt.lower()
+        for stray in ("red", "pink", "gray", "grey", "beige"):
+            if stray not in sp_low:
+                neg += f", {stray} skirt"
+
+    prefix = f"BloomBlowAutoTmp/{frame}"
+    wf = {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "animagine-xl-3.1.safetensors"}},
+        "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": args.lora, "strength_model": lora_str, "strength_clip": lora_str}},
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": pos}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
+        "5": {"class_type": "LoadImage", "inputs": {"image": base_fn}},
+        "6": {"class_type": "LoadImage", "inputs": {"image": mask_fn}},
+        "7": {"class_type": "LoadImage", "inputs": {"image": canny_fn}},
+        "8": {"class_type": "ImageToMask", "inputs": {"image": ["6", 0], "channel": "red"}},
+        "9": {"class_type": "VAEEncode", "inputs": {"pixels": ["5", 0], "vae": ["1", 2]}},
+        "10": {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["9", 0], "mask": ["8", 0]}},
+        "12": {"class_type": "ControlNetLoader", "inputs": {"control_net_name": "controlnet-canny-sdxl-1.0.safetensors"}},
+        "13": {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "control_net": ["12", 0], "image": ["7", 0], "strength": args.canny_strength, "start_percent": 0.0, "end_percent": 0.85}},
+        "14": {"class_type": "KSampler", "inputs": {
+            "model": ["2", 0], "seed": args.seed, "steps": 28, "cfg": 6.5,
+            "sampler_name": "euler_ancestral", "scheduler": "normal",
+            "positive": ["13", 0], "negative": ["13", 1],
+            "latent_image": ["10", 0], "denoise": denoise_val
+        }},
+        "15": {"class_type": "VAEDecode", "inputs": {"samples": ["14", 0], "vae": ["1", 2]}},
+        "16": {"class_type": "SaveImage", "inputs": {"images": ["15", 0], "filename_prefix": prefix}}
+    }
+    if ref_fn:
+        ip_wt_type = "style transfer" if topless else "linear"
+        ip_w = min(args.ip_weight, 0.30) if topless else args.ip_weight
+        ip_end_at = 0.60 if topless else 0.85
+        wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"}}
+        wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
+        wf["22"] = {"class_type": "LoadImage", "inputs": {"image": ref_fn}}
+        wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
+            "model": ["2", 0], "ipadapter": ["20", 0], "image": ["22", 0], "clip_vision": ["21", 0],
+            "weight": ip_w, "weight_type": ip_wt_type, "combine_embeds": "concat",
+            "start_at": 0.0, "end_at": ip_end_at, "embeds_scaling": "V only"
+        }}
+        wf["14"]["inputs"]["model"] = ["23", 0]
+    payload = json.dumps({"prompt": wf, "client_id": str(uuid.uuid4())}).encode("utf-8")
+    pid = json.loads(
+        urllib.request.urlopen(
+            urllib.request.Request(f"{COMFY_URL}/prompt", data=payload, headers={"Content-Type": "application/json"}),
+            timeout=30,
+        ).read()
+    )["prompt_id"]
+    for _ in range(180):
+        time.sleep(2)
+        h = comfy_history(pid)
+        if pid in h:
+            item = h[pid]
+            if item["status"]["status_str"] != "success":
+                raise RuntimeError(f"ComfyUI failed: {item['status']}")
+            img = item["outputs"]["16"]["images"][0]
+            return os.path.join(COMFY_OUTPUT, img.get("subfolder", ""), img["filename"])
+    raise TimeoutError(f"Timed out generating {frame}")
+
+
+def comfy_history(pid: str, retries: int = 5) -> dict:
+    """Fetch ComfyUI /history/{pid} with tolerance for transient local socket hiccups."""
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(f"{COMFY_URL}/history/{pid}", timeout=15) as resp:
+                return json.loads(resp.read())
+        except (urllib.error.URLError, ConnectionResetError, ConnectionAbortedError, TimeoutError, http.client.HTTPException) as exc:
+            last_exc = exc
+            if attempt + 1 < retries:
+                time.sleep(1.5)
+    raise RuntimeError(f"ComfyUI 연결 끊김 (/history/{pid}): {last_exc}") from last_exc
+
+
+def remove_white_bg_flood(rgb: np.ndarray, outside_seeds: np.ndarray, hair_air: np.ndarray | None = None) -> np.ndarray:
+    h, w = rgb.shape[:2]
+    max_c = rgb.max(axis=-1).astype(np.int16)
+    min_c = rgb.min(axis=-1).astype(np.int16)
+    warm_diff = rgb[:, :, 0].astype(np.int16) - rgb[:, :, 2].astype(np.int16)
+    is_near_white = ((min_c >= 238) & ((max_c - min_c) <= 18) & (warm_diff <= 10)).astype(np.uint8)
+
+    # Flood-fill from borders + known transparent non-mask pixels
+    work = is_near_white.copy()
+    ff_mask = np.zeros((h + 2, w + 2), np.uint8)
+    seed_pts = [(0, 0), (w - 1, 0)]
+    ys, xs = np.where(outside_seeds & (work == 1))
+    if len(xs) > 0:
+        for idx in range(0, len(xs), max(1, len(xs) // 40)):
+            seed_pts.append((int(xs[idx]), int(ys[idx])))
+
+    for sx, sy in seed_pts:
+        if work[sy, sx] == 1:
+            cv2.floodFill(work, ff_mask, (sx, sy), 2)
+    ext_bg = (work == 2)
+
+    lum = rgb.mean(axis=-1)
+    alpha = np.where(ext_bg, 0, 255).astype(np.uint8)
+    fringe = (cv2.dilate(ext_bg.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1) == 1) & (~ext_bg)
+    if hair_air is not None:
+        hair_fringe = (cv2.dilate(ext_bg.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1) == 1) & (~ext_bg) & hair_air
+        fringe |= hair_fringe & ((max_c - min_c) <= 28) & (lum > 190)
+    rgba = np.dstack([rgb, alpha]).astype(np.float32)
+
+    soft = fringe & (lum > 185) & ((max_c - min_c) <= 32)
+    if np.any(soft):
+        a = np.clip((255.0 - lum[soft]) / 95.0, 0.0, 1.0)
+        keep = a >= 0.12
+        rgb_s = rgba[soft, :3].copy()
+        rgb_s[~keep] = 0.0
+        a_k = a[keep, None]
+        rgb_s[keep] = np.clip((rgb_s[keep] - (1.0 - a_k) * 255.0) / a_k, 0.0, 255.0)
+        rgba[soft, :3] = rgb_s
+        rgba[soft, 3] = np.where(keep, np.clip(a * 255.0, 0.0, 255.0), 0.0)
+
+    return np.clip(rgba, 0, 255).astype(np.uint8)
+
+
+def clean_trapped_hair_white(
+    rgba: np.ndarray,
+    orig_rgba: np.ndarray,
+    mat: np.ndarray,
+    erase_mask: np.ndarray | None = None,
+    inpaint_mask: np.ndarray | None = None,
+    topless: bool = False,
+) -> np.ndarray:
+    """Post-process removal of white background pockets trapped between hair curls, outlines, and body/arms."""
+    hair = match_colors(mat, [HAIR_RGB])
+    prot_list = [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB, GLOVE_MAIN_RGB, GLOVE_CUFF_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB, SKIN_RGB, EYE_RGB]
+    if not topless:
+        prot_list += [BRA_MAIN_RGB, BRA_TRIM_RGB]
+    protected = match_colors(mat, prot_list)
+    hair_reach = cv2.dilate(hair.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (141, 141))) > 0
+    if inpaint_mask is not None:
+        hair_reach |= inpaint_mask
+    air_or_erased = orig_rgba[:, :, 3] == 0
+    if erase_mask is not None:
+        air_or_erased |= erase_mask
+    hair_cand = air_or_erased & (rgba[:, :, 3] > 40) & hair_reach & (~protected)
+
+    rgb = rgba[:, :, :3]
+    mn = rgb.min(axis=-1).astype(np.int16)
+    mx = rgb.max(axis=-1).astype(np.int16)
+    lum = rgb.mean(axis=-1)
+    pw = hair_cand & (mn >= 238) & ((mx - mn) <= 16)
+    n_lbl, lbl, stats, _ = cv2.connectedComponentsWithStats(pw.astype(np.uint8))
+    remove = np.zeros(rgba.shape[:2], dtype=bool)
+    for i in range(1, n_lbl):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < 4:
+            continue
+        comp = (lbl == i)
+        med_mn = int(np.median(mn[comp]))
+        med_chr = int(np.median(mx[comp] - mn[comp]))
+        if med_mn < 250 or med_chr > 3:
+            continue
+        ring = (cv2.dilate(comp.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~comp)
+        if not np.any(ring):
+            continue
+        outline_or_air = float(((lum[ring] < 165) | (rgba[ring, 3] < 80) | protected[ring]).mean())
+        col_hair = float(((lum[ring] >= 165) & ((mx[ring] - mn[ring]) >= 18) & (~protected[ring])).mean())
+        if col_hair < 0.35 and outline_or_air >= 0.25:
+            remove |= comp
+
+    out = rgba.copy().astype(np.float32)
+    if np.any(remove):
+        out[remove] = 0
+        fringe = (
+            (cv2.dilate(remove.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+            & (~remove)
+            & (out[:, :, 3] > 0)
+            & (lum > 185)
+            & ((mx - mn) <= 32)
+        )
+        if np.any(fringe):
+            a = np.clip((255.0 - lum[fringe]) / 90.0, 0.0, 1.0)
+            keep = a >= 0.12
+            rgb_f = out[fringe, :3].copy()
+            rgb_f[~keep] = 0.0
+            a_k = a[keep, None]
+            rgb_f[keep] = np.clip((rgb_f[keep] - (1.0 - a_k) * 255.0) / a_k, 0.0, 255.0)
+            out[fringe, :3] = rgb_f
+            out[fringe, 3] = np.where(keep, np.clip(out[fringe, 3] * a, 0.0, 255.0), 0.0)
+
+    # Remove tiny isolated white background dust specks outside the main silhouette
+    n_fg, fg_lbl, fg_stats, _ = cv2.connectedComponentsWithStats((out[:, :, 3] > 20).astype(np.uint8))
+    for i in range(1, n_fg):
+        if int(fg_stats[i, cv2.CC_STAT_AREA]) <= 15:
+            comp = (fg_lbl == i)
+            if int(np.median(mn[comp])) >= 220 and int(np.median(mx[comp] - mn[comp])) <= 20:
+                out[comp] = 0
+
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def composite_output(
+    ctx: dict,
+    gen_path: str,
+    skirt: bool,
+    out_path: str,
+    preview_path: str | None = None,
+    topless: bool = False,
+):
+    orig_rgba = ctx["orig_1254"]
+    mat = ctx["mat_1254"]
+    h, w = orig_rgba.shape[:2]
+
+    inpaint_1254 = np.asarray(
+        Image.fromarray(np.where(ctx["inpaint_mask_768"], 255, 0).astype(np.uint8), mode="L").resize((w, h), Image.Resampling.NEAREST)
+    ) > 127
+
+    with Image.open(gen_path) as im_g:
+        gen_rgb = np.asarray(im_g.convert("RGB").resize((w, h), Image.Resampling.LANCZOS))
+
+    hair_raw, erase_mask, eye_protect, _ = build_face_hair_masks(mat)
+    hair_air = (orig_rgba[:, :, 3] == 0) & (cv2.dilate(hair_raw.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (141, 141))) > 0)
+    outside_seeds = (orig_rgba[:, :, 3] == 0) & (~inpaint_1254)
+    gen_rgba = remove_white_bg_flood(gen_rgb, outside_seeds, hair_air)
+    gen_rgba[~inpaint_1254] = 0
+    bare_seam = np.zeros_like(hair_raw)
+    if skirt:
+        shorts_raw = match_colors(mat, [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB])
+        erase_mask |= (cv2.dilate(shorts_raw.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1) > 0)
+    if topless:
+        bra_raw = match_colors(mat, [BRA_MAIN_RGB, BRA_TRIM_RGB])
+        bra_close = cv2.morphologyEx(bra_raw.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((13, 13), np.uint8)) > 0
+        skin_or_glv = match_colors(mat, [SKIN_RGB, GLOVE_MAIN_RGB, GLOVE_CUFF_RGB])
+        erase_mask |= ((cv2.dilate(bra_close.astype(np.uint8), np.ones((7, 7), np.uint8), iterations=1) > 0) & (~skin_or_glv))
+        bare_seam |= inpaint_1254 & (cv2.dilate(bra_close.astype(np.uint8), np.ones((19, 19), np.uint8)) > 0)
+    erase_mask &= inpaint_1254  # Never erase pixels where gen_rgba was zeroed by ~inpaint_1254
+
+    fg_cols = [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB]
+    if not topless:
+        fg_cols += [BRA_MAIN_RGB, BRA_TRIM_RGB]
+    fg_parts = match_colors(mat, fg_cols)
+    fg_mask = (orig_rgba[:, :, 3] > 0) & ((~inpaint_1254) | (eye_protect & (~bare_seam)) | fg_parts) & (~erase_mask)
+
+    base_rgba = orig_rgba.copy()
+    base_rgba[erase_mask] = 0
+    canvas = Image.fromarray(base_rgba, mode="RGBA")
+    canvas.alpha_composite(Image.fromarray(gen_rgba, mode="RGBA"))
+
+    # Soften fg_mask seam outside eye_protect to eliminate step artifacts without blurring eyelashes
+    fg_alpha = np.where(fg_mask, orig_rgba[:, :, 3], 0).astype(np.float32)
+    seam_zone = (cv2.dilate(erase_mask.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1) > 0) & fg_mask & (~eye_protect)
+    blurred = cv2.GaussianBlur(fg_alpha, (3, 3), 0)
+    fg_alpha[seam_zone] = blurred[seam_zone]
+    if np.any(bare_seam):
+        # Feather 9px boundary where generated bare skin transitions onto original thigh/abs pixels
+        bare_edge = (cv2.dilate(bare_seam.astype(np.uint8), np.ones((13, 13), np.uint8)) > 0) & fg_mask & (~fg_parts)
+        fg_alpha[bare_edge] = cv2.GaussianBlur(fg_alpha, (9, 9), 0)[bare_edge]
+    fg_layer = orig_rgba.copy()
+    fg_layer[:, :, 3] = np.clip(fg_alpha, 0, 255).astype(np.uint8)
+    canvas.alpha_composite(Image.fromarray(fg_layer, mode="RGBA"))
+
+    cleaned = Image.fromarray(
+        clean_trapped_hair_white(
+            np.asarray(canvas), orig_rgba, mat,
+            erase_mask=erase_mask, inpaint_mask=inpaint_1254,
+            topless=topless,
+        ),
+        mode="RGBA",
+    )
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    cleaned.save(out_path)
+    if preview_path:
+        dark = Image.new("RGBA", (w, h), (26, 28, 36, 255))
+        dark.alpha_composite(cleaned)
+        dark.convert("RGB").save(preview_path)
+
+
+ISNET_ANIME_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx"
+BIREFNET_LITE_URL = "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx"
+_ORT_CACHE: dict[str, tuple[object, str]] = {}
+
+
+def find_rembg_model(comfy_dir: str = "", filename: str = "isnet-anime.onnx") -> str | None:
+    """Locate an existing ONNX cutout model across ComfyUI or bundled assets."""
+    cd = os.path.abspath(comfy_dir) if comfy_dir else COMFY_ROOT
+    cb = os.path.dirname(cd)
+    stem = os.path.splitext(filename)[0]
+    candidates = [
+        os.path.join(cb, "models", "rembg", filename),
+        os.path.join(cb, "models", "rembg", "models", stem, filename),
+        os.path.join(cd, "models", "rembg", filename),
+        os.path.join(_HERE, "assets", filename),
+    ]
+    for c in candidates:
+        if os.path.isfile(c) and os.path.getsize(c) > 50_000_000:
+            return c
+    return None
+
+
+def _ensure_onnx_model(
+    filename: str,
+    url: str,
+    size_label: str,
+    comfy_dir: str = "",
+    log=None,
+    is_cancelled=None,
+) -> str:
+    found = find_rembg_model(comfy_dir, filename)
+    if found:
+        return found
+    cd = os.path.abspath(comfy_dir) if comfy_dir else COMFY_ROOT
+    cb = os.path.dirname(cd)
+    dst = (
+        os.path.join(cb, "models", "rembg", filename)
+        if os.path.isdir(cb) and os.path.isfile(os.path.join(cd, "main.py"))
+        else os.path.join(_HERE, "assets", filename)
+    )
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    part = dst + ".part"
+    if log:
+        log(f"{filename} ({size_label}) 최초 1회 다운로드 중...")
+    with urllib.request.urlopen(url, timeout=60) as resp, open(part, "wb") as out_f:
+        done = 0
+        last = time.monotonic()
+        while True:
+            if is_cancelled and is_cancelled():
+                raise RuntimeError("AI 모델 다운로드가 중지되었습니다.")
+            chunk = resp.read(2 * 1024 * 1024)
+            if not chunk:
+                break
+            out_f.write(chunk)
+            done += len(chunk)
+            if log and time.monotonic() - last >= 1.5:
+                log(f"{filename} 다운로드 중... {done / (1024 ** 2):.0f} MB")
+                last = time.monotonic()
+    os.replace(part, dst)
+    return dst
+
+
+def ensure_isnet_anime_model(comfy_dir: str = "", log=None, is_cancelled=None) -> str:
+    """Return path to isnet-anime.onnx, downloading (176 MB) once on first optional AI cleanup."""
+    return _ensure_onnx_model("isnet-anime.onnx", ISNET_ANIME_URL, "176 MB", comfy_dir, log, is_cancelled)
+
+
+def ensure_birefnet_lite_model(comfy_dir: str = "", log=None, is_cancelled=None) -> str:
+    """Return path to BiRefNet_lite.onnx (MIT, 213 MB), downloading once on first expression extraction."""
+    return _ensure_onnx_model("BiRefNet_lite.onnx", BIREFNET_LITE_URL, "213 MB", comfy_dir, log, is_cancelled)
+
+
+def release_ort_cache():
+    """Drop cached ONNX Runtime sessions so committed RAM/pagefile returns to the OS."""
+    _ORT_CACHE.clear()
+    gc.collect()
+
+
+def _create_ort_session(model_path: str, threads: int = 4):
+    import onnxruntime as ort
+
+    so = ort.SessionOptions()
+    # Disable ORT's greedy BFCArena so large 1024x1024 models never hoard multi-GB virtual commit alongside ComfyUI
+    so.enable_cpu_mem_arena = False
+    so.enable_mem_pattern = False
+    so.intra_op_num_threads = max(1, min(threads, os.cpu_count() or 1))
+    so.inter_op_num_threads = 1
+    sess = ort.InferenceSession(model_path, sess_options=so, providers=["CPUExecutionProvider"])
+    return sess, sess.get_inputs()[0].name
+
+
+def _run_ort_raw(inp: np.ndarray, model_path: str, use_sigmoid: bool, cache: bool = True) -> np.ndarray:
+    if cache:
+        if model_path not in _ORT_CACHE:
+            _ORT_CACHE[model_path] = _create_ort_session(model_path, threads=4)
+        sess, in_name = _ORT_CACHE[model_path]
+        out_raw = sess.run(None, {in_name: inp})[-1][0, 0].astype(np.float32)
+    else:
+        sess, in_name = _create_ort_session(model_path, threads=2)
+        try:
+            out_raw = sess.run(None, {in_name: inp})[-1][0, 0].astype(np.float32)
+        finally:
+            del sess
+            gc.collect()
+    if use_sigmoid:
+        return 1.0 / (1.0 + np.exp(-np.clip(out_raw, -30.0, 30.0)))
+    return (out_raw - out_raw.min()) / max(1e-6, float(out_raw.max() - out_raw.min()))
+
+
+def _run_ort_isolated(inp: np.ndarray, model_path: str, use_sigmoid: bool) -> np.ndarray:
+    """Run heavy ONNX models (e.g. BiRefNet_lite) in a short-lived worker so Windows reclaims 100% of commit memory."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        in_p = os.path.join(tmpdir, "in.npy")
+        out_p = os.path.join(tmpdir, "out.npy")
+        np.save(in_p, inp)
+        cmd = [sys.executable, os.path.abspath(__file__), "--ort-infer", model_path, in_p, out_p, "1" if use_sigmoid else "0"]
+        res = subprocess.run(cmd, capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            raise RuntimeError(f"ONNX worker failed ({res.returncode}): {err[-400:]}")
+        return np.load(out_p)
+
+
+def predict_fg_prob(
+    rgb_im: Image.Image,
+    model_path: str,
+    std_norm: bool = False,
+    use_sigmoid: bool = False,
+) -> np.ndarray:
+    """Run CPU ONNX segmentation inference on an RGB image and return [0, 1] foreground probability map."""
+    w, h = rgb_im.size
+    arr = np.asarray(rgb_im.resize((1024, 1024), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    arr = arr - np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    if std_norm:
+        arr = arr / np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    inp = np.transpose(arr, (2, 0, 1))[None, ...]
+    if "birefnet" in os.path.basename(model_path).lower():
+        prob = _run_ort_isolated(inp, model_path, use_sigmoid)
+    else:
+        prob = _run_ort_raw(inp, model_path, use_sigmoid, cache=True)
+    return cv2.resize(prob, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def refine_motion_ai_cutout(
+    rgba: np.ndarray,
+    model_path: str,
+    mat: np.ndarray | None = None,
+    skirt: bool = False,
+    topless: bool = False,
+) -> np.ndarray:
+    """Run CPU ONNX isnet-anime + color double-consensus cleanup without eating protected body or hair highlights."""
+    h, w = rgba.shape[:2]
+    bg = Image.new("RGBA", (w, h), (255, 255, 255, 255))
+    bg.alpha_composite(Image.fromarray(rgba, "RGBA"))
+    fg_prob = predict_fg_prob(bg.convert("RGB"), model_path)
+
+    protected = np.zeros((h, w), dtype=bool)
+    if mat is not None:
+        prot_colors = [
+            SKIN_RGB, EYE_RGB,
+            GLOVE_MAIN_RGB, GLOVE_CUFF_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB,
+        ]
+        if not topless:
+            prot_colors += [BRA_MAIN_RGB, BRA_TRIM_RGB]
+        if not skirt:
+            prot_colors += [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB]
+        protected = match_colors(mat, prot_colors)
+
+    rgb = rgba[:, :, :3].astype(np.int16)
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+    mn = np.minimum(np.minimum(r, g), b)
+    mx = np.maximum(np.maximum(r, g), b)
+    lum = rgb.mean(axis=-1)
+
+    is_bg_color = ((mn >= 210) & ((mx - mn) <= 24)) | ((mn >= 190) & (lum >= 212) & (b >= r - 2) & ((b - r) <= 48))
+    cur_fg = rgba[:, :, 3] > 20
+    # Erase only where background color AND AI background prediction agree, never inside protected body regions
+    erase = cur_fg & is_bg_color & (fg_prob < 0.35) & (~protected)
+
+    res = rgba.copy().astype(np.float32)
+    res[erase] = 0.0
+    soft_zone = (
+        cur_fg
+        & (~erase)
+        & is_bg_color
+        & (fg_prob < 0.65)
+        & (~protected)
+        & (cv2.dilate((erase | (rgba[:, :, 3] == 0)).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+    )
+    if np.any(soft_zone):
+        factor = np.clip((fg_prob[soft_zone] - 0.30) / 0.35, 0.0, 1.0)
+        res[soft_zone, 3] = np.clip(res[soft_zone, 3] * factor, 0.0, 255.0)
+    return np.clip(res, 0, 255).astype(np.uint8)
+
+
+def write_dark_preview(out_path: str, preview_path: str):
+    """Composite a transparent motion PNG onto dark slate preview canvas."""
+    os.makedirs(os.path.dirname(preview_path), exist_ok=True)
+    with Image.open(out_path) as im:
+        rgba = im.convert("RGBA")
+        dark = Image.new("RGBA", rgba.size, (26, 28, 36, 255))
+        dark.alpha_composite(rgba)
+        dark.convert("RGB").save(preview_path)
+
+
+def ai_clean_frame_file(
+    out_path: str,
+    preview_path: str,
+    model_path: str,
+    style: str = "",
+    frame: str = "",
+    skirt: bool = False,
+    backup_path: str = "",
+    topless: bool = False,
+):
+    """Backup pre-AI PNG once and apply double-consensus ONNX refinement in place."""
+    if backup_path and not os.path.exists(backup_path):
+        os.makedirs(os.path.dirname(backup_path), exist_ok=True)
+        shutil.copy2(out_path, backup_path)
+    src_path = backup_path if (backup_path and os.path.exists(backup_path)) else out_path
+    with Image.open(src_path) as im:
+        rgba = np.asarray(im.convert("RGBA"))
+    h, w = rgba.shape[:2]
+    mat = None
+    if style and frame:
+        mat_p = os.path.join(SEED_ROOT, style, f"seed-{style}-{frame}-material.png")
+        if os.path.isfile(mat_p):
+            with Image.open(mat_p) as m_im:
+                mat = np.asarray(m_im.convert("RGB").resize((w, h), Image.Resampling.NEAREST))
+    refined = refine_motion_ai_cutout(rgba, model_path, mat=mat, skirt=skirt, topless=topless)
+    Image.fromarray(refined, mode="RGBA").save(out_path)
+    if preview_path:
+        write_dark_preview(out_path, preview_path)
+
+
+def resolve_motion_frames(
+    motion: str,
+    items: list[tuple[int, str]],
+    hit_small_items: list[tuple[int, str]] | None,
+) -> list[tuple[int, str]]:
+    """Prepend hit_small-1 for hit_hook_small/big when only frame 2 exists, matching official 71-frame packs."""
+    ordered = sorted(items, key=lambda x: x[0])
+    if motion in ("hit_hook_small", "hit_hook_big") and [t[0] for t in ordered] == [2] and hit_small_items:
+        return [min(hit_small_items, key=lambda x: x[0]), *ordered]
+    return ordered
+
+
+def export_motion_gifs(prev_dir: str, out_dir: str, size: int = 512, duration_ms: int = 240) -> int:
+    """Group *_dark.png previews by motion prefix and write animated GIFs for fast flicker/defect review."""
+    groups: dict[str, list[tuple[int, str]]] = {}
+    for fn in sorted(os.listdir(prev_dir)):
+        if not fn.endswith("_dark.png") or "-" not in fn:
+            continue
+        stem = fn[: -len("_dark.png")]
+        motion, order_str = stem.rsplit("-", 1)
+        if order_str.isdigit():
+            groups.setdefault(motion, []).append((int(order_str), os.path.join(prev_dir, fn)))
+    gif_dir = os.path.join(out_dir, "_motion_gifs")
+    os.makedirs(gif_dir, exist_ok=True)
+    written = 0
+    for motion, items in sorted(groups.items()):
+        items = resolve_motion_frames(motion, items, groups.get("hit_small"))
+        frames_img = [Image.open(p).convert("RGB").resize((size, size), Image.Resampling.LANCZOS) for _, p in items]
+        durations = (
+            ([duration_ms] * (len(frames_img) - 1) + [840])
+            if (motion in ("win", "lose", "goesdown", "backfall", "down_appeal") and len(frames_img) > 1)
+            else duration_ms
+        )
+        frames_img[0].save(
+            os.path.join(gif_dir, f"{motion}.gif"),
+            save_all=True,
+            append_images=frames_img[1:],
+            duration=durations,
+            loop=0,
+        )
+        written += 1
+    return written
+
+
+def motion_frame_path(motions_dir: str, frame: str, create_dir: bool = False) -> str:
+    """Resolve `<motions_dir>/<motion>/<frame>.png`, falling back to legacy flat `<motions_dir>/<frame>.png` on reads."""
+    motion = frame.rsplit("-", 1)[0] if "-" in frame else frame
+    nested = os.path.join(motions_dir, motion, f"{frame}.png")
+    if create_dir:
+        os.makedirs(os.path.join(motions_dir, motion), exist_ok=True)
+        return nested
+    legacy = os.path.join(motions_dir, f"{frame}.png")
+    return nested if os.path.exists(nested) or not os.path.exists(legacy) else legacy
+
+
+def iter_motion_frame_files(motions_dir: str) -> dict[str, str]:
+    """Return `{frame: png_path}` across `<motions>/<motion>/<frame>.png` and legacy flat `<motions>/<frame>.png`."""
+    found: dict[str, str] = {}
+    if not os.path.isdir(motions_dir):
+        return found
+    for fn in sorted(os.listdir(motions_dir)):
+        if fn.lower().endswith(".png") and "-" in fn[:-4] and not fn.startswith("_"):
+            p = os.path.join(motions_dir, fn)
+            if os.path.isfile(p):
+                found[fn[:-4]] = p
+    for sub in sorted(os.listdir(motions_dir)):
+        if sub.startswith("_") or sub.startswith("."):
+            continue
+        sub_dir = os.path.join(motions_dir, sub)
+        if not os.path.isdir(sub_dir):
+            continue
+        for fn in sorted(os.listdir(sub_dir)):
+            if fn.lower().endswith(".png") and "-" in fn[:-4] and not fn.startswith("_"):
+                p = os.path.join(sub_dir, fn)
+                if os.path.isfile(p):
+                    found[fn[:-4]] = p
+    return found
+
+
+def list_all_frames(style: str) -> list[str]:
+    sdir = os.path.join(SEED_ROOT, style)
+    frames = []
+    for fn in sorted(os.listdir(sdir)):
+        if fn.startswith(f"seed-{style}-") and fn.endswith(".png") and not fn.endswith("-material.png"):
+            frames.append(fn[len(f"seed-{style}-") : -4])
+    return frames
+
+
+def main():
+    args = parse_args()
+    sync_program_loras()
+    frames = list_all_frames(args.style) if args.frames == ["all"] else args.frames
+    os.makedirs(args.out_dir, exist_ok=True)
+    prev_dir = os.path.join(args.out_dir, "_dark_preview")
+    os.makedirs(prev_dir, exist_ok=True)
+
+    work_prefix = f"bbauto_{args.style}"
+    ref_fn = ""
+    if args.ref_image:
+        assert os.path.exists(args.ref_image), f"Missing --ref-image: {args.ref_image}"
+        ref_fn = f"{work_prefix}_ref{os.path.splitext(args.ref_image)[1]}"
+        shutil.copy2(args.ref_image, os.path.join(COMFY_INPUT, ref_fn))
+
+    eye_rgb = parse_color(args.eye_color)
+    cuff_rgb = parse_color(args.cuff_color)
+    glove_rgb = parse_color(args.glove_color)
+    boot_rgb = parse_color(args.boot_color)
+    for i, fr in enumerate(frames, 1):
+        out_png = motion_frame_path(args.out_dir, fr, create_dir=True)
+        prev_png = os.path.join(prev_dir, f"{fr}_dark.png")
+        if args.skip_existing and os.path.exists(out_png):
+            print(f"[{i}/{len(frames)}] Skip existing {fr}", flush=True)
+            continue
+        base_fn, mask_fn, canny_fn, ctx = prepare_inputs(
+            args.style,
+            fr,
+            args.skirt,
+            work_prefix,
+            skirt_rgb=pick_skirt_color(args.skirt_prompt),
+            match_outfit=args.match_outfit,
+            hair_prompt=args.hair_prompt,
+            eye_rgb=eye_rgb,
+            cuff_rgb=cuff_rgb,
+            glove_rgb=glove_rgb,
+            boot_rgb=boot_rgb,
+            topless=args.topless,
+        )
+        gen_path = run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
+        composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)
+        print(f"[{i}/{len(frames)}] Saved {out_png}", flush=True)
+
+    if not args.no_gif:
+        n_gif = export_motion_gifs(prev_dir, args.out_dir)
+        print(f"Saved {n_gif} motion GIFs to {os.path.join(args.out_dir, '_motion_gifs')}", flush=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 6 and sys.argv[1] == "--ort-infer":
+        _, _, _mpath, _inp_p, _out_p, _sig = sys.argv
+        _prob = _run_ort_raw(np.load(_inp_p), _mpath, _sig == "1", cache=False)
+        np.save(_out_p, _prob)
+    else:
+        main()

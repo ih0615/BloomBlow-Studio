@@ -1,0 +1,2313 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>BloomBlow Studio — 일러스트 · 모션 워크플로우</title>
+<style>
+  :root {
+    --bg: #111318;
+    --panel: #1a1d26;
+    --card: #222634;
+    --border: #2e3446;
+    --text: #e8ecf4;
+    --muted: #9aa4b8;
+    --accent: #38bdf8;
+    --accent2: #22c55e;
+    --danger: #ef4444;
+    --warn: #f59e0b;
+    --sprite-bg: #1a1c24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.45;
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 20;
+  }
+  .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .pill {
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: #2b2f3d; color: var(--muted);
+  }
+  .pill.ok { background: rgba(34,197,94,.18); color: #4ade80; border: 1px solid rgba(34,197,94,.4); }
+  .pill.bad { background: rgba(239,68,68,.18); color: #f87171; border: 1px solid rgba(239,68,68,.4); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input, select, textarea {
+    background: #141720; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font-size: 12px; font-family: inherit;
+  }
+  textarea { width: 100%; resize: vertical; min-height: 54px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  button {
+    cursor: pointer; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--card); color: var(--text); padding: 6px 11px; font-size: 12px; font-weight: 600;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  button.primary:hover { background: #0369a1; }
+  button.run2 { background: #15803d; border-color: #22c55e; color: #fff; }
+  button.run2:hover { background: #166534; }
+  button.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+
+  main { max-width: 1640px; margin: 0 auto; padding: 14px 16px 60px; display: flex; flex-direction: column; gap: 14px; }
+  .workflows { display: grid; grid-template-columns: 1.05fr 0.85fr 1.15fr; gap: 14px; align-items: start; }
+  @media (max-width: 1240px) { .workflows { grid-template-columns: 1fr; } }
+  .step-bar { position: relative; display: flex; gap: 8px; align-items: stretch; }
+  .step-dropdown { position: relative; flex: 1; }
+  .step-trigger {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: #1e293b; border: 1px solid var(--accent); border-radius: 8px;
+    padding: 7px 12px; text-align: left; box-shadow: 0 0 0 1px rgba(56,189,248,.25);
+  }
+  .step-trigger .st-cur { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .step-trigger .st-title { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; }
+  .step-trigger .st-check { font-size: 12px; font-weight: 700; color: var(--accent2); display: none; }
+  .step-trigger.done .st-check { display: inline; }
+  .step-trigger .st-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stepper {
+    display: none; position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 6px; flex-direction: column; gap: 4px; box-shadow: 0 12px 28px rgba(0,0,0,.55);
+  }
+  .stepper.open { display: flex; }
+  .step-tab {
+    background: var(--card); border: 1px solid var(--border); border-radius: 7px;
+    padding: 7px 10px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left;
+  }
+  .step-tab:hover { border-color: var(--accent); }
+  .step-tab.active { background: #1e293b; border-color: var(--accent); }
+  .step-tab .st-head { display: flex; align-items: center; gap: 6px; }
+  .step-tab .st-title { font-size: 12.5px; font-weight: 700; color: var(--text); }
+  .step-tab .st-check { font-size: 12px; font-weight: 700; color: var(--accent2); display: none; flex-shrink: 0; }
+  .step-tab.done .st-check { display: inline; }
+  .step-tab .st-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .step-page { display: none; flex-direction: column; gap: 14px; }
+  .step-page.active { display: flex; }
+  .step-nav { display: flex; justify-content: space-between; align-items: center; padding-top: 4px; }
+  .split2 { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 14px; align-items: start; }
+  @media (max-width: 960px) { .split2 { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 15px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .panel-title {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 700; border-bottom: 1px solid var(--border); padding-bottom: 7px;
+  }
+  .tag { font-size: 11px; color: var(--accent); font-weight: 600; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+
+  .status-bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; display: flex; flex-direction: column; gap: 7px;
+    position: sticky; top: 53px; z-index: 15; box-shadow: 0 4px 16px rgba(0,0,0,.35);
+  }
+  .status-bar.running { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,.35), 0 6px 20px rgba(0,0,0,.45); }
+  .prog-track { width: 100%; height: 12px; background: #101218; border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #22c55e); transition: width .25s ease; }
+  .prog-fill.active {
+    background: repeating-linear-gradient(
+      -45deg,
+      #0284c7, #0284c7 12px,
+      #38bdf8 12px, #38bdf8 24px
+    );
+    background-size: 34px 34px;
+    animation: progMove 0.9s linear infinite;
+  }
+  @keyframes progMove { from { background-position: 0 0; } to { background-position: 34px 0; } }
+  pre.logs {
+    margin: 0; max-height: 76px; overflow: auto; background: #0e1015; border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 9px; font-size: 11px; color: #b6c2d9; font-family: Consolas, monospace;
+  }
+
+  .illust-strip { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0; }
+  .illust-card {
+    flex: 0 0 118px; background: var(--card); border: 2px solid var(--border); border-radius: 8px;
+    padding: 5px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; align-items: center;
+  }
+  .illust-card.viewing { border-color: #facc15; }
+  .illust-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .illust-card img { width: 106px; height: 140px; object-fit: contain; background: #e5e7eb; border-radius: 4px; }
+  .illust-card span { font-size: 11px; color: var(--muted); max-width: 106px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick-layout { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 14px; align-items: start; }
+  @media (max-width: 960px) { .pick-layout { grid-template-columns: 1fr; } }
+  .pick-stage {
+    height: clamp(380px, 56vh, 580px); background: #e5e7eb; border: 1px solid var(--border); border-radius: 8px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: ns-resize; user-select: none;
+  }
+  .pick-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .pick-list {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px;
+    max-height: 340px; overflow-y: auto; padding: 4px; align-content: start;
+  }
+  .pick-list .illust-card { width: 100%; flex: unset; }
+  .pick-list .illust-card img { width: 100%; height: 132px; }
+
+  .tabs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .tab { background: var(--card); border: 1px solid var(--border); padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 12px; }
+  .tab.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .expr-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .expr-grid .sprite-card { padding: 4px; gap: 3px; }
+  .expr-grid .sprite-meta { font-size: 10px; }
+  .sprite-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px;
+    display: flex; flex-direction: column; gap: 6px; cursor: pointer; transition: border-color .15s;
+  }
+  .sprite-card:hover { border-color: var(--accent); }
+  .sprite-card.missing { opacity: .45; }
+  .sprite-card img {
+    width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: var(--sprite-bg); border-radius: 5px;
+  }
+  .sprite-meta { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+
+  dialog {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
+    max-width: 920px; width: 94vw; padding: 16px;
+  }
+  dialog::backdrop { background: rgba(0,0,0,.7); }
+  .modal-body { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; margin-top: 10px; }
+  @media (max-width: 780px) { .modal-body { grid-template-columns: 1fr; } }
+  .modal-img {
+    width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: var(--sprite-bg);
+    border-radius: 8px; border: 1px solid var(--border);
+  }
+  .color-row { display: flex; gap: 5px; align-items: center; }
+  .color-row select { flex: 1; }
+  .color-row input[type=color] { width: 32px; height: 28px; padding: 1px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>BloomBlow Studio</span>
+    <span id="comfyPill" class="pill">ComfyUI 확인 중...</span>
+    <button id="btnStartComfy" onclick="startComfy()">ComfyUI 시작</button>
+    <span id="setupPill" class="pill" style="cursor:pointer;" onclick="setStep(1)">모델/노드 확인 중...</span>
+  </div>
+  <div class="row">
+    <span id="hdrProjPill" class="pill" style="cursor:pointer;" onclick="setStep(1)" title="클릭 시 1. 셋팅에서 작업 폴더 변경">작업: -</span>
+    <button onclick="window.open('/guide', '_blank')">❓ 설명서</button>
+  </div>
+</header>
+
+<main>
+  <!-- Compact Active Step Dropdown + Prev/Next Arrows -->
+  <div class="step-bar">
+    <button id="btnStepPrev" onclick="stepMove(-1)" title="이전 단계 (← 키)" style="padding:0 12px;font-size:14px;">◀</button>
+    <div id="stepDropdown" class="step-dropdown">
+      <button id="stepDropdownBtn" class="step-trigger" onclick="toggleStepMenu()">
+        <span class="st-cur">
+          <span class="st-check">✔</span>
+          <span id="stepCurTitle" class="st-title">1. 셋팅</span>
+          <span id="stepCurBadge" class="st-sub">ComfyUI · 모델 확인</span>
+        </span>
+        <span style="font-size:11px;color:var(--muted);flex-shrink:0;"><span id="stepCurPos">1/6</span> ▾</span>
+      </button>
+      <nav id="stepMenu" class="stepper">
+      <button class="step-tab" data-step="1" onclick="setStep(1)">
+        <span class="st-head"><span class="st-title">1. 셋팅</span><span class="st-check">✔</span></span>
+        <span id="stepBadge1" class="st-sub">ComfyUI · 모델 확인</span>
+      </button>
+      <button class="step-tab" data-step="2" onclick="setStep(2)">
+        <span class="st-head"><span class="st-title">2. 스탠딩 추출 · 선택</span><span class="st-check">✔</span></span>
+        <span id="stepBadge2" class="st-sub">미선택</span>
+      </button>
+      <button class="step-tab" data-step="3" onclick="setStep(3)">
+        <span class="st-head"><span class="st-title">3. 파이팅 포즈 · 선택</span><span class="st-check">✔</span></span>
+        <span id="stepBadge3" class="st-sub">미생성</span>
+      </button>
+      <button class="step-tab" data-step="4" onclick="setStep(4)">
+        <span class="st-head"><span class="st-title">4. 표정 추출 (8종)</span><span class="st-check">✔</span></span>
+        <span id="stepBadge4" class="st-sub">0/8</span>
+      </button>
+      <button class="step-tab" data-step="5" onclick="setStep(5)">
+        <span class="st-head"><span class="st-title">5. 모션 스프라이트</span><span class="st-check">✔</span></span>
+        <span id="stepBadge5" class="st-sub">0/69</span>
+      </button>
+      <button class="step-tab" data-step="6" onclick="setStep(6)">
+        <span class="st-head"><span class="st-title">6. .bbpack 내보내기</span><span class="st-check">✔</span></span>
+        <span id="stepBadge6" class="st-sub">패키징 대기</span>
+      </button>
+      </nav>
+    </div>
+    <button id="btnStepNext" onclick="stepMove(1)" title="다음 단계 (→ 키)" style="padding:0 12px;font-size:14px;">▶</button>
+  </div>
+
+  <!-- Top Sticky Status & Progress Bar -->
+  <section id="statusBar" class="status-bar">
+    <div class="row" style="justify-content:space-between;">
+      <strong id="jobTitle">대기 중</strong>
+      <div class="row" style="gap:10px;">
+        <span id="jobCount" style="color:var(--muted);font-weight:600;">0 / 0</span>
+        <button id="btnCancel" class="danger" onclick="cancelJob()" disabled style="padding:3px 9px;font-size:11px;">■ 중지</button>
+      </div>
+    </div>
+    <div class="prog-track"><div id="progFill" class="prog-fill"></div></div>
+    <details>
+      <summary style="cursor:pointer;font-size:11px;color:var(--muted);">실행 로그 보기</summary>
+      <pre id="logs" class="logs" style="margin-top:6px;"></pre>
+    </details>
+  </section>
+
+  <!-- STEP 1: Setup & Base Generation Settings -->
+  <section id="stepPage1" class="step-page">
+    <div id="setupBar" class="panel">
+      <div class="panel-title">
+        <span>1-1. 작업 대상 폴더 &amp; ComfyUI 세팅</span>
+        <span id="setupMissingNote" style="font-size:11px;color:var(--muted);"></span>
+      </div>
+      <div class="field">
+        <label>작업 대상 폴더 (캐릭터별 이미지 · 모션 · .bbpack 저장 위치)</label>
+        <div class="row">
+          <input id="projectDir" style="flex:1;" />
+          <button onclick="browseDir('projectDir', '작업 대상 폴더 선택', true, this)">📁 찾아보기</button>
+          <button class="primary" onclick="loadProject(true)">폴더 불러오기 / 전환</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>ComfyUI 폴더 (공용 모델 · 노드 위치)</label>
+        <div class="row">
+          <input id="comfyDir" style="flex:1;" placeholder="예: D:\ComfyUI_windows_portable\ComfyUI (또는 상위 폴더)" />
+          <button onclick="browseDir('comfyDir', 'ComfyUI 폴더 선택', false, this)">📁 찾아보기</button>
+          <button id="btnSetupComfy" class="primary" onclick="setupComfy()">⚙ 경로 저장 · 누락 항목 자동 다운로드</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>ComfyUI 메모리 / VRAM 모드 (변경 후 ComfyUI 재시작 시 적용)</label>
+        <div class="row">
+          <select id="comfyMode" style="min-width:290px;" onchange="onComfyModeChange()">
+            <option value="balanced">추천: VRAM 최대 활용 + RAM 절약 (12GB GPU · 32GB RAM)</option>
+            <option value="lowvram">저사양·안정: --lowvram (8GB GPU · RAM 최소화)</option>
+            <option value="default">ComfyUI 기본값: Dynamic VRAM (64GB RAM 권장)</option>
+            <option value="custom">직접 입력 (CLI 옵션)</option>
+          </select>
+          <input id="comfyArgs" style="flex:1;font-family:Consolas,monospace;" placeholder="예: --disable-dynamic-vram --disable-async-offload --reserve-vram 1.0" />
+          <button class="primary" onclick="saveComfyConfig()">💾 메모리 설정 저장</button>
+          <button id="btnRestartComfy" onclick="restartComfy()" style="display:none;">↻ ComfyUI 재시작</button>
+        </div>
+        <div id="comfyModeHint" style="font-size:11px;color:var(--muted);"></div>
+      </div>
+      <div style="font-size:11px;color:var(--muted);line-height:1.6;">
+        • <b>프로그램 내장 관리:</b> <code>assets/the-seed</code>(소체 10종) · <code>loras/</code>(BloomBlow 일러/모션 LoRA)<br/>
+        • <b>ComfyUI 자동 세팅 대상:</b> <code>comfyui-ipadapter</code> 노드 + <code>animagine-xl-3.1</code> · <code>controlnet-canny-sdxl-1.0</code> · <code>CLIP-ViT-H-14</code> · <code>ip-adapter-plus_sdxl_vit-h</code> · <code>BiRefNet_lite</code> · <code>isnet-anime</code> (표정/모션 누끼)
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>1-2. 공통 일러스트 생성 파라미터 · 기본 프롬프트</span>
+        <span class="tag">스탠딩 · 파이팅 · 표정 공통</span>
+      </div>
+      <div class="grid3">
+        <div class="field"><label>Steps</label><input id="illSteps" type="number" value="26" /></div>
+        <div class="field"><label>CFG</label><input id="illCfg" type="number" step="0.5" value="6.5" /></div>
+        <div class="field"><label>LoRA 강도</label><input id="illLora" type="number" step="0.05" value="0.85" /></div>
+      </div>
+      <div class="field">
+        <label>공통 기본 접두 (일러스트 공통 트리거)</label>
+        <input id="illBasePre" value="bloomblow_illust, 1girl, female boxer" />
+      </div>
+      <div class="field">
+        <label>기본 접미 (배경)</label>
+        <input id="illBasePost" value="simple background, white background" />
+      </div>
+      <div class="field">
+        <label>공통 네거티브 (Negative)</label>
+        <input id="illNeg" value="lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker" />
+      </div>
+    </div>
+
+    <div class="step-nav">
+      <span></span>
+      <button class="primary" onclick="setStep(2)">다음: 2. 스탠딩 추출 · 선택 →</button>
+    </div>
+  </section>
+
+  <!-- STEP 2: Standing Generation & Selection -->
+  <section id="stepPage2" class="step-page">
+    <div class="pick-layout">
+      <div class="panel">
+        <div class="panel-title">
+          <span id="standStageName">스탠딩 미리보기</span>
+          <span class="tag">휠 스크롤: 이전/다음 전환 · 클릭: 재뽑기</span>
+        </div>
+        <div id="standStage" class="pick-stage" onwheel="wheelPick('standing', event)" onclick="openActivePickModal('standing')">
+          <span style="color:#64748b;font-size:12px;">오른쪽에서 스탠딩을 생성하면 여기에 크게 표시됩니다.</span>
+        </div>
+        <div class="row" style="justify-content:space-between;">
+          <div class="row" style="gap:5px;">
+            <button onclick="stepPick('standing', -1)" title="이전">◀</button>
+            <span id="standStageIdx" style="font-size:12px;color:var(--muted);min-width:46px;text-align:center;">0 / 0</span>
+            <button onclick="stepPick('standing', 1)" title="다음">▶</button>
+          </div>
+          <div class="row" style="gap:6px;">
+            <button id="btnAdoptStanding" class="primary" onclick="adoptViewing('standing')">📌 기준 Ref로 채택</button>
+            <button onclick="openActivePickModal('standing')">⚙ 상세 · 재뽑기</button>
+            <button id="btnDelStanding" onclick="deleteViewing('standing')" style="color:#fca5a5;border-color:#7f1d1d;">🗑 삭제</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          <span>2. 스탠딩 생성 및 선택지</span>
+          <div class="row" style="gap:6px;">
+            <span class="tag">768×1024</span>
+            <button onclick="reloadStep(this)" style="padding:3px 8px;font-size:11px;" title="작업 폴더 스탠딩 목록 다시 불러오기">↻ 새로고침</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>내 캐릭터 프롬프트 (머리 · 눈 · 글러브 · 의상 · 신발 — 2·3·4·5단계 자동 공유)</label>
+          <textarea id="illCustom" oninput="onSharedPromptInput()">blonde hair, wavy hair, medium hair, shoulder-length hair, side-swept bangs, blue eyes, red boxing gloves, black sports bra with white trim, black boxing shorts with white waistband, white boxing boots with red laces</textarea>
+        </div>
+        <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">스탠딩 기본 구도 · 시선 (스탠딩 전용 기본값 — 필요 시 펼쳐 수정)</summary>
+          <div class="field" style="margin-top:8px;">
+            <label>스탠딩 전용 구도 태그</label>
+            <input id="standPosePre" value="fullbody_standing, standing, looking at viewer" />
+          </div>
+        </details>
+        <div class="row">
+          <div class="field" style="width:145px;">
+            <label>Seed</label>
+            <div class="row" style="flex-wrap:nowrap;gap:4px;">
+              <input id="illSeed" type="number" value="42" style="width:100%;" />
+              <button onclick="randSeed('illSeed')" title="랜덤">🎲</button>
+            </div>
+          </div>
+          <div class="field" style="flex:1;">
+            <label>저장 파일명 (비우면 standing_seed&lt;시드&gt;.png)</label>
+            <input id="illFile" placeholder="standing_seed42.png (자동)" />
+          </div>
+          <div class="field" style="align-self:end;">
+            <button id="btnRunIllust" class="primary" onclick="runIllust()">▶ 생성</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>스탠딩 선택지 (휠 스크롤 가능 · 클릭: 크게 보기)</label>
+          <div id="illustStrip" class="pick-list"></div>
+        </div>
+      </div>
+    </div>
+    <div class="step-nav">
+      <button onclick="setStep(1)">← 1. 셋팅</button>
+      <button class="primary" onclick="setStep(3)">다음: 3. 파이팅 포즈 →</button>
+    </div>
+  </section>
+
+  <!-- STEP 3: Fighting Pose Generation & Motion Ref Selection -->
+  <section id="stepPage3" class="step-page">
+    <div class="pick-layout">
+      <div class="panel">
+        <div class="panel-title">
+          <span id="fightStageName">파이팅 포즈 미리보기</span>
+          <span class="tag">휠 스크롤: 이전/다음 전환 · 클릭: 재뽑기</span>
+        </div>
+        <div id="fightStage" class="pick-stage" onwheel="wheelPick('fighting', event)" onclick="openActivePickModal('fighting')">
+          <span style="color:#64748b;font-size:12px;">오른쪽에서 파이팅 포즈를 생성하면 여기에 크게 표시됩니다.</span>
+        </div>
+        <div class="row" style="justify-content:space-between;">
+          <div class="row" style="gap:5px;">
+            <button onclick="stepPick('fighting', -1)" title="이전">◀</button>
+            <span id="fightStageIdx" style="font-size:12px;color:var(--muted);min-width:46px;text-align:center;">0 / 0</span>
+            <button onclick="stepPick('fighting', 1)" title="다음">▶</button>
+          </div>
+          <div class="row" style="gap:6px;">
+            <button id="btnAdoptFighting" class="primary" onclick="adoptViewing('fighting')">✔ 모션 Ref + 대표 포즈 채택</button>
+            <button onclick="openActivePickModal('fighting')">⚙ 상세 · 재뽑기</button>
+            <button id="btnDelFighting" onclick="deleteViewing('fighting')" style="color:#fca5a5;border-color:#7f1d1d;">🗑 삭제</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          <span>3. 파이팅 포즈 생성 및 선택지</span>
+          <div class="row" style="gap:6px;">
+            <span class="tag">768×1024</span>
+            <button onclick="reloadStep(this)" style="padding:3px 8px;font-size:11px;" title="작업 폴더 파이팅 포즈 목록 다시 불러오기">↻ 새로고침</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>기준 스탠딩 Ref (2단계에서 선택)</label>
+          <input id="standRef" placeholder="스탠딩 목록에서 Ref 채택 또는 경로 입력" />
+        </div>
+        <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">파이팅 포즈 기본 구도 · 시선 (파이팅 전용 기본값 — 필요 시 펼쳐 수정)</summary>
+          <div class="field" style="margin-top:8px;">
+            <label>파이팅 포즈 전용 구도 태그</label>
+            <input id="fightPosePre" value="fighting_pose, fighting stance, facing right, looking ahead, focused gaze" />
+          </div>
+        </details>
+        <div class="row">
+          <div class="field" style="width:145px;">
+            <label>Seed</label>
+            <div class="row" style="flex-wrap:nowrap;gap:4px;">
+              <input id="derSeed" type="number" value="1000" style="width:100%;" />
+              <button onclick="randSeed('derSeed')" title="랜덤">🎲</button>
+            </div>
+          </div>
+          <div class="field" style="width:110px;"><label>IP Weight</label><input id="derIp" type="number" step="0.05" value="0.60" /></div>
+          <div class="field" style="flex:1;align-self:end;">
+            <button id="btnRunFighting" class="primary" style="width:100%;" onclick="runFightingPose()">▶ 파이팅 포즈 추가 생성</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>파이팅 포즈 선택지 (휠 스크롤 가능 · 클릭: 크게 보기)</label>
+          <div id="fightingBox" class="pick-list"></div>
+        </div>
+        <div style="font-size:11px;color:var(--muted);line-height:1.45;">
+          • 🎲 시드를 바꿔 여러 장 뽑고 휠로 비교한 뒤, 마음에 드는 포즈를 모션 Ref · 내보내기 대표 포즈로 채택하세요.
+        </div>
+      </div>
+    </div>
+    <div class="step-nav">
+      <button onclick="setStep(2)">← 2. 스탠딩</button>
+      <button class="primary" onclick="setStep(4)">다음: 4. 표정 8종 →</button>
+    </div>
+  </section>
+
+  <!-- STEP 4: Expressions 8 Slots -->
+  <section id="stepPage4" class="step-page">
+    <div class="panel">
+      <div class="panel-title">
+        <span>4. 표정 8종 추출 (상반신 시트)</span>
+        <div class="row" style="gap:6px;">
+          <span class="tag">01_neutral 앵커 → 4×2 (1536×1024)</span>
+          <button onclick="reloadStep(this)" style="padding:3px 8px;font-size:11px;" title="작업 폴더 표정·시트 다시 불러오기">↻ 새로고침</button>
+        </div>
+      </div>
+      <div class="row" style="justify-content:space-between;background:#141720;border:1px solid var(--border);border-radius:6px;padding:8px 10px;">
+        <div style="font-size:12px;">
+          <b>기준 스탠딩 Ref:</b> <code id="exprStandRefLabel">미선택</code>
+          <span style="color:var(--muted);font-size:11px;margin-left:8px;">(공통 프롬프트 중 상반신·헤어·눈만 반영, 하의·신발·글러브 제외)</span>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button id="btnRunDerived" class="primary" onclick="runDerivedAll()">▶ 표정 8종 일괄 생성 (01~08 + 시트 조립)</button>
+          <button id="btnAiCleanExpr" onclick="runAiClean('expr_all')" title="남는 CPU(ONNX)로 표정 배경 할로·닫힌 구멍 정리 후 시트 재조립">✨ 표정 AI 배경 정리 (CPU)</button>
+          <button id="btnAiRevertExpr" onclick="runAiRevert('expr_all')" style="display:none;" title="표정 AI 정리 직전 원본으로 복구">↩ 표정 AI 원복 (<span id="exprBackupCount">0</span>)</button>
+          <button id="btnClearExpr" onclick="clearProjectStage('expr_all')" style="color:#fca5a5;border-color:#7f1d1d;" title="생성된 표정 8종·시트·AI 백업 모두 삭제 (파이팅 포즈 유지)">🗑 표정 전체 제거</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>표정 8종 (<span id="derivedDoneCount">0</span>/8) — 클릭하면 크게 보기 / 개별 재뽑기</label>
+        <div id="derivedGallery" class="expr-grid"></div>
+      </div>
+      <details id="sheetPreviewWrap" open style="display:none;background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 9px;">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">4×2 완성 시트 (1536×1024 RGBA) 보기</summary>
+        <img id="sheetPreviewImg" style="width:100%;margin-top:8px;background:var(--sprite-bg);border:1px solid var(--border);border-radius:6px;" />
+      </details>
+      <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">표정 기본 구도 · 프롬프트 보기 (우측 시선 · 상반신 고정 — 필요 시 펼쳐 수정)</summary>
+        <div class="field" style="margin-top:8px;">
+          <label>표정 전용 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
+          <input id="exprPosePre" value="solo, close-up portrait, upper body, head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead" oninput="updatePromptPreviews()" />
+        </div>
+        <pre id="exprPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
+      </details>
+    </div>
+    <div class="step-nav">
+      <button onclick="setStep(3)">← 3. 파이팅 포즈</button>
+      <button class="primary" onclick="setStep(5)">다음: 5. 모션 스프라이트 →</button>
+    </div>
+  </section>
+
+  <!-- STEP 5: Motion Sprites 69 Frames -->
+  <section id="stepPage5" class="step-page">
+    <div class="panel">
+      <div class="panel-title">
+        <span>5. 모션 스프라이트 추출 (69프레임)</span>
+        <div class="row" style="gap:6px;">
+          <span class="tag">1254×1254 RGBA + GIF 24종</span>
+          <button onclick="reloadStep(this)" style="padding:3px 8px;font-size:11px;" title="작업 폴더 모션 프레임·GIF 다시 불러오기">↻ 새로고침</button>
+        </div>
+      </div>
+      <div style="background:#141720;border:1px solid var(--border);border-radius:8px;padding:9px 11px;display:flex;flex-direction:column;gap:6px;">
+        <div class="row" style="justify-content:space-between;">
+          <span style="font-size:11px;color:var(--accent);font-weight:700;">선택한 Ref에서 자동 추출된 모션 설정</span>
+          <div class="row" style="gap:6px;">
+            <button onclick="const sr=document.getElementById('standRef').value.trim(); if(sr) selectRef(sr, 'motion');" style="padding:3px 8px;font-size:11px;">스탠딩 Ref 쓰기</button>
+            <button onclick="extractFromRef()" style="padding:3px 8px;font-size:11px;">🔍 Ref에서 다시 추출</button>
+          </div>
+        </div>
+        <div id="extractSummary" style="font-size:12px;color:var(--text);line-height:1.5;">
+          기준 스탠딩/파이팅 포즈를 선택하면 소체·헤어·의상/눈 색상이 자동으로 채워집니다.
+        </div>
+      </div>
+      <div class="row">
+        <button id="btnRunMotion" class="run2" onclick="runMotionAll()" style="flex:1;">▶ 모션 69프레임 일괄 생성</button>
+        <button onclick="refreshGifs()">🎞 GIF 24종 갱신</button>
+        <button id="btnAiCleanAll" onclick="runAiClean('filtered')" title="남는 CPU(ONNX)로 배경 할로·닫힌 구멍만 선택 정리">✨ AI 배경 정리 (CPU)</button>
+        <button id="btnAiRevertAll" onclick="runAiRevert('filtered')" style="display:none;" title="AI 배경 정리 직전 원본으로 복구">↩ <span id="aiRevertLabel">전체 AI 원복</span> (<span id="aiBackupCount">0</span>)</button>
+        <button id="btnClearMotion" onclick="clearProjectStage('motion_all')" style="color:#fca5a5;border-color:#7f1d1d;" title="생성된 모션 프레임·미리보기·GIF·AI 백업을 모두 삭제">🗑 모션 전체 제거</button>
+      </div>
+      <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">추출 결과 확인 / 수동 미세 조정</summary>
+        <div class="field" style="margin-top:8px;">
+          <label>모션 기준 Ref 이미지 (스탠딩 또는 파이팅 포즈)</label>
+          <input id="motRef" placeholder="스탠딩 또는 모션 Ref로 채택 클릭 시 자동 지정" onchange="extractFromRef()" />
+        </div>
+        <div class="field" style="margin-top:6px;">
+          <label>소체 스타일 (--style)</label>
+          <select id="motStyle" onchange="loadProject(); updateExtractSummary();"></select>
+        </div>
+        <div class="field" style="margin-top:6px;">
+          <label>추출된 헤어 프롬프트 (--hair-prompt)</label>
+          <textarea id="motHair" oninput="updateExtractSummary()">blonde hair, wavy hair, medium hair, shoulder-length hair, side-swept bangs</textarea>
+        </div>
+        <div class="grid3" style="margin-top:6px;">
+          <div class="field">
+            <label>의상 메인 색</label>
+            <div class="color-row">
+              <select id="motAccent" onchange="syncPicker('motAccent','motAccentHex'); updateExtractSummary();"></select>
+              <input type="color" id="motAccentHex" value="#2a2e36" onchange="setCustomColor('motAccent','motAccentHex'); updateExtractSummary();" />
+            </div>
+          </div>
+          <div class="field">
+            <label>글러브 색</label>
+            <div class="color-row">
+              <select id="motGlove" onchange="syncPicker('motGlove','motGloveHex'); updateExtractSummary();"></select>
+              <input type="color" id="motGloveHex" value="#2a2e36" onchange="setCustomColor('motGlove','motGloveHex'); updateExtractSummary();" />
+            </div>
+          </div>
+          <div class="field">
+            <label>글러브 커프</label>
+            <div class="color-row">
+              <select id="motCuff" onchange="syncPicker('motCuff','motCuffHex'); updateExtractSummary();"></select>
+              <input type="color" id="motCuffHex" value="#2a2e36" onchange="setCustomColor('motCuff','motCuffHex'); updateExtractSummary();" />
+            </div>
+          </div>
+          <div class="field">
+            <label>부츠 색</label>
+            <div class="color-row">
+              <select id="motBoot" onchange="syncPicker('motBoot','motBootHex'); updateExtractSummary();"></select>
+              <input type="color" id="motBootHex" value="#e8ecf0" onchange="setCustomColor('motBoot','motBootHex'); updateExtractSummary();" />
+            </div>
+          </div>
+          <div class="field">
+            <label>눈동자 색</label>
+            <div class="color-row">
+              <select id="motEye" onchange="syncPicker('motEye','motEyeHex'); updateExtractSummary();"></select>
+              <input type="color" id="motEyeHex" value="#206cd7" onchange="setCustomColor('motEye','motEyeHex'); updateExtractSummary();" />
+            </div>
+          </div>
+        </div>
+        <div class="grid4" style="margin-top:6px;">
+          <div class="field">
+            <label>Seed</label>
+            <div class="row" style="flex-wrap:nowrap;gap:4px;">
+              <input id="motSeed" type="number" value="42" style="width:100%;" />
+              <button onclick="randSeed('motSeed')" title="랜덤">🎲</button>
+            </div>
+          </div>
+          <div class="field"><label>IP Weight</label><input id="motIp" type="number" step="0.05" value="0.45" /></div>
+          <div class="field"><label>Denoise</label><input id="motDenoise" type="number" step="0.05" value="1.0" /></div>
+          <div class="field"><label>Canny 강도</label><input id="motCanny" type="number" step="0.05" value="0.55" /></div>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="row" style="gap:5px;"><input id="motMatchOutfit" type="checkbox" checked onchange="updatePromptPreviews()" /> 의상 마테리얼 리컬러링</label>
+          <label class="row" style="gap:5px;"><input id="motSkip" type="checkbox" /> 기존 스킵</label>
+          <label class="row" style="gap:5px;"><input id="motSkirt" type="checkbox" onchange="document.getElementById('skirtRow').style.display=this.checked?'flex':'none'; updateExtractSummary();" /> 스커트 변환</label>
+          <label class="row" style="gap:5px;"><input id="motTopless" type="checkbox" onchange="updateExtractSummary()" /> 상의 없음 (topless)</label>
+        </div>
+        <div id="skirtRow" class="field" style="display:none;margin-top:6px;">
+          <label>스커트 프롬프트</label>
+          <input id="motSkirtPrompt" value="teal pleated miniskirt, white waistband" oninput="updatePromptPreviews()" />
+        </div>
+      </details>
+      <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">기본 모션 프롬프트 보기 (자동 결합 · 고정)</summary>
+        <pre id="motionPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
+      </details>
+    </div>
+
+    <!-- Motion Inspection & Per-frame Re-roll -->
+    <section class="panel">
+      <div class="panel-title">
+        <span>모션 검수 &amp; 개별 프레임 재뽑기</span>
+        <div class="tabs">
+          <button id="tabGifs" class="tab active" onclick="setView('gifs')">모션 GIF 24종</button>
+          <button id="tabFrames" class="tab" onclick="setView('frames')">모션 프레임 (<span id="frameDoneCount">0</span>/69)</button>
+          <select id="motionFilter" onchange="if(this.value!=='all') setView('frames'); renderFrames();">
+            <option value="all">전체 모션 보기</option>
+          </select>
+          <button id="btnRerunMotion" onclick="runMotionGroup(document.getElementById('motionFilter').value)" style="display:none;padding:5px 9px;font-size:12px;">↻ 이 동작 재뽑기</button>
+        </div>
+      </div>
+      <div id="gifGallery" class="gallery"></div>
+      <div id="frameGallery" class="gallery" style="display:none;"></div>
+    </section>
+
+    <div class="step-nav">
+      <button onclick="setStep(4)">← 4. 표정 8종</button>
+      <button class="primary" onclick="setStep(6)">다음: 6. .bbpack 내보내기 →</button>
+    </div>
+  </section>
+
+  <!-- STEP 6: .bbpack Export -->
+  <section id="stepPage6" class="step-page">
+    <div class="panel">
+      <div class="panel-title">
+        <span>6. 캐릭터 팩 (.bbpack) 내보내기</span>
+        <span class="tag">BBPACK/1 · 1086×1448 · 1536×1024 · 24모션 아틀라스</span>
+      </div>
+      <div id="bbChecklist" style="background:#141720;border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:12px;line-height:1.6;">
+        준비 상태 확인 중...
+      </div>
+      <div class="grid4">
+        <div class="field"><label>성 (Family)</label><input id="bbFamily" value="花守" /></div>
+        <div class="field"><label>이름 (Given)</label><input id="bbGiven" value="さくら" /></div>
+        <div class="field">
+          <label>이름 표기순</label>
+          <select id="bbNameOrder">
+            <option value="family-first" selected>성·이름 순 (한국/일본)</option>
+            <option value="given-first">이름·성 순 (영미권)</option>
+          </select>
+        </div>
+        <div class="field"><label>나이 (18~45)</label><input id="bbAge" type="number" min="18" max="45" value="22" /></div>
+      </div>
+      <div class="grid4">
+        <div class="field">
+          <label>국적</label>
+          <select id="bbCountry">
+            <option value="KR">한국 (KR)</option>
+            <option value="JP" selected>일본 (JP)</option>
+            <option value="US">미국 (US)</option>
+            <option value="TW">대만 (TW)</option>
+            <option value="CN">중국 (CN)</option>
+            <option value="TH">태국 (TH)</option>
+            <option value="PH">필리핀 (PH)</option>
+            <option value="NZ">뉴질랜드 (NZ)</option>
+            <option value="MX">멕시코 (MX)</option>
+            <option value="AR">아르헨티나 (AR)</option>
+            <option value="CR">코스타리카 (CR)</option>
+            <option value="VE">베네수엘라 (VE)</option>
+            <option value="GT">과테말라 (GT)</option>
+            <option value="NI">니카라과 (NI)</option>
+            <option value="CO">콜롬비아 (CO)</option>
+            <option value="PA">파나마 (PA)</option>
+            <option value="CA">캐나다 (CA)</option>
+            <option value="DE">독일 (DE)</option>
+            <option value="ES">스페인 (ES)</option>
+            <option value="IT">이탈리아 (IT)</option>
+            <option value="FR">프랑스 (FR)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>성격 · 대사 톤 (20종)</label>
+          <select id="bbClass">
+            <option value="控えめ努力型" selected>수줍은 노력형 (控えめ努力型)</option>
+            <option value="明るい素直型">밝고 솔직형 (明るい素直型)</option>
+            <option value="やんちゃな牙型">장난기·야성형 (やんちゃな牙型)</option>
+            <option value="泥臭い熱血型">열혈·근성형 (泥臭い熱血型)</option>
+            <option value="派手なショー型">화려한 쇼맨형 (派手なショー型)</option>
+            <option value="舞台スター型">무대 스타형 (舞台スター型)</option>
+            <option value="小悪魔アイドル型">소악마 아이돌형 (小悪魔アイドル型)</option>
+            <option value="ギャル強気型">강기 갸루형 (ギャル強気型)</option>
+            <option value="凛とした誇り型">늠름한 자존심형 (凛とした誇り型)</option>
+            <option value="上品な誇り型">고상한 자존심형 (上品な誇り型)</option>
+            <option value="優雅な皮肉型">우아한 독설형 (優雅な皮肉型)</option>
+            <option value="艶のある圧力型">요염한 압박형 (艶のある圧力型)</option>
+            <option value="柔らかい芯型">부드러운 외유내강 (柔らかい芯型)</option>
+            <option value="ゆるふわ自然体型">느긋한 자연체형 (ゆるふわ自然体型)</option>
+            <option value="生真面目委員長型">고지식 위원장형 (生真面目委員長型)</option>
+            <option value="職人・規律型">장인·규율형 (職人・規律型)</option>
+            <option value="低温観察型">차분한 관찰형 (低温観察型)</option>
+            <option value="静かな刃型">조용한 칼날형 (静かな刃型)</option>
+            <option value="冷たい透明感型">차가운 투명감형 (冷たい透明感型)</option>
+            <option value="寡黙な実戦型">과묵한 실전형 (寡黙な実戦型)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>전형 (Archetype)</label>
+          <select id="bbArch">
+            <option value="balance">밸런스 (balance)</option>
+            <option value="speed">스피드 (speed)</option>
+            <option value="power">파워 (power)</option>
+            <option value="technic">테크닉 (technic)</option>
+            <option value="tough">터프니스 (tough)</option>
+            <option value="counter">카운터 (counter)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>성장 곡선</label>
+          <select id="bbGrowth">
+            <option value="STANDARD" selected>표준형 (STANDARD)</option>
+            <option value="EARLY">조숙형 (EARLY)</option>
+            <option value="LATE">대기만성 (LATE)</option>
+            <option value="GENIUS">천재형 (GENIUS)</option>
+            <option value="HARD_WORKER">노력형 (HARD_WORKER)</option>
+            <option value="UNSTABLE">기복형 (UNSTABLE)</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid3">
+        <div class="field">
+          <label>거리 스타일</label>
+          <select id="bbRange">
+            <option value="ミドル" selected>미들 (ミドル)</option>
+            <option value="ロング">롱 (ロング)</option>
+            <option value="ショート">쇼트 (ショート)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>공격 스타일</label>
+          <select id="bbOffense">
+            <option value="ボクサー" selected>복서 (ボクサー)</option>
+            <option value="カウンター">카운터 (カウンター)</option>
+            <option value="スウォーマー">스워머 (スウォーマー)</option>
+            <option value="ボディハンター">바디헌터 (ボディハンター)</option>
+            <option value="スラッガー">슬러거 (スラッガー)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>방어 스타일</label>
+          <select id="bbDefense">
+            <option value="フットワーク" selected>풋워크 (フットワーク)</option>
+            <option value="ガード">가드 (ガード)</option>
+            <option value="スリップ">슬립 (スリップ)</option>
+            <option value="タフネス">터프니스 (タフネス)</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label>모티브 (선택)</label><input id="bbMotif" placeholder="예: 홍매화" /></div>
+        <div class="field"><label>캐치프레이즈 (선택)</label><input id="bbCatch" placeholder="예: 한 발 더 앞으로." /></div>
+      </div>
+      <div class="field"><label>프로필 소개 (선택)</label><textarea id="bbProfile" style="min-height:42px;" placeholder="캐릭터 소개 (최대 400자)"></textarea></div>
+      <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">SNS · GARDEN 리그 배치 · 파일/테마색 상세 설정 (선택)</summary>
+        <div class="grid3" style="margin-top:8px;">
+          <div class="field"><label>SNS 핸들 (@ 제외)</label><input id="bbSns" placeholder="예: sakura_boxer" /></div>
+          <div class="field"><label>해시태그 (일/한)</label><input id="bbHashJp" placeholder="예: 花守さくら" /></div>
+          <div class="field"><label>해시태그 (영문)</label><input id="bbHashEn" placeholder="예: SakuraHanamori" /></div>
+        </div>
+        <div class="grid3" style="margin-top:6px;">
+          <div class="field">
+            <label>GARDEN 역할</label>
+            <select id="bbGardenRole">
+              <option value="BOTH" selected>플레이어 + NPC (BOTH)</option>
+              <option value="NPC_ONLY">NPC 전용 (NPC_ONLY)</option>
+              <option value="DISABLED">미참가 (DISABLED)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>초기 랭킹 위치</label>
+            <select id="bbGardenPlace">
+              <option value="domestic_unranked" selected>국내 무랭크</option>
+              <option value="undebuted">데뷔 전</option>
+              <option value="domestic_ranker">국내 랭커</option>
+              <option value="regional_ranker">지역 랭커</option>
+              <option value="world_ranker">세계 랭커</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>실력 밴드</label>
+            <select id="bbGardenBand">
+              <option value="MIDDLE" selected>중위 (MIDDLE)</option>
+              <option value="UPPER">상위 (UPPER)</option>
+              <option value="LOWER">하위 (LOWER)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid3" style="margin-top:6px;">
+          <div class="field"><label>제작자</label><input id="bbCreator" value="bloomblow-studio" /></div>
+          <div class="field"><label>저장 파일명</label><input id="bbFile" placeholder="비우면 <성>_<이름>.bbpack" /></div>
+          <div class="field"><label>권리 메모</label><input id="bbNote" placeholder="선택 메모 (최대 200자)" /></div>
+        </div>
+      </details>
+      <label class="row" style="gap:6px;font-size:12px;">
+        <input id="bbRights" type="checkbox" checked /> AI 생성 및 사용 권리 확인 완료 (게임 등록용 정식 <code>rightsConfirmed=true</code>)
+      </label>
+      <div class="row">
+        <button id="btnRunBbpack" class="run2" onclick="runBbpack()" style="flex:1;">📦 .bbpack 생성하기 (BBPACK/1)</button>
+      </div>
+      <div id="bbResult" style="display:none;background:#141720;border:1px solid var(--accent2);border-radius:8px;padding:10px 12px;font-size:12px;"></div>
+    </div>
+    <div class="step-nav">
+      <button onclick="setStep(5)">← 5. 모션 스프라이트</button>
+      <span></span>
+    </div>
+  </section>
+</main>
+
+<dialog id="standingModal">
+  <div class="panel-title">
+    <span id="stModalTitle">스탠딩 상세 보기</span>
+    <button onclick="document.getElementById('standingModal').close()">닫기</button>
+  </div>
+  <div class="modal-body">
+    <img id="stModalImg" class="modal-img" />
+    <div class="field" style="gap:10px;">
+      <div class="field">
+        <label>파일명 (덮어쓰기 또는 새 이름)</label>
+        <input id="stOneFile" />
+      </div>
+      <div class="field">
+        <label>이 스탠딩 Seed</label>
+        <div class="row" style="flex-wrap:nowrap;">
+          <input id="stOneSeed" type="number" style="width:100%;" />
+          <button onclick="randSeed('stOneSeed')">🎲 랜덤</button>
+        </div>
+      </div>
+      <button class="primary" onclick="if(state.activeStanding){ selectRef(state.activeStanding, 'both'); document.getElementById('standingModal').close(); }">📌 기준 Ref로 채택 (파이팅·표정·모션)</button>
+      <button id="btnRunStOne" onclick="runStandingFromModal()">▶ 이 설정으로 스탠딩 다시 생성</button>
+      <div id="stModalProgWrap" style="display:none;flex-direction:column;gap:5px;">
+        <span id="stModalStatus" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
+        <div class="prog-track"><div id="stModalProg" class="prog-fill active" style="width:100%;"></div></div>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="derivedModal">
+  <div class="panel-title">
+    <span id="derModalTitle">파생 일러스트 재뽑기</span>
+    <button onclick="document.getElementById('derivedModal').close()">닫기</button>
+  </div>
+  <div class="modal-body">
+    <img id="derModalImg" class="modal-img" />
+    <div class="field" style="gap:10px;">
+      <div class="grid2">
+        <div class="field">
+          <label>이 슬롯 Seed</label>
+          <div class="row" style="flex-wrap:nowrap;">
+            <input id="derOneSeed" type="number" style="width:100%;" />
+            <button onclick="randSeed('derOneSeed')">🎲</button>
+          </div>
+        </div>
+        <div class="field"><label>IP Weight</label><input id="derOneIp" type="number" step="0.05" /></div>
+      </div>
+      <div class="field">
+        <label>표정 / 포즈 태그</label>
+        <textarea id="derOneTag" oninput="updateDerivedModalPromptPreview()"></textarea>
+      </div>
+      <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 8px;" ontoggle="if(this.open) updateDerivedModalPromptPreview()">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">이 슬롯 기본 결합 프롬프트 보기</summary>
+        <pre id="derModalPromptPreview" class="logs" style="margin-top:6px;max-height:140px;white-space:pre-wrap;"></pre>
+      </details>
+      <button id="btnRunDerOne" class="primary" onclick="runSingleDerived()">▶ 이 파생 일러스트만 재실행</button>
+      <div id="exprModalAiRow" class="row" style="display:none;">
+        <button id="btnAiCleanDerOne" onclick="runAiClean('expr_one')" style="flex:1;">✨ 이 표정 AI 배경 정리 (CPU)</button>
+        <button id="btnAiRevertDerOne" onclick="runAiRevert('expr_one')" style="display:none;">↩ AI 원복</button>
+      </div>
+      <div id="derModalProgWrap" style="display:none;flex-direction:column;gap:5px;">
+        <span id="derModalStatus" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
+        <div class="prog-track"><div id="derModalProg" class="prog-fill active" style="width:100%;"></div></div>
+      </div>
+      <span style="color:var(--muted);font-size:11px;">완료 시 4×2 `expressions_sheet.png`도 자동으로 다시 묶입니다.</span>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="frameModal">
+  <div class="panel-title">
+    <span id="modalTitle">프레임 재뽑기</span>
+    <button onclick="document.getElementById('frameModal').close()">닫기</button>
+  </div>
+  <div class="modal-body">
+    <img id="modalImg" class="modal-img" />
+    <div class="field" style="gap:10px;">
+      <div class="field">
+        <label>이 프레임 전용 Seed (바꿔서 재시도)</label>
+        <div class="row" style="flex-wrap:nowrap;">
+          <input id="oneSeed" type="number" style="width:100%;" />
+          <button onclick="randSeed('oneSeed')">🎲 랜덤</button>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label>Denoise</label><input id="oneDenoise" type="number" step="0.05" /></div>
+        <div class="field"><label>IP Weight</label><input id="oneIp" type="number" step="0.05" /></div>
+      </div>
+      <div class="field">
+        <label>이 프레임 전용 헤어 프롬프트 (비우면 워크플로우 2 설정 사용)</label>
+        <textarea id="oneHair" oninput="updateFrameModalPromptPreview()"></textarea>
+      </div>
+      <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 8px;" ontoggle="if(this.open) updateFrameModalPromptPreview()">
+        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">이 프레임 기본 결합 프롬프트 보기</summary>
+        <pre id="frameModalPromptPreview" class="logs" style="margin-top:6px;max-height:140px;white-space:pre-wrap;"></pre>
+      </details>
+      <button id="btnRunOne" class="primary" onclick="runSingleFrame()">▶ 이 프레임만 ComfyUI 워크플로우 재실행</button>
+      <div class="row">
+        <button id="btnAiCleanOne" onclick="runAiClean('one')" style="flex:1;">✨ 이 프레임 AI 배경 정리 (CPU)</button>
+        <button id="btnAiRevertOne" onclick="runAiRevert('one')" style="display:none;">↩ AI 원복</button>
+      </div>
+      <div id="frameModalProgWrap" style="display:none;flex-direction:column;gap:5px;">
+        <span id="frameModalStatus" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
+        <div class="prog-track"><div id="frameModalProg" class="prog-fill active" style="width:100%;"></div></div>
+      </div>
+      <span id="modalNote" style="color:var(--muted);font-size:11px;">완료 시 원본 PNG·어두운 프리뷰·해당 모션 GIF가 자동으로 함께 갱신됩니다.</span>
+    </div>
+  </div>
+</dialog>
+
+<script>
+const COLOR_HEX = {
+  teal:'#0c909e', cyan:'#0ca5be', blue:'#206cd7', navy:'#1c2c60', black:'#2a2e36',
+  red:'#b9222a', pink:'#d76994', purple:'#8748c3', green:'#26a856', amber:'#da9420',
+  gold:'#daa52a', orange:'#e17a24', brown:'#804c30', gray:'#888e98', white:'#e8ecf0'
+};
+let state = {
+  styles: [], colors: [], comfyPresets: {}, project: null, view: 'gifs', loadedProjectDir: '',
+  activeFrame: '', activeSlot: '', activeStanding: '',
+  viewStanding: '', viewFighting: '', activeFighting: '', wasRunning: false, comfyStarting: false, lastProgress: -1,
+  lastCompletedSeq: null, lastBbpackShown: '',
+};
+
+async function api(url, method='GET', body=null, timeoutMs=12000) {
+  const ctrl = (timeoutMs > 0 && typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const opts = method === 'POST' ? {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {})
+    } : {};
+    if (ctrl) opts.signal = ctrl.signal;
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    return data;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function randSeed(id) {
+  document.getElementById(id).value = Math.floor(1 + Math.random() * 99999999);
+}
+
+function fillColorSelect(elId, allowKeep, defVal) {
+  const el = document.getElementById(elId);
+  el.innerHTML = '';
+  if (allowKeep) el.add(new Option('원본 유지 (keep)', 'keep'));
+  for (const c of state.colors) el.add(new Option(c, c));
+  el.add(new Option('직접 지정 (hex)', '__custom__'));
+  el.value = defVal;
+  syncPicker(elId, elId + 'Hex');
+}
+
+function syncPicker(selId, hexId) {
+  const v = document.getElementById(selId).value;
+  if (COLOR_HEX[v]) document.getElementById(hexId).value = COLOR_HEX[v];
+}
+
+function setCustomColor(selId, hexId) {
+  document.getElementById(selId).value = '__custom__';
+}
+
+function readColorValue(selId, hexId) {
+  const v = document.getElementById(selId).value;
+  if (v === '__custom__') return document.getElementById(hexId).value;
+  return v === 'keep' ? '' : v;
+}
+
+function toggleStepMenu(force) {
+  const menu = document.getElementById('stepMenu');
+  menu.classList.toggle('open', typeof force === 'boolean' ? force : !menu.classList.contains('open'));
+}
+
+function syncStepHeader() {
+  const n = state.step || 1;
+  const tab = document.querySelector(`.step-tab[data-step="${n}"]`);
+  if (!tab) return;
+  document.getElementById('stepCurTitle').textContent = tab.querySelector('.st-title')?.textContent || '';
+  document.getElementById('stepCurBadge').textContent = tab.querySelector('.st-sub')?.textContent || '';
+  document.getElementById('stepCurPos').textContent = `${n}/6`;
+  document.getElementById('stepDropdownBtn').classList.toggle('done', tab.classList.contains('done'));
+}
+
+function setStep(n) {
+  n = Math.max(1, Math.min(6, Number(n) || 1));
+  state.step = n;
+  document.querySelectorAll('.step-tab').forEach(b => b.classList.toggle('active', Number(b.dataset.step) === n));
+  document.querySelectorAll('.step-page').forEach(p => p.classList.toggle('active', p.id === `stepPage${n}`));
+  document.getElementById('btnStepPrev').disabled = n <= 1;
+  document.getElementById('btnStepNext').disabled = n >= 6;
+  toggleStepMenu(false);
+  syncStepHeader();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  try { localStorage.setItem('bb_step', String(n)); } catch (e) {}
+  updatePromptPreviews();
+  if (n >= 2 && document.getElementById('projectDir').value.trim()) loadProject();
+}
+
+function stepMove(delta) {
+  setStep((state.step || 1) + delta);
+}
+
+document.addEventListener('click', (e) => {
+  const dd = document.getElementById('stepDropdown');
+  if (dd && !dd.contains(e.target)) toggleStepMenu(false);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { toggleStepMenu(false); return; }
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+  if (document.querySelector('dialog[open]')) return;
+  stepMove(e.key === 'ArrowRight' ? 1 : -1);
+});
+
+async function init() {
+  const st = await api('/api/status');
+  state.styles = st.styles;
+  state.colors = st.colors;
+  const stSel = document.getElementById('motStyle');
+  stSel.innerHTML = st.styles.map(s => `<option value="${s}">${s}</option>`).join('');
+  stSel.value = st.styles.includes('medium') ? 'medium' : st.styles[0];
+
+  fillColorSelect('motAccent', false, 'black');
+  fillColorSelect('motGlove', true, 'keep');
+  fillColorSelect('motBoot', true, 'keep');
+  fillColorSelect('motEye', true, 'blue');
+  fillColorSelect('motCuff', true, 'keep');
+
+  state.comfyPresets = st.comfy_presets || {};
+  if (st.comfy_mode) document.getElementById('comfyMode').value = st.comfy_mode;
+  document.getElementById('comfyArgs').value = (st.comfy_args || []).join(' ');
+  onComfyModeChange(true);
+
+  document.getElementById('projectDir').value = st.default_project_dir;
+  if (st.comfy_dir) document.getElementById('comfyDir').value = st.comfy_dir;
+  const savedStep = Number(localStorage.getItem('bb_step')) || 2;
+  setStep((st.setup_missing && st.setup_missing.length) ? 1 : savedStep);
+  await loadProject();
+  pollLoop();
+}
+
+let _pollTimer = null;
+let _polling = false;
+async function pollLoop() {
+  if (_polling) return;
+  _polling = true;
+  try {
+    await poll();
+  } finally {
+    _polling = false;
+    const nextMs = (state.wasRunning || state.comfyStarting) ? 800 : 2000;
+    _pollTimer = setTimeout(pollLoop, nextMs);
+  }
+}
+
+async function startComfy() {
+  try {
+    await api('/api/comfy/start', 'POST', {});
+    document.getElementById('jobTitle').textContent = 'ComfyUI 시작 중... (10~20초 소요)';
+  } catch (e) { alert(e.message); }
+}
+
+function onComfyModeChange(preserveCustom=false) {
+  const mode = document.getElementById('comfyMode').value;
+  const inp = document.getElementById('comfyArgs');
+  const hint = document.getElementById('comfyModeHint');
+  if (mode !== 'custom' && state.comfyPresets && state.comfyPresets[mode]) {
+    inp.value = state.comfyPresets[mode].join(' ');
+    inp.readOnly = true;
+  } else {
+    inp.readOnly = false;
+    if (!preserveCustom && !inp.value.trim()) inp.placeholder = '직접 ComfyUI 실행 인자 입력';
+  }
+  const hints = {
+    balanced: 'VRAM(10~11GB)을 적극 쓰고 Dynamic VRAM 호스트 RAM 스테이징을 꺼서 32GB RAM 환경에 가장 균형 잡힌 모드입니다.',
+    lowvram: 'ComfyUI 커밋 메모리를 ~18GB대로 낮추고 VRAM 여유를 5GB 이상 남기는 안전 모드입니다(속도는 장당 몇 초 느림).',
+    default: 'ComfyUI 기본 Dynamic VRAM 모드입니다. 호스트 RAM을 ~25GB 이상까지 쓸 수 있어 64GB RAM 환경에 권장됩니다.',
+    custom: 'ComfyUI main.py에 전달할 추가 인자를 직접 입력합니다.',
+  };
+  hint.textContent = hints[mode] || '';
+}
+
+async function saveComfyConfig() {
+  try {
+    const mode = document.getElementById('comfyMode').value;
+    const args = document.getElementById('comfyArgs').value.trim();
+    const res = await api('/api/comfy/config', 'POST', { comfy_mode: mode, comfy_args: args });
+    document.getElementById('comfyMode').value = res.comfy_mode;
+    document.getElementById('comfyArgs').value = (res.comfy_args || []).join(' ');
+    onComfyModeChange(true);
+    document.getElementById('comfyModeHint').textContent = res.restart_needed
+      ? '저장됨 — 현재 실행 중인 ComfyUI에 적용하려면 오른쪽 "ComfyUI 재시작"을 눌러주세요.'
+      : '저장됨 — 다음 ComfyUI 시작 시 적용됩니다.';
+  } catch (e) { alert(e.message); }
+}
+
+async function restartComfy() {
+  try {
+    const mode = document.getElementById('comfyMode').value;
+    const args = document.getElementById('comfyArgs').value.trim();
+    await api('/api/comfy/config', 'POST', { comfy_mode: mode, comfy_args: args });
+    await api('/api/comfy/restart', 'POST', {});
+    document.getElementById('jobTitle').textContent = 'ComfyUI 재시작 중... (10~20초 소요)';
+    await poll();
+  } catch (e) { alert(e.message); }
+}
+
+async function setupComfy() {
+  try {
+    showPending('ComfyUI 경로 확인 및 누락 모델/노드 세팅 중...');
+    const res = await api('/api/comfy/setup', 'POST', {
+      comfy_dir: document.getElementById('comfyDir').value.trim(),
+    });
+    if (res.comfy_dir) document.getElementById('comfyDir').value = res.comfy_dir;
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function browseDir(inputId, title, autoLoad=false, btn=null) {
+  const inp = document.getElementById(inputId);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/browse_dir', 'POST', {
+      initial_dir: inp.value.trim(),
+      title,
+    }, 0);
+    if (res.path) {
+      inp.value = res.path;
+      if (autoLoad) await loadProject(true);
+    }
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function reloadStep(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await loadProject();
+    if (btn) {
+      const orig = btn.textContent;
+      btn.textContent = '✔ 완료';
+      setTimeout(() => { btn.textContent = orig; }, 900);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loadProject(persist=false) {
+  const pdir = document.getElementById('projectDir').value.trim();
+  const pname = pdir ? pdir.split(/[/\\]/).filter(Boolean).pop() : '-';
+  document.getElementById('hdrProjPill').textContent = `작업: ${pname}`;
+  const style = document.getElementById('motStyle').value || 'medium';
+  try {
+    const switched = state.loadedProjectDir && state.loadedProjectDir !== pdir;
+    const saveQ = (persist || switched) ? '&save=1' : '';
+    state.project = await api(`/api/project?project_dir=${encodeURIComponent(pdir)}&style=${encodeURIComponent(style)}${saveQ}`);
+    state.loadedProjectDir = pdir;
+    if (switched) {
+      document.getElementById('standRef').value = '';
+      document.getElementById('motRef').value = '';
+      document.getElementById('bbResult').style.display = 'none';
+      state.viewStanding = '';
+      state.viewFighting = '';
+      state.activeStanding = '';
+      state.activeSlot = '';
+      state.activeFrame = '';
+      state.activeFighting = '';
+      state.promptDirty = false;
+      updateExtractSummary();
+    }
+    renderIllusts();
+    renderDerived();
+    renderMotionFilter();
+    renderGifs();
+    renderFrames();
+  } catch (e) { alert(e.message); }
+}
+
+function imgUrl(p, bust=0) {
+  return `/api/image?path=${encodeURIComponent(p)}&t=${bust || Date.now()}`;
+}
+
+function applyExtractedColor(selId, hexId, val, fallbackKeep) {
+  const sel = document.getElementById(selId);
+  if (!val) {
+    sel.value = fallbackKeep ? 'keep' : sel.options[0].value;
+    syncPicker(selId, hexId);
+    return;
+  }
+  if (val.startsWith('#')) {
+    sel.value = '__custom__';
+    document.getElementById(hexId).value = val;
+  } else if (COLOR_HEX[val]) {
+    sel.value = val;
+    syncPicker(selId, hexId);
+  }
+}
+
+const LOWER_AND_HAND_KEYS = [
+  'shorts', 'skirt', 'pants', 'trousers', 'jeans', 'leggings', 'tights',
+  'pantyhose', 'stockings', 'thighhighs', 'socks', 'kneehighs', 'trunks', 'spats',
+  'waistband', 'boots', 'shoes', 'sneakers', 'heels', 'sandals', 'footwear',
+  'laces', 'shoelace', 'gloves', 'legs', 'thighs', 'ankles', 'feet',
+  'fullbody', 'full body', 'standing',
+];
+
+function buildDerivedPromptText(slot, tagOverride='') {
+  const pre = (document.getElementById('illBasePre').value.trim() || 'bloomblow_illust, 1girl, female boxer');
+  const suf = (document.getElementById('illBasePost').value.trim() || 'simple background, white background');
+  const neg = document.getElementById('illNeg').value.trim();
+  const custom = document.getElementById('illCustom').value.trim();
+  const slotObj = (state.project?.derived || []).find(d => d.slot === slot);
+  const tag = tagOverride || slotObj?.prompt || '<표정 태그>';
+  const custLow = custom.toLowerCase();
+  const noBra = ['topless', 'nude', 'naked', 'no bra', 'bare chest'].some(k => custLow.includes(k));
+  const addNipples = noBra && !custLow.includes('no nipple') && !custLow.includes('nippleless');
+  const bareExtra = (addNipples && !custLow.includes('nipple')) ? ', nipples' : '';
+  const bareNeg = noBra
+    ? (', sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top' + (addNipples ? ', nippleless, censored, barbie doll anatomy' : ''))
+    : '';
+  if (slot === 'fighting_pose') {
+    const ftag = tagOverride || document.getElementById('fightPosePre').value.trim() || tag;
+    return {
+      pos: `${pre}, full body, ${ftag}, ${custom}${bareExtra}, ${suf}`,
+      neg: `${neg}, looking at viewer, eye contact, cropped, out of frame${bareNeg}`,
+    };
+  }
+  const upperCustom = custom.split(',').map(s => s.trim())
+    .filter(p => p && !LOWER_AND_HAND_KEYS.some(k => p.toLowerCase().includes(k))).join(', ');
+  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, close-up portrait, upper body, head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead');
+  let useNeg = `${neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.45), looking left, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi${bareNeg}`;
+  if (slot === '07_hit' || slot === '08_joy') useNeg += ', open eyes, wide-eyed, pupils, iris';
+  return {
+    pos: `${pre}, ${exprPose}, ${upperCustom}${bareExtra}, ${tag}, ${suf}`,
+    neg: useNeg,
+  };
+}
+
+function colorLabel(val, colorNames) {
+  const hit = firstColorInText(val, colorNames);
+  if (hit) return hit;
+  if (!val || !val.startsWith('#') || val.length !== 7) return '';
+  const r = parseInt(val.slice(1, 3), 16), g = parseInt(val.slice(3, 5), 16), b = parseInt(val.slice(5, 7), 16);
+  let best = '', bestD = 1e9;
+  for (const [k, hx] of Object.entries(COLOR_HEX)) {
+    const kr = parseInt(hx.slice(1, 3), 16), kg = parseInt(hx.slice(3, 5), 16), kb = parseInt(hx.slice(5, 7), 16);
+    const d = (r - kr) ** 2 + (g - kg) ** 2 + (b - kb) ** 2;
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  return best;
+}
+
+function buildMotionPromptText(frameName='motion-01', hairOverride='') {
+  const hairRaw = (hairOverride || document.getElementById('motHair').value.trim());
+  const hpLow = hairRaw.toLowerCase();
+  const colorNames = state.colors || Object.keys(COLOR_HEX);
+  const matchOutfit = document.getElementById('motMatchOutfit').checked;
+  const skirt = document.getElementById('motSkirt').checked;
+  const topless = document.getElementById('motTopless')?.checked || false;
+  const skirtPrompt = document.getElementById('motSkirtPrompt').value.trim();
+  const acc = colorLabel(readColorValue('motAccent', 'motAccentHex'), colorNames) || (skirt ? firstColorInText(skirtPrompt, colorNames) : '') || 'teal';
+  const gloveCol = colorLabel(readColorValue('motGlove', 'motGloveHex'), colorNames);
+  const cuffCol = colorLabel(readColorValue('motCuff', 'motCuffHex'), colorNames);
+  const bootCol = colorLabel(readColorValue('motBoot', 'motBootHex'), colorNames);
+  const gloveTxt = `${gloveCol || 'red'} boxing gloves` + (cuffCol ? ` with ${cuffCol} cuffs` : '');
+  const bootTxt = bootCol ? `${bootCol} boxing boots` : (matchOutfit ? 'white boxing boots' : 'blue boots');
+  const topTxt = topless ? 'topless, bare chest, breasts, nipples, nsfw' : `${acc} sports bra`;
+  const botTxt = skirt
+    ? `${skirtPrompt}, pleated skirt, skirt hem`
+    : (matchOutfit ? `${acc} boxing shorts with white trim` : 'cyan shorts');
+  const outfitTxt = `${topTxt}, ${botTxt}, ${bootTxt}, ${gloveTxt}`;
+
+  let hairPos = hairRaw;
+  let neg = 'lowres, bad anatomy, extra arms, extra hands, blurry, watermark, text, photorealistic, 3d, chromatic aberration, color fringing, white outline, blue outline, sticker';
+  if (topless) neg += ', sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top, nippleless, censored, barbie doll anatomy';
+  if (!['blue', 'cyan', 'teal', 'aqua', 'navy', 'azure', 'indigo'].some(k => hpLow.includes(k))) neg += ', blue hair';
+  if (['black', 'dark', 'brunette'].some(k => hpLow.includes(k)) && !['silver', 'grey', 'gray', 'white', 'ash'].some(k => hpLow.includes(k))) neg += ', silver hair, grey hair, gray hair, white hair';
+  if (!['ponytail', 'twin', 'tied', 'bun', 'side up', 'side-up', 'half up', 'half-up', 'pigtail', 'updo', 'drill'].some(k => hpLow.includes(k))) {
+    hairPos += ', hair down, loose hair';
+    neg += ', ponytail, high ponytail, side ponytail, twin tails, tied hair, hair tie, hairband, hair ribbon, red ribbon';
+  }
+  const mParts = frameName.includes('-') ? frameName.split('-') : ['<동작>', '<번호>'];
+  const ord = mParts.pop();
+  const mot = mParts.join('-');
+  const motTag = /^\d+$/.test(ord) ? `motion_${mot}, frame_${ord.padStart(2, '0')}` : 'motion_<동작>, frame_<번호>';
+  return {
+    pos: `bloomblow_motion, 1girl, female boxer, boxing gloves, facing right, side view, ${motTag}, ${hairPos}, ${outfitTxt}, crisp dark outline, simple background, white background`,
+    neg,
+  };
+}
+
+function updateDerivedModalPromptPreview() {
+  const el = document.getElementById('derModalPromptPreview');
+  if (!el || !state.activeSlot) return;
+  const r = buildDerivedPromptText(state.activeSlot, document.getElementById('derOneTag').value.trim());
+  el.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}`;
+}
+
+function updateFrameModalPromptPreview() {
+  const el = document.getElementById('frameModalPromptPreview');
+  if (!el) return;
+  const r = buildMotionPromptText(state.activeFrame || 'motion-01', document.getElementById('oneHair').value.trim());
+  el.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}`;
+}
+
+function updatePromptPreviews() {
+  const eEl = document.getElementById('exprPromptPreview');
+  if (eEl) {
+    const r = buildDerivedPromptText('01_neutral', '<슬롯별 표정 태그>');
+    eEl.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}\n(※ 07_hit / 08_joy에는 감은 눈 유지용 open eyes, wide-eyed, pupils, iris 자동 추가)`;
+  }
+  const mEl = document.getElementById('motionPromptPreview');
+  if (mEl) {
+    const r = buildMotionPromptText('<동작>-<번호>');
+    mEl.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}\n(※ 눈 감은 프레임에는 hair over eyes, bangs covering eyes / Negative eyes 등 자동 추가)`;
+  }
+  updateDerivedModalPromptPreview();
+  updateFrameModalPromptPreview();
+}
+
+function updateExtractSummary(sourceNote='') {
+  const st = document.getElementById('motStyle').value;
+  const hair = document.getElementById('motHair').value.trim();
+  const acc = readColorValue('motAccent', 'motAccentHex') || 'black';
+  const glove = readColorValue('motGlove', 'motGloveHex') || '원본';
+  const boot = readColorValue('motBoot', 'motBootHex') || '원본';
+  const eye = readColorValue('motEye', 'motEyeHex') || '원본';
+  const cuff = readColorValue('motCuff', 'motCuffHex') || '원본';
+  const topless = document.getElementById('motTopless')?.checked;
+  const refName = (document.getElementById('motRef').value.trim().split(/[/\\]/).pop()) || '미지정';
+  document.getElementById('extractSummary').innerHTML =
+    `<b>기준:</b> ${refName} ${sourceNote ? `<span style="color:var(--muted);font-size:11px;">(${sourceNote})</span>` : ''}<br/>` +
+    `<b>소체:</b> <code>${st}</code>${topless ? ' · <code>topless</code>' : ''} · <b>의상:</b> <code>${acc}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
+    `<b>헤어:</b> <span style="color:#cbd5e1;">${hair || '(없음)'}</span>`;
+  updatePromptPreviews();
+}
+
+function inferStyleFromText(text, hairText='') {
+  const hlow = (hairText || text || '').toLowerCase();
+  const low = (text || '').toLowerCase();
+  const rules = [
+    [['twintail', 'twin tail', 'twin drill'], 'short_twin'],
+    [['high pony'], 'high_pony'],
+    [['side pony'], 'side_pony'],
+    [['low pony'], 'low_pony'],
+    [['ponytail'], 'high_pony'],
+    [['braid'], 'braid'],
+    [['bun', 'odango'], 'bun'],
+  ];
+  for (const [keys, st] of rules) {
+    if (keys.some(k => low.includes(k))) return st;
+  }
+  if (['very long', 'waist-length', 'long hair'].some(k => hlow.includes(k)) || /\blong\b/.test(hlow)) return 'long';
+  if (hlow.includes('bob') || low.includes('bob')) return 'bob';
+  if (['medium', 'shoulder-length'].some(k => low.includes(k))) return 'medium';
+  if (hlow.includes('short hair') || /\bshort\b/.test(hlow)) return 'short';
+  return 'medium';
+}
+
+function firstColorInText(cl, colorNames) {
+  let bestPos = cl.length + 1, best = '';
+  for (const n of colorNames) {
+    const m = new RegExp(`\\b${n}\\b`).exec(cl);
+    if (m && m.index < bestPos) { bestPos = m.index; best = n; }
+  }
+  return best;
+}
+
+function extractPartColor(cl, partRe, colorNames) {
+  if (colorNames.length) {
+    const colorAlt = colorNames.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    const re = new RegExp(`\\b(${colorAlt})(?:\\s+\\w+){0,2}\\s+${partRe}`, 'g');
+    let last = '';
+    for (const m of cl.matchAll(re)) last = m[1];
+    if (last) return last;
+  }
+  if (partRe.includes('glove') && cl.includes(' with ')) {
+    return firstColorInText(cl.split(' with ')[0], colorNames);
+  }
+  return firstColorInText(cl, colorNames);
+}
+
+async function applyPromptToMotion(cp, sourceNote='공통 프롬프트 공유') {
+  const chunks = cp.split(',').map(c => c.trim()).filter(Boolean);
+  const hairKeys = [
+    'hair', 'bang', 'twin', 'pony', 'braid', 'bun', 'curl', 'wave', 'straight',
+    'drill', 'hime', 'ahoge', 'ribbon', 'scrunchie', 'side up', 'side-up',
+    'half up', 'half-up', 'pigtail', 'updo', 'blonde', 'brunette',
+  ];
+  const hairChunks = chunks.filter(c => hairKeys.some(k => c.toLowerCase().includes(k)));
+  const hairPrompt = hairChunks.join(', ');
+  const st = inferStyleFromText(cp, hairPrompt);
+  const stSel = document.getElementById('motStyle');
+  if (state.styles.includes(st) && stSel.value !== st) {
+    stSel.value = st;
+    await loadProject();
+  }
+  if (hairPrompt) document.getElementById('motHair').value = hairPrompt;
+  const colorNames = state.colors || [];
+  let eyeHit = '', accHit = '', gloveHit = '', cuffHit = '', bootHit = '';
+  for (const c of chunks) {
+    const cl = c.toLowerCase();
+    if (cl.includes('eyes') && !eyeHit) eyeHit = extractPartColor(cl, 'eyes?\\b', colorNames);
+    if (/\b(?:sports\s+)?bra\b/.test(cl) || cl.includes('boxing shorts') || cl.includes('shorts') || cl.includes('skirt')) {
+      const h = firstColorInText(cl, colorNames);
+      if (h) accHit = h;
+    }
+    if (cl.includes('glove') && !gloveHit) gloveHit = extractPartColor(cl, '(?:boxing\\s+)?gloves?\\b', colorNames);
+    if (cl.includes('cuff') && !cuffHit) cuffHit = extractPartColor(cl, 'cuffs?\\b', colorNames);
+    if ((cl.includes('boot') || cl.includes('shoe')) && !bootHit) bootHit = extractPartColor(cl, '(?:boxing\\s+)?(?:boots?|shoes?)\\b', colorNames);
+  }
+  if (accHit) applyExtractedColor('motAccent', 'motAccentHex', accHit, false);
+  applyExtractedColor('motGlove', 'motGloveHex', gloveHit, true);
+  applyExtractedColor('motBoot', 'motBootHex', bootHit, true);
+  applyExtractedColor('motEye', 'motEyeHex', eyeHit, true);
+  applyExtractedColor('motCuff', 'motCuffHex', cuffHit, true);
+  const cpLow = cp.toLowerCase();
+  document.getElementById('motTopless').checked = ['topless', 'nude', 'naked', 'no bra', 'bare chest'].some(k => cpLow.includes(k));
+  updateExtractSummary(sourceNote);
+}
+
+let _sharedPromptTimer = null;
+function onSharedPromptInput() {
+  state.promptDirty = true;
+  clearTimeout(_sharedPromptTimer);
+  _sharedPromptTimer = setTimeout(() => {
+    const cp = document.getElementById('illCustom').value.trim();
+    if (cp) applyPromptToMotion(cp, '1번 공통 프롬프트 공유');
+    updatePromptPreviews();
+  }, 180);
+}
+
+async function extractFromRef(pathArg='', syncShared=false) {
+  const p = (pathArg || document.getElementById('motRef').value).trim();
+  if (!p) { updateExtractSummary(); return; }
+  try {
+    const res = await api(`/api/extract_ref?path=${encodeURIComponent(p)}`);
+    const stSel = document.getElementById('motStyle');
+    if (res.style && state.styles.includes(res.style) && stSel.value !== res.style) {
+      stSel.value = res.style;
+      await loadProject();
+    }
+    if (res.hair_prompt) document.getElementById('motHair').value = res.hair_prompt;
+    applyExtractedColor('motAccent', 'motAccentHex', res.accent_color, false);
+    applyExtractedColor('motGlove', 'motGloveHex', res.glove_color, true);
+    applyExtractedColor('motBoot', 'motBootHex', res.boot_color, true);
+    applyExtractedColor('motEye', 'motEyeHex', res.eye_color, true);
+    applyExtractedColor('motCuff', 'motCuffHex', res.cuff_color, true);
+    document.getElementById('motTopless').checked = !!res.topless;
+    if (res.custom_prompt && (syncShared || !state.promptDirty)) {
+      document.getElementById('illCustom').value = res.custom_prompt;
+      state.promptDirty = false;
+    } else if (res.source !== 'prompt+image' && state.promptDirty) {
+      await applyPromptToMotion(document.getElementById('illCustom').value.trim(), '이미지 색상 + 1번 프롬프트');
+      return;
+    }
+    updateExtractSummary(res.source === 'prompt+image' ? '프롬프트+이미지 추출' : '이미지 픽셀 추출');
+  } catch (e) { updateExtractSummary(); }
+}
+
+function selectRef(path, target='both') {
+  state.promptDirty = false;
+  if (target === 'both') {
+    document.getElementById('standRef').value = path;
+    state.viewStanding = path;
+  } else {
+    state.viewFighting = path;
+    state.activeFighting = path;
+  }
+  document.getElementById('motRef').value = path;
+  renderIllusts();
+  renderDerived();
+  extractFromRef(path, true);
+}
+
+function getPickMeta(kind) {
+  if (kind === 'standing') {
+    return {
+      list: state.project?.illusts || [],
+      viewKey: 'viewStanding',
+      stageId: 'standStage',
+      nameId: 'standStageName',
+      idxId: 'standStageIdx',
+      listId: 'illustStrip',
+      btnId: 'btnAdoptStanding',
+      delBtnId: 'btnDelStanding',
+      defaultName: '스탠딩 미리보기',
+      emptyHint: '오른쪽에서 스탠딩을 생성하면 여기에 크게 표시됩니다.',
+      isAdopted: p => document.getElementById('standRef').value.trim() === p,
+      adoptLabel: (adopted) => adopted ? '✔ 기준 Ref 채택됨' : '📌 기준 Ref로 채택',
+      adoptFn: p => selectRef(p, 'both'),
+      openModal: item => openStandingModal(item),
+    };
+  }
+  const fpSlot = (state.project?.derived || []).find(d => d.slot === 'fighting_pose') || { slot: 'fighting_pose', label: '파이팅 포즈', prompt: '' };
+  return {
+    list: state.project?.fighting_poses || [],
+    viewKey: 'viewFighting',
+    stageId: 'fightStage',
+    nameId: 'fightStageName',
+    idxId: 'fightStageIdx',
+    listId: 'fightingBox',
+    btnId: 'btnAdoptFighting',
+    delBtnId: 'btnDelFighting',
+    defaultName: '파이팅 포즈 미리보기',
+    emptyHint: '오른쪽에서 파이팅 포즈를 생성하면 여기에 크게 표시됩니다.',
+    isAdopted: p => (state.activeFighting === p) || (document.getElementById('motRef').value.trim() === p),
+    adoptLabel: (adopted) => adopted ? '✔ 모션 Ref + 대표 포즈됨' : '✔ 모션 Ref + 대표 포즈 채택',
+    adoptFn: p => selectRef(p, 'motion'),
+    openModal: item => openDerivedModal({ ...fpSlot, path: item.path, mtime: item.mtime }),
+  };
+}
+
+function stepPick(kind, delta) {
+  const m = getPickMeta(kind);
+  if (!m.list.length) return;
+  let idx = m.list.findIndex(x => x.path === state[m.viewKey]);
+  if (idx < 0) idx = 0;
+  idx = (idx + delta + m.list.length) % m.list.length;
+  state[m.viewKey] = m.list[idx].path;
+  if (kind === 'standing') renderIllusts();
+  else renderDerived();
+}
+
+function wheelPick(kind, e) {
+  e.preventDefault();
+  if (Math.abs(e.deltaY) < 2 && Math.abs(e.deltaX) < 2) return;
+  stepPick(kind, (e.deltaY || e.deltaX) > 0 ? 1 : -1);
+}
+
+function adoptViewing(kind) {
+  const m = getPickMeta(kind);
+  const cur = m.list.find(x => x.path === state[m.viewKey]) || m.list[0];
+  if (cur) m.adoptFn(cur.path);
+}
+
+async function deletePickItem(kind, path) {
+  const m = getPickMeta(kind);
+  const name = path.split(/[/\\]/).pop();
+  if (!confirm(`"${name}" 파일을 삭제할까요?\n(디스크에서 영구 삭제되며 복구할 수 없습니다.)`)) return;
+  try {
+    const idx = m.list.findIndex(x => x.path === path);
+    const remaining = m.list.filter(x => x.path !== path);
+    await api('/api/project/delete', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+      path,
+    });
+    state[m.viewKey] = remaining[Math.min(Math.max(idx, 0), Math.max(0, remaining.length - 1))]?.path || '';
+    if (document.getElementById('standRef').value.trim() === path) document.getElementById('standRef').value = '';
+    if (document.getElementById('motRef').value.trim() === path) document.getElementById('motRef').value = '';
+    if (state.activeFighting === path) state.activeFighting = '';
+    await loadProject();
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+function deleteViewing(kind) {
+  const m = getPickMeta(kind);
+  const cur = m.list.find(x => x.path === state[m.viewKey]) || m.list[0];
+  if (cur) deletePickItem(kind, cur.path);
+}
+
+function openActivePickModal(kind) {
+  const m = getPickMeta(kind);
+  const cur = m.list.find(x => x.path === state[m.viewKey]) || m.list[0];
+  if (cur) m.openModal(cur);
+}
+
+function renderPickPane(kind, emptyListMsg) {
+  const m = getPickMeta(kind);
+  const listEl = document.getElementById(m.listId);
+  const stageEl = document.getElementById(m.stageId);
+  const nameEl = document.getElementById(m.nameId);
+  const idxEl = document.getElementById(m.idxId);
+  const adoptBtn = document.getElementById(m.btnId);
+  const delBtn = document.getElementById(m.delBtnId);
+
+  if (!m.list.length) {
+    listEl.innerHTML = `<span style="color:var(--muted);font-size:12px;grid-column:1/-1;">${emptyListMsg}</span>`;
+    stageEl.innerHTML = `<span style="color:#64748b;font-size:12px;">${m.emptyHint}</span>`;
+    nameEl.textContent = m.defaultName;
+    idxEl.textContent = '0 / 0';
+    adoptBtn.disabled = true;
+    if (delBtn) delBtn.disabled = true;
+    return;
+  }
+
+  let viewIdx = m.list.findIndex(x => x.path === state[m.viewKey]);
+  if (viewIdx < 0) viewIdx = m.list.findIndex(x => m.isAdopted(x.path));
+  if (viewIdx < 0) viewIdx = 0;
+  const cur = m.list[viewIdx];
+  state[m.viewKey] = cur.path;
+
+  const curAdopted = m.isAdopted(cur.path);
+  stageEl.innerHTML = `<img src="${imgUrl(cur.path, cur.mtime)}" alt="${cur.name}" />`;
+  nameEl.textContent = cur.name + (curAdopted ? ' · ✔ 채택됨' : '');
+  idxEl.textContent = `${viewIdx + 1} / ${m.list.length}`;
+  adoptBtn.disabled = false;
+  if (delBtn) delBtn.disabled = false;
+  adoptBtn.textContent = m.adoptLabel(curAdopted);
+
+  listEl.innerHTML = '';
+  for (const item of m.list) {
+    const isAct = m.isAdopted(item.path);
+    const isView = cur.path === item.path;
+    const div = document.createElement('div');
+    div.className = 'illust-card' + (isAct ? ' active' : '') + (isView ? ' viewing' : '');
+    div.innerHTML = `<img src="${imgUrl(item.path, item.mtime)}" /><span title="${item.path}">${item.name}</span>`;
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.style.cssText = 'gap:4px;width:100%;flex-wrap:nowrap;';
+    const btn = document.createElement('button');
+    btn.style.cssText = 'flex:1;padding:3px 6px;font-size:11px;' + (isAct ? 'border-color:var(--accent);color:var(--accent);' : '');
+    btn.textContent = isAct ? '✔ 채택됨' : '채택';
+    btn.onclick = (e) => { e.stopPropagation(); m.adoptFn(item.path); };
+    const delCardBtn = document.createElement('button');
+    delCardBtn.style.cssText = 'padding:3px 7px;font-size:11px;color:#fca5a5;border-color:#7f1d1d;';
+    delCardBtn.title = '삭제';
+    delCardBtn.textContent = '🗑';
+    delCardBtn.onclick = (e) => { e.stopPropagation(); deletePickItem(kind, item.path); };
+    row.appendChild(btn);
+    row.appendChild(delCardBtn);
+    div.appendChild(row);
+    div.onclick = () => {
+      state[m.viewKey] = item.path;
+      if (kind === 'standing') renderIllusts();
+      else renderDerived();
+    };
+    listEl.appendChild(div);
+    if (isView) div.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function renderIllusts() {
+  const list = state.project?.illusts || [];
+  const standVal = document.getElementById('standRef').value.trim();
+  const motVal = document.getElementById('motRef').value.trim();
+  if (!standVal && list.length) {
+    document.getElementById('standRef').value = list[0].path;
+  }
+  if (!motVal && list.length) {
+    document.getElementById('motRef').value = list[0].path;
+    extractFromRef(list[0].path);
+  }
+  renderPickPane('standing', '아직 생성된 일러스트가 없습니다. 위에서 생성해 보세요.');
+}
+
+function openStandingModal(item) {
+  state.activeStanding = item.path;
+  document.getElementById('stModalTitle').textContent = `${item.name} — 스탠딩 상세 / 재뽑기`;
+  document.getElementById('stModalImg').src = imgUrl(item.path, item.mtime);
+  document.getElementById('stOneFile').value = item.name;
+  const m = item.name.match(/seed(\d+)/i);
+  document.getElementById('stOneSeed').value = m ? m[1] : document.getElementById('illSeed').value;
+  document.getElementById('standingModal').showModal();
+}
+
+function illustPayload(overrides={}) {
+  const basePre = [document.getElementById('illBasePre').value.trim(), document.getElementById('standPosePre').value.trim()]
+    .filter(Boolean).join(', ');
+  return {
+    project_dir: document.getElementById('projectDir').value.trim(),
+    base_prefix: basePre,
+    custom_prompt: document.getElementById('illCustom').value,
+    base_suffix: document.getElementById('illBasePost').value,
+    negative: document.getElementById('illNeg').value,
+    seed: Number(overrides.seed ?? document.getElementById('illSeed').value),
+    steps: Number(document.getElementById('illSteps').value),
+    cfg: Number(document.getElementById('illCfg').value),
+    lora_strength: Number(document.getElementById('illLora').value),
+    filename: overrides.filename ?? document.getElementById('illFile').value.trim(),
+  };
+}
+
+async function runStandingFromModal() {
+  try {
+    showPending('스탠딩 재실행 요청 중...');
+    document.getElementById('stModalProgWrap').style.display = 'flex';
+    document.getElementById('stModalStatus').textContent = '생성 요청 중...';
+    await api('/api/workflow/illust', 'POST', illustPayload({
+      seed: Number(document.getElementById('stOneSeed').value),
+      filename: document.getElementById('stOneFile').value.trim(),
+    }));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+function renderMotionFilter() {
+  const sel = document.getElementById('motionFilter');
+  const prev = sel.value || 'all';
+  const motions = [...new Set((state.project?.frames || []).map(f => f.motion))];
+  sel.innerHTML = '<option value="all">전체 모션 보기</option>' + motions.map(m => `<option value="${m}">${m}</option>`).join('');
+  if (motions.includes(prev)) sel.value = prev;
+}
+
+function activeMotionScope() {
+  if (state.view !== 'frames') return 'all';
+  return document.getElementById('motionFilter').value || 'all';
+}
+
+function syncAiScopeUI() {
+  const scope = activeMotionScope();
+  const bakList = state.project?.ai_backup_frames || [];
+  const bakScope = scope === 'all' ? bakList : bakList.filter(fr => fr.startsWith(scope + '-'));
+  document.getElementById('btnAiCleanAll').textContent = scope === 'all' ? '✨ 전체 AI 배경 정리 (CPU)' : `✨ ${scope} AI 배경 정리`;
+  const revBtn = document.getElementById('btnAiRevertAll');
+  revBtn.style.display = bakScope.length ? 'inline-block' : 'none';
+  document.getElementById('aiRevertLabel').textContent = scope === 'all' ? '전체 AI 원복' : `${scope} 원복`;
+  document.getElementById('aiBackupCount').textContent = bakScope.length;
+  if (state.activeFrame && document.getElementById('frameModal').open) {
+    document.getElementById('btnAiRevertOne').style.display = bakList.includes(state.activeFrame) ? 'inline-block' : 'none';
+  }
+  const bakExprs = state.project?.ai_backup_exprs || [];
+  document.getElementById('btnAiRevertExpr').style.display = bakExprs.length ? 'inline-block' : 'none';
+  document.getElementById('exprBackupCount').textContent = bakExprs.length;
+  if (state.activeSlot && document.getElementById('derivedModal').open) {
+    document.getElementById('btnAiRevertDerOne').style.display = bakExprs.includes(state.activeSlot) ? 'inline-block' : 'none';
+  }
+}
+
+function setView(v) {
+  state.view = v;
+  document.getElementById('tabGifs').classList.toggle('active', v === 'gifs');
+  document.getElementById('tabFrames').classList.toggle('active', v === 'frames');
+  document.getElementById('gifGallery').style.display = v === 'gifs' ? 'grid' : 'none';
+  document.getElementById('frameGallery').style.display = v === 'frames' ? 'grid' : 'none';
+  syncAiScopeUI();
+}
+
+function renderDerived() {
+  const all = state.project?.derived || [];
+  const fposes = state.project?.fighting_poses || [];
+  if (!state.activeFighting && fposes.length) {
+    const mr = document.getElementById('motRef').value.trim();
+    const match = fposes.find(f => f.path === mr);
+    state.activeFighting = (match || fposes[0]).path;
+  }
+  renderPickPane('fighting', '아직 생성된 파이팅 포즈가 없습니다. 위 버튼으로 생성해 보세요.');
+  const list = all.filter(d => d.kind === 'expr');
+  document.getElementById('derivedDoneCount').textContent = list.filter(d => d.exists).length;
+  const box = document.getElementById('derivedGallery');
+  box.innerHTML = '';
+  for (const d of list) {
+    const card = document.createElement('div');
+    card.className = 'sprite-card' + (d.exists ? '' : ' missing');
+    const imgHtml = d.path ? `<img src="${imgUrl(d.path, d.mtime)}" style="background:var(--sprite-bg);" />` : `<div style="aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;background:var(--sprite-bg);color:var(--muted);">미생성</div>`;
+    card.innerHTML = `${imgHtml}<div class="sprite-meta"><span>${d.label}</span><span style="color:var(--accent);font-size:11px;">재뽑기</span></div>`;
+    card.onclick = () => openDerivedModal(d);
+    box.appendChild(card);
+  }
+  const wrap = document.getElementById('sheetPreviewWrap');
+  if (state.project?.expressions_sheet) {
+    wrap.style.display = 'block';
+    document.getElementById('sheetPreviewImg').src = imgUrl(state.project.expressions_sheet, state.project.expressions_sheet_mtime);
+  } else {
+    wrap.style.display = 'none';
+  }
+  syncAiScopeUI();
+}
+
+function openDerivedModal(d) {
+  state.activeSlot = d.slot;
+  document.getElementById('derModalTitle').textContent = `${d.label} (${d.slot}) — 개별 재뽑기`;
+  document.getElementById('derModalImg').src = d.path ? imgUrl(d.path, d.mtime) : '';
+  document.getElementById('derOneSeed').value = document.getElementById('derSeed').value;
+  document.getElementById('derOneIp').value = document.getElementById('derIp').value;
+  document.getElementById('derOneTag').value = d.prompt;
+  const bakExprs = state.project?.ai_backup_exprs || [];
+  document.getElementById('exprModalAiRow').style.display = d.kind === 'expr' ? 'flex' : 'none';
+  document.getElementById('btnAiRevertDerOne').style.display = (d.kind === 'expr' && bakExprs.includes(d.slot)) ? 'inline-block' : 'none';
+  updateDerivedModalPromptPreview();
+  document.getElementById('derivedModal').showModal();
+}
+
+function renderGifs() {
+  const box = document.getElementById('gifGallery');
+  const gifs = state.project?.gifs || [];
+  if (!gifs.length) {
+    box.innerHTML = '<span style="color:var(--muted);">생성된 _motion_gifs가 없습니다.</span>';
+    return;
+  }
+  box.innerHTML = '';
+  for (const g of gifs) {
+    const card = document.createElement('div');
+    card.className = 'sprite-card';
+    card.innerHTML = `<img src="${imgUrl(g.path, g.mtime)}" /><div class="sprite-meta"><span>${g.motion}</span><span style="color:var(--accent);font-size:11px;">프레임 보기 →</span></div>`;
+    const brow = document.createElement('div');
+    brow.className = 'row';
+    brow.style.cssText = 'gap:4px;flex-wrap:nowrap;';
+    const rbtn = document.createElement('button');
+    rbtn.className = 'gif-rerun-btn';
+    rbtn.style.cssText = 'flex:1;padding:3px 4px;font-size:11px;';
+    rbtn.textContent = '↻ 재뽑기';
+    rbtn.onclick = (e) => { e.stopPropagation(); runMotionGroup(g.motion); };
+    const abtn = document.createElement('button');
+    abtn.className = 'gif-ai-btn';
+    abtn.style.cssText = 'flex:1;padding:3px 4px;font-size:11px;';
+    abtn.textContent = '✨ AI정리';
+    abtn.onclick = (e) => { e.stopPropagation(); runAiClean(g.motion); };
+    brow.append(rbtn, abtn);
+    card.appendChild(brow);
+    card.onclick = () => {
+      document.getElementById('motionFilter').value = g.motion;
+      setView('frames');
+      renderFrames();
+    };
+    box.appendChild(card);
+  }
+}
+
+function renderFrames() {
+  const box = document.getElementById('frameGallery');
+  const filter = document.getElementById('motionFilter').value;
+  document.getElementById('btnRerunMotion').style.display = filter === 'all' ? 'none' : 'inline-block';
+  const all = state.project?.frames || [];
+  document.getElementById('frameDoneCount').textContent = all.filter(f => f.exists).length;
+  syncAiScopeUI();
+  const list = filter === 'all' ? all : all.filter(f => f.motion === filter);
+  box.innerHTML = '';
+  for (const f of list) {
+    const card = document.createElement('div');
+    card.className = 'sprite-card' + (f.exists ? '' : ' missing');
+    const visPath = f.preview_path || (f.exists ? f.out_path : '');
+    const imgHtml = visPath ? `<img src="${imgUrl(visPath, f.mtime)}" />` : `<div style="aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;background:var(--sprite-bg);color:var(--muted);">미생성</div>`;
+    card.innerHTML = `${imgHtml}<div class="sprite-meta"><span>${f.frame}</span><span style="color:var(--accent);font-size:11px;">재뽑기</span></div>`;
+    card.onclick = () => openFrameModal(f);
+    box.appendChild(card);
+  }
+}
+
+function openFrameModal(f) {
+  state.activeFrame = f.frame;
+  document.getElementById('modalTitle').textContent = `${f.frame} — 개별 프레임 재뽑기`;
+  const visPath = f.preview_path || (f.exists ? f.out_path : '');
+  document.getElementById('modalImg').src = visPath ? imgUrl(visPath, f.mtime) : '';
+  document.getElementById('oneSeed').value = document.getElementById('motSeed').value;
+  document.getElementById('oneDenoise').value = document.getElementById('motDenoise').value;
+  document.getElementById('oneIp').value = document.getElementById('motIp').value;
+  document.getElementById('oneHair').value = '';
+  const bakList = state.project?.ai_backup_frames || [];
+  document.getElementById('btnAiRevertOne').style.display = bakList.includes(f.frame) ? 'inline-block' : 'none';
+  updateFrameModalPromptPreview();
+  document.getElementById('frameModal').showModal();
+}
+
+function motionPayload(framesList, overrides={}) {
+  return {
+    project_dir: document.getElementById('projectDir').value.trim(),
+    style: document.getElementById('motStyle').value,
+    frames: framesList,
+    hair_prompt: overrides.hair_prompt || document.getElementById('motHair').value.trim(),
+    ref_image: document.getElementById('motRef').value.trim(),
+    ip_weight: Number(overrides.ip_weight ?? document.getElementById('motIp').value),
+    match_outfit: document.getElementById('motMatchOutfit').checked,
+    accent_color: readColorValue('motAccent', 'motAccentHex'),
+    glove_color: readColorValue('motGlove', 'motGloveHex'),
+    boot_color: readColorValue('motBoot', 'motBootHex'),
+    eye_color: readColorValue('motEye', 'motEyeHex'),
+    cuff_color: readColorValue('motCuff', 'motCuffHex'),
+    skirt: document.getElementById('motSkirt').checked,
+    topless: document.getElementById('motTopless')?.checked || false,
+    skirt_prompt: document.getElementById('motSkirtPrompt').value.trim(),
+    seed: Number(overrides.seed ?? document.getElementById('motSeed').value),
+    denoise: Number(overrides.denoise ?? document.getElementById('motDenoise').value),
+    canny_strength: Number(document.getElementById('motCanny').value),
+    skip_existing: overrides.skip_existing ?? document.getElementById('motSkip').checked,
+  };
+}
+
+function showPending(label) {
+  state.lastProgress = -1;
+  document.getElementById('statusBar').classList.add('running');
+  document.getElementById('jobTitle').textContent = label;
+  document.getElementById('jobCount').textContent = '진행 중...';
+  const pf = document.getElementById('progFill');
+  pf.classList.add('active');
+  pf.style.width = '100%';
+}
+
+async function runIllust() {
+  try {
+    showPending('스탠딩 일러스트 생성 요청 중...');
+    await api('/api/workflow/illust', 'POST', illustPayload());
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+function derivedPayload(slotsList, overrides={}) {
+  return {
+    project_dir: document.getElementById('projectDir').value.trim(),
+    ref_image: (document.getElementById('standRef').value || document.getElementById('motRef').value).trim(),
+    base_prefix: document.getElementById('illBasePre').value.trim(),
+    custom_prompt: document.getElementById('illCustom').value.trim(),
+    base_suffix: document.getElementById('illBasePost').value.trim(),
+    negative: document.getElementById('illNeg').value.trim(),
+    expr_pose_prefix: document.getElementById('exprPosePre')?.value.trim() || '',
+    slots: slotsList,
+    seed: Number(overrides.seed ?? document.getElementById('derSeed').value),
+    steps: Number(document.getElementById('illSteps').value),
+    cfg: Number(document.getElementById('illCfg').value),
+    lora_strength: Number(document.getElementById('illLora').value),
+    ip_weight: Number(overrides.ip_weight ?? document.getElementById('derIp').value),
+    slot_prompt: overrides.slot_prompt || '',
+    skip_existing: false,
+  };
+}
+
+async function runFightingPose() {
+  try {
+    showPending('파이팅 포즈 생성 요청 중...');
+    await api('/api/workflow/derived', 'POST', derivedPayload(['fighting_pose'], {
+      slot_prompt: document.getElementById('fightPosePre').value.trim(),
+    }));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runDerivedAll() {
+  try {
+    showPending('표정 8종 일괄 생성 요청 중...');
+    await api('/api/workflow/derived', 'POST', derivedPayload(['expr_all']));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runSingleDerived() {
+  if (!state.activeSlot) return;
+  try {
+    showPending(`${state.activeSlot} 재실행 요청 중...`);
+    document.getElementById('derModalProgWrap').style.display = 'flex';
+    document.getElementById('derModalStatus').textContent = '생성 요청 중...';
+    await api('/api/workflow/derived', 'POST', derivedPayload([state.activeSlot], {
+      seed: Number(document.getElementById('derOneSeed').value),
+      ip_weight: Number(document.getElementById('derOneIp').value),
+      slot_prompt: document.getElementById('derOneTag').value.trim(),
+    }));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runMotionAll() {
+  try {
+    showPending('모션 69프레임 생성 요청 중...');
+    await api('/api/workflow/motion', 'POST', motionPayload(['all']));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runMotionGroup(motion) {
+  if (!motion || motion === 'all') return;
+  const framesList = (state.project?.frames || []).filter(f => f.motion === motion).map(f => f.frame);
+  if (!framesList.length) return;
+  try {
+    showPending(`${motion} 동작 전체 (${framesList.length}프레임) 재뽑기 요청 중...`);
+    await api('/api/workflow/motion', 'POST', motionPayload(framesList, { skip_existing: false }));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runSingleFrame() {
+  if (!state.activeFrame) return;
+  try {
+    showPending(`${state.activeFrame} 재실행 요청 중...`);
+    document.getElementById('frameModalProgWrap').style.display = 'flex';
+    document.getElementById('frameModalStatus').textContent = '생성 요청 중...';
+    await api('/api/workflow/motion', 'POST', motionPayload([state.activeFrame], {
+      seed: Number(document.getElementById('oneSeed').value),
+      denoise: Number(document.getElementById('oneDenoise').value),
+      ip_weight: Number(document.getElementById('oneIp').value),
+      hair_prompt: document.getElementById('oneHair').value.trim(),
+      skip_existing: false,
+    }));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+function resolveAiTargetFrames(scope) {
+  if (scope === 'one') return state.activeFrame ? [state.activeFrame] : [];
+  const target = (scope && scope !== 'filtered') ? scope : activeMotionScope();
+  if (target === 'all') return ['all'];
+  return (state.project?.frames || []).filter(f => f.motion === target).map(f => f.frame);
+}
+
+function buildAiScopePayload(scope) {
+  const pdir = document.getElementById('projectDir').value.trim();
+  if (scope === 'expr_all' || scope === 'expr_one') {
+    const slots = scope === 'expr_one' ? (state.activeSlot ? [state.activeSlot] : []) : ['all'];
+    return { project_dir: pdir, target: 'expr', slots, isExpr: true };
+  }
+  const frames = resolveAiTargetFrames(scope);
+  return {
+    project_dir: pdir,
+    target: 'motion',
+    style: document.getElementById('motStyle').value,
+    skirt: document.getElementById('motSkirt').checked,
+    topless: document.getElementById('motTopless')?.checked || false,
+    frames,
+    isExpr: false,
+  };
+}
+
+async function runAiClean(scope) {
+  const pl = buildAiScopePayload(scope);
+  if ((pl.isExpr && !pl.slots.length) || (!pl.isExpr && !pl.frames.length)) return;
+  try {
+    showPending(pl.isExpr ? '표정 CPU AI 배경 정리 시작 중...' : 'CPU AI 배경 정리 시작 중...');
+    if (scope === 'one') {
+      document.getElementById('frameModalProgWrap').style.display = 'flex';
+      document.getElementById('frameModalStatus').textContent = 'CPU AI 배경 정리 중...';
+    } else if (scope === 'expr_one') {
+      document.getElementById('derModalProgWrap').style.display = 'flex';
+      document.getElementById('derModalStatus').textContent = 'CPU AI 배경 정리 중...';
+    }
+    await api('/api/workflow/ai_clean', 'POST', pl);
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runAiRevert(scope) {
+  const pl = buildAiScopePayload(scope);
+  if ((pl.isExpr && !pl.slots.length) || (!pl.isExpr && !pl.frames.length)) return;
+  try {
+    const res = await api('/api/workflow/ai_revert', 'POST', pl);
+    await loadProject();
+    if (!pl.isExpr && state.activeFrame && document.getElementById('frameModal').open) {
+      const found = (state.project?.frames || []).find(f => f.frame === state.activeFrame);
+      const visPath = found ? (found.preview_path || (found.exists ? found.out_path : '')) : '';
+      if (visPath) document.getElementById('modalImg').src = imgUrl(visPath, Date.now());
+    }
+    if (pl.isExpr && state.activeSlot && document.getElementById('derivedModal').open) {
+      const found = (state.project?.derived || []).find(d => d.slot === state.activeSlot);
+      if (found && found.path) document.getElementById('derModalImg').src = imgUrl(found.path, Date.now());
+    }
+    document.getElementById('jobTitle').textContent = `${pl.isExpr ? '표정 ' : ''}AI 정리 이전 원본 ${res.count}개 복구 완료`;
+  } catch (e) { alert(e.message); }
+}
+
+async function clearProjectStage(target) {
+  const msg = target === 'expr_all'
+    ? '생성된 표정 8종(시트 · AI 백업 포함)을 모두 삭제할까요?\n(파이팅 포즈는 유지되며, 디스크에서 영구 삭제됩니다.)'
+    : '생성된 모션 스프라이트 전체(69프레임 · 미리보기 · GIF · AI 백업)를 모두 삭제할까요?\n(디스크에서 영구 삭제되며 복구할 수 없습니다.)';
+  if (!confirm(msg)) return;
+  try {
+    const res = await api('/api/project/delete', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+      target,
+    });
+    await loadProject();
+    document.getElementById('jobTitle').textContent = `${target === 'expr_all' ? '표정' : '모션'} 파일 ${res.count || 0}개 삭제 완료`;
+  } catch (e) { alert(e.message); }
+}
+
+async function runBbpack() {
+  try {
+    showPending('.bbpack 패키징 시작 중...');
+    document.getElementById('bbResult').style.display = 'none';
+    await api('/api/workflow/bbpack', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+      standing_path: (document.getElementById('standRef').value || '').trim(),
+      fighting_path: (state.activeFighting || state.viewFighting || '').trim(),
+      style: document.getElementById('motStyle').value || 'medium',
+      accent_color: readColorValue('motAccent', 'motAccentHex'),
+      family_name: document.getElementById('bbFamily').value.trim(),
+      given_name: document.getElementById('bbGiven').value.trim(),
+      name_order: document.getElementById('bbNameOrder').value,
+      country_id: document.getElementById('bbCountry').value,
+      age: Number(document.getElementById('bbAge').value),
+      classification: document.getElementById('bbClass').value,
+      archetype_id: document.getElementById('bbArch').value,
+      growth_curve: document.getElementById('bbGrowth').value,
+      combat_range: document.getElementById('bbRange').value,
+      combat_offense: document.getElementById('bbOffense').value,
+      combat_defense: document.getElementById('bbDefense').value,
+      sns_handle: document.getElementById('bbSns').value.trim(),
+      hashtag_jp: document.getElementById('bbHashJp').value.trim(),
+      hashtag_en: document.getElementById('bbHashEn').value.trim(),
+      garden_role: document.getElementById('bbGardenRole').value,
+      garden_placement: document.getElementById('bbGardenPlace').value,
+      garden_band: document.getElementById('bbGardenBand').value,
+      creator: document.getElementById('bbCreator').value.trim(),
+      output_name: document.getElementById('bbFile').value.trim(),
+      provenance_note: document.getElementById('bbNote').value.trim(),
+      motif: document.getElementById('bbMotif').value.trim(),
+      catch: document.getElementById('bbCatch').value.trim(),
+      profile: document.getElementById('bbProfile').value.trim(),
+      rights_confirmed: document.getElementById('bbRights').checked,
+    });
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function refreshGifs() {
+  try {
+    const res = await api('/api/workflow/gifs', 'POST', { project_dir: document.getElementById('projectDir').value.trim() });
+    await loadProject();
+    document.getElementById('jobTitle').textContent = `GIF ${res.count}종 갱신 완료`;
+  } catch (e) { alert(e.message); }
+}
+
+async function cancelJob() {
+  await api('/api/workflow/cancel', 'POST', {});
+}
+
+async function poll() {
+  try {
+    const st = await api('/api/status');
+    state.comfyStarting = !!st.comfy_starting;
+    const pill = document.getElementById('comfyPill');
+    pill.textContent = st.comfy_running ? 'ComfyUI 실행 중 (:8188)' : (st.comfy_starting ? 'ComfyUI 시작 중... (10~20초)' : 'ComfyUI 꺼짐');
+    pill.className = 'pill ' + (st.comfy_running ? 'ok' : (st.comfy_starting ? '' : 'bad'));
+    document.getElementById('btnStartComfy').disabled = st.comfy_running || !!st.comfy_starting;
+    const restartBtn = document.getElementById('btnRestartComfy');
+    restartBtn.style.display = st.comfy_running ? 'inline-block' : 'none';
+    restartBtn.disabled = !!st.job?.running;
+
+    const miss = st.setup_missing || [];
+    const sp = document.getElementById('setupPill');
+    sp.textContent = miss.length ? `누락 ${miss.length}건` : '모델/노드 준비됨';
+    sp.className = 'pill ' + (miss.length ? 'bad' : 'ok');
+    document.getElementById('setupMissingNote').textContent = miss.length
+      ? `누락: ${miss.join(', ')}`
+      : `모든 필수 모델·노드·LoRA 준비 완료 (${st.comfy_dir || ''})`;
+    const setStepDone = (n, done) => document.querySelector(`.step-tab[data-step="${n}"]`)?.classList.toggle('done', !!done);
+    setStepDone(1, miss.length === 0);
+    document.getElementById('stepBadge1').textContent = miss.length ? `누락 ${miss.length}건` : '모델/노드 준비됨';
+    const sr = document.getElementById('standRef').value.trim();
+    const srName = sr ? sr.split(/[/\\]/).filter(Boolean).pop() : '미선택';
+    setStepDone(2, !!sr);
+    document.getElementById('stepBadge2').textContent = srName;
+    document.getElementById('exprStandRefLabel').textContent = srName;
+    const fightObj = (state.project?.derived || []).find(d => d.slot === 'fighting_pose');
+    const fightList = state.project?.fighting_poses || [];
+    const mr = document.getElementById('motRef').value.trim();
+    const hasFight = !!((fightObj && fightObj.exists) || fightList.length);
+    const fightActive = mr && ((fightObj && mr === fightObj.path) || fightList.some(f => f.path === mr));
+    setStepDone(3, hasFight);
+    document.getElementById('stepBadge3').textContent = hasFight
+      ? (fightActive ? '모션 Ref 채택' : `${fightList.length || 1}장 생성됨`)
+      : '미생성';
+    const exprDone = Number(document.getElementById('derivedDoneCount').textContent || '0');
+    const frameDone = Number(document.getElementById('frameDoneCount').textContent || '0');
+    const sheetOk = !!(state.project && state.project.expressions_sheet);
+    setStepDone(4, exprDone >= 8 && sheetOk);
+    document.getElementById('stepBadge4').textContent = `${exprDone}/8`;
+    setStepDone(5, frameDone >= 69);
+    document.getElementById('stepBadge5').textContent = `${frameDone}/69`;
+    const packReady = !!(sr && sheetOk && (frameDone === 0 || frameDone === 69));
+    setStepDone(6, packReady);
+    document.getElementById('stepBadge6').textContent = packReady ? (frameDone === 69 ? '풀팩 준비' : '기본팩 준비') : '재료 부족';
+    syncStepHeader();
+    document.getElementById('bbChecklist').innerHTML =
+      `• <b>스탠딩 (1086×1448 RGBA 자동 배치):</b> ${sr ? `<code>${srName}</code> ✔` : '<span style="color:var(--danger);">미선택</span>'}<br/>` +
+      `• <b>파이팅 포즈:</b> ${(fightObj && fightObj.exists) ? '있음 (함께 포함) ✔' : '미생성 (스탠딩으로 대체)'}<br/>` +
+      `• <b>표정 시트 (1536×1024 RGBA):</b> ${sheetOk ? '준비됨 ✔' : '<span style="color:var(--danger);">없음 (4단계 먼저 생성)</span>'}<br/>` +
+      `• <b>모션 아틀라스 24종:</b> ${frameDone === 69 ? '69/69 완료 (풀 커스텀 팩) ✔' : (frameDone === 0 ? '0/69 (스탠딩+표정 기본 팩으로 생성 가능)' : `<span style="color:var(--warn);">${frameDone}/69 진행 중 — 69프레임 완료 후 패키징 권장</span>`)}`;
+
+    const job = st.job;
+    const queue = st.queue || [];
+    const running = !!job.running;
+    document.getElementById('btnSetupComfy').disabled = false;
+    document.getElementById('btnRunBbpack').disabled = false;
+    document.getElementById('statusBar').classList.toggle('running', running);
+    document.getElementById('btnRunIllust').disabled = !st.comfy_running;
+    document.getElementById('btnRunStOne').disabled = !st.comfy_running;
+    document.getElementById('btnRunFighting').disabled = !st.comfy_running;
+    document.getElementById('btnRunDerived').disabled = !st.comfy_running;
+    document.getElementById('btnRunDerOne').disabled = !st.comfy_running;
+    document.getElementById('btnRunMotion').disabled = !st.comfy_running;
+    document.getElementById('btnRerunMotion').disabled = !st.comfy_running;
+    document.querySelectorAll('.gif-rerun-btn').forEach(b => { b.disabled = !st.comfy_running; });
+    document.getElementById('btnRunOne').disabled = !st.comfy_running;
+    document.getElementById('btnAiCleanAll').disabled = false;
+    document.getElementById('btnAiRevertAll').disabled = running;
+    document.querySelectorAll('.gif-ai-btn').forEach(b => { b.disabled = false; });
+    document.getElementById('btnAiCleanOne').disabled = false;
+    document.getElementById('btnAiRevertOne').disabled = running;
+    document.getElementById('btnAiCleanExpr').disabled = false;
+    document.getElementById('btnAiRevertExpr').disabled = running;
+    document.getElementById('btnAiCleanDerOne').disabled = false;
+    document.getElementById('btnAiRevertDerOne').disabled = running;
+    document.getElementById('btnClearExpr').disabled = running || (exprDone === 0 && !sheetOk);
+    document.getElementById('btnClearMotion').disabled = running || (frameDone === 0 && !(state.project?.gifs || []).length);
+    document.getElementById('btnCancel').disabled = !running && !queue.length;
+
+    const elapsedStr = running && job.elapsed ? ` (${job.elapsed}s)` : '';
+    document.getElementById('jobTitle').textContent = job.error ? `오류: ${job.error}` : `${job.message}${elapsedStr}`;
+    const pct = job.total > 0 ? Math.round((job.progress / job.total) * 100) : 0;
+    const qNote = queue.length ? ` · 대기 ${queue.length}건 (${queue[0]})` : '';
+    const countEl = document.getElementById('jobCount');
+    countEl.title = queue.length ? `대기열:\n- ${queue.join('\n- ')}` : '';
+    countEl.textContent = (job.total > 0 ? `${job.progress} / ${job.total} (${pct}%)` : (running ? '준비 중...' : '대기 중')) + qNote;
+
+    const pf = document.getElementById('progFill');
+    pf.classList.toggle('active', running);
+    // Keep animated bar clearly visible even during single-frame or 0/N ComfyUI sampling
+    pf.style.width = running ? `${Math.max(pct, job.total <= 1 ? 100 : 8)}%` : `${pct}%`;
+
+    const stOpen = document.getElementById('standingModal').open;
+    const derOpen = document.getElementById('derivedModal').open;
+    const frmOpen = document.getElementById('frameModal').open;
+    document.getElementById('stModalProgWrap').style.display = (running && stOpen) ? 'flex' : 'none';
+    if (running && stOpen) document.getElementById('stModalStatus').textContent = `${job.message}${elapsedStr}${qNote}`;
+    document.getElementById('derModalProgWrap').style.display = (running && derOpen) ? 'flex' : 'none';
+    if (running && derOpen) document.getElementById('derModalStatus').textContent = `${job.message}${elapsedStr}${qNote}`;
+    document.getElementById('frameModalProgWrap').style.display = (running && frmOpen) ? 'flex' : 'none';
+    if (running && frmOpen) document.getElementById('frameModalStatus').textContent = `${job.message}${elapsedStr}${qNote}`;
+
+    const logsEl = document.getElementById('logs');
+    logsEl.textContent = (job.logs || []).join('\n');
+    logsEl.scrollTop = logsEl.scrollHeight;
+
+    if (running && job.progress !== state.lastProgress && job.progress > 0) {
+      state.lastProgress = job.progress;
+      await loadProject();
+    }
+
+    const seq = Number(job.completed_seq || 0);
+    if (state.lastCompletedSeq === null) {
+      state.lastCompletedSeq = seq;
+      state.lastBbpackShown = job.last_bbpack || '';
+    } else if (seq !== state.lastCompletedSeq || (state.wasRunning && !running)) {
+      state.lastCompletedSeq = seq;
+      state.lastProgress = -1;
+      await loadProject();
+      if (document.getElementById('standingModal').open && job.kind === 'illust' && job.last_output) {
+        state.activeStanding = job.last_output;
+        document.getElementById('stModalImg').src = imgUrl(job.last_output, Date.now());
+      }
+      if (state.activeFrame && document.getElementById('frameModal').open) {
+        const found = (state.project?.frames || []).find(f => f.frame === state.activeFrame);
+        const visPath = found ? (found.preview_path || (found.exists ? found.out_path : '')) : '';
+        if (visPath) document.getElementById('modalImg').src = imgUrl(visPath, Date.now());
+      }
+      if (state.activeSlot && document.getElementById('derivedModal').open) {
+        const found = (state.project?.derived || []).find(d => d.slot === state.activeSlot);
+        if (found && found.path) document.getElementById('derModalImg').src = imgUrl(found.path, Date.now());
+      }
+      if (job.last_output && job.kind === 'illust') {
+        selectRef(job.last_output, 'both');
+      }
+      if (job.last_output && job.kind === 'derived' && job.last_output.includes('fighting_pose')) {
+        state.viewFighting = job.last_output;
+        state.activeFighting = job.last_output;
+        renderDerived();
+      }
+      if (job.last_bbpack && job.last_bbpack !== state.lastBbpackShown) {
+        state.lastBbpackShown = job.last_bbpack;
+        const resEl = document.getElementById('bbResult');
+        const fname = job.last_bbpack.split(/[/\\]/).pop();
+        resEl.style.display = 'block';
+        resEl.innerHTML = `✅ <b>패키징 완료:</b> <code>${job.last_bbpack}</code> &nbsp; <a href="/api/download?path=${encodeURIComponent(job.last_bbpack)}" download="${fname}" style="color:var(--accent);font-weight:700;">⬇ ${fname} 다운로드</a>`;
+      }
+    }
+    state.wasRunning = running;
+  } catch (e) {}
+}
+
+init();
+</script>
+</body>
+</html>
