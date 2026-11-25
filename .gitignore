@@ -17,6 +17,7 @@ loras/
 
 # Outputs & OS artifacts
 output/
+release/
 *.bbpack
 *.log
 .DS_Store
