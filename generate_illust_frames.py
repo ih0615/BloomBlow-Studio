@@ -241,9 +241,9 @@ def cutout_expr_clean(
             if anchor_alpha.shape[:2] != (h, w)
             else anchor_alpha.astype(np.float32).copy()
         )
-        # Trim outer-edge white clouds if 02..08 shifted jaw/hair slightly inside the inherited 01_neutral alpha
+        # Trim outer-edge neutral white clouds if 02..08 shifted jaw/hair slightly inside the inherited 01_neutral alpha
         edge_air = cv2.dilate((alpha < 0.25).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
-        alpha[edge_air & is_studio_white & (fmask == 0)] = 0.0
+        alpha[edge_air & is_neutral_white & (fmask == 0)] = 0.0
     else:
         is_biref = "birefnet" in os.path.basename(model_path).lower()
         isnet_path = os.path.join(os.path.dirname(model_path), "isnet-anime.onnx")
@@ -265,8 +265,8 @@ def cutout_expr_clean(
         alpha = np.where(is_studio_white, np.clip((prob_full - 0.15) / 0.70, 0.0, 1.0), 1.0).astype(np.float32)
         isnet_prob = prob_full
         if is_biref and isnet_path:
-            # Cross-check bright/cool studio pockets trapped under curls with isnet-anime.
-            pure_white = (is_neutral_white & (mn >= 224)) | ((mn >= 186) & (lum >= 202) & (b >= r - 2) & ((b - r) <= 48))
+            # Restrict isnet-anime intersection to near-neutral studio white so cool-shaded white tops and silver hair stay intact.
+            pure_white = (mn >= 226) & ((mx - mn) <= 22) & ((r - b) <= 8)
             isnet_prob = gmf.predict_fg_prob(rgb_im, isnet_path, std_norm=False, use_sigmoid=False)
             alpha = np.where(
                 pure_white & (isnet_prob < 0.25),
@@ -276,14 +276,11 @@ def cutout_expr_clean(
         if prior_alpha is not None:
             alpha = np.minimum(alpha, prior_alpha.astype(np.float32) / 255.0)
 
-        # Flood-fill upper/exterior studio background without crossing AI-confident foreground or cropped lower-edge skin
-        work = ((is_studio_white & (fmask == 0) & ((prob_full < 0.78) | ((b >= r + 3) & (isnet_prob < 0.75)))) | (alpha < 0.08)).astype(np.uint8)
+        # Flood-fill upper/exterior studio background without overriding BiRefNet-confident cool white tops or cropped lower skin
+        work = ((is_studio_white & (fmask == 0) & (prob_full < 0.78)) | (alpha < 0.08)).astype(np.uint8)
         ff = np.zeros((h + 2, w + 2), np.uint8)
         side_lim = int(h * 0.48)
         seeds = [(x, 0) for x in range(0, w, 2)] + [(0, y) for y in range(0, side_lim, 2)] + [(w - 1, y) for y in range(0, side_lim, 2)]
-        ext_ys, ext_xs = np.where(alpha < 0.08)
-        for i in range(0, len(ext_xs), 16):
-            seeds.append((int(ext_xs[i]), int(ext_ys[i])))
         for sx, sy in seeds:
             if work[sy, sx] == 1:
                 cv2.floodFill(work, ff, (sx, sy), 2)
@@ -296,8 +293,11 @@ def cutout_expr_clean(
             if int(hst[hid, cv2.CC_STAT_AREA]) <= 350 and hx > 2 and hy > 2 and hx + hbw < w - 2 and hy + hbh < h - 2:
                 alpha[hlbl == hid] = 1.0
 
-        # Remove enclosed neutral/cool pockets trapped strictly inside dark hair (never near skin or bottom bra band)
-        pocket_cand = (alpha >= 0.5) & (fmask == 0) & ((is_neutral_white & (lum >= 212)) | ((mn >= 180) & (lum >= 198) & (b >= r) & ((b - r) <= 50)))
+        # Remove enclosed neutral/cool pockets trapped inside dark hair only when isnet-anime also disagrees (< 0.50)
+        pocket_cand = (
+            (alpha >= 0.5) & (fmask == 0) & (isnet_prob < 0.50)
+            & ((is_neutral_white & (lum >= 212)) | ((mn >= 180) & (lum >= 198) & (b >= r) & ((b - r) <= 50)))
+        )
         ncc, lbl, st, _ = cv2.connectedComponentsWithStats(pocket_cand.astype(np.uint8), connectivity=8)
         for cid in range(1, ncc):
             if int(st[cid, cv2.CC_STAT_AREA]) < 25:
