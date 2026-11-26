@@ -1,4 +1,4 @@
-# BloomBlow Studio (`v1.1.0`)
+# BloomBlow Studio (`v1.2.0`)
 
 ComfyUI + SDXL(`Animagine XL 3.1`) 기반 BloomBlow 복서 일러스트·표정 8종·모션 69프레임·`.bbpack` 생성 스튜디오입니다.
 
@@ -10,19 +10,19 @@ ComfyUI + SDXL(`Animagine XL 3.1`) 기반 BloomBlow 복서 일러스트·표정 
   - `generate_motion_frames.py`: `the-seed` 기반 모션 69프레임·GIF 생성 및 AI 배경 정리
   - `studio_config.example.json`: 로컬 설정 템플릿
   - `requirements.txt`, `사용설명서.html`, `CHANGELOG.md`
-- **Gitea Release 보관 대상(`.gitignore` 제외)**:
-  - `BloomBlow-Studio-v1.1.0-assets.zip`: `assets/the-seed/` 기본 소체 스프라이트 및 마테리얼 마스크
-  - `BloomBlow-Studio-v1.1.0-loras.zip`: `loras/` BloomBlow 전용 LoRA 2종
-  - `BloomBlow-Studio-v1.1.0-win-portable.zip`: `python_embeded/` + `BloomBlow-Studio.exe` 윈도우 포터블 런타임
+- **GitHub Release 보관 대상(`.gitignore` 제외)**:
+  - `BloomBlow-Studio-v1.2.0-assets.zip`: `assets/the-seed/` 기본 소체 스프라이트 및 마테리얼 마스크
+  - `BloomBlow-Studio-v1.2.0-loras.zip`: `loras/` BloomBlow 전용 LoRA 2종
+  - `BloomBlow-Studio-v1.2.0-win-portable.zip`: `python_embeded/` + `BloomBlow-Studio.exe` 윈도우 포터블 런타임
 
 ## 새 환경 세팅 방법
 1. 저장소를 클론합니다:
    ```powershell
-   git clone https://git.ih0615.uk/ih0615/BloomBlow-Studio.git
+   git clone https://github.com/ih0615/BloomBlow-Studio.git
    ```
-2. [Gitea Releases](https://git.ih0615.uk/ih0615/BloomBlow-Studio/releases)에서 `v1.1.0` 자산 번들을 내려받아 저장소 루트에 압축 해제합니다:
-   - 공통 필수: `BloomBlow-Studio-v1.1.0-assets.zip`, `BloomBlow-Studio-v1.1.0-loras.zip`
-   - Windows 포터블 실행 시 추가: `BloomBlow-Studio-v1.1.0-win-portable.zip`
+2. [GitHub Releases](https://github.com/ih0615/BloomBlow-Studio/releases)에서 `v1.2.0` 자산 번들을 내려받아 저장소 루트에 압축 해제합니다:
+   - 공통 필수: `BloomBlow-Studio-v1.2.0-assets.zip`, `BloomBlow-Studio-v1.2.0-loras.zip`
+   - Windows 포터블 실행 시 추가: `BloomBlow-Studio-v1.2.0-win-portable.zip`
 3. `studio_config.example.json`을 `studio_config.json`으로 복사해 `comfy_dir` / `project_dir`를 환경에 맞게 지정하거나, 실행 후 1단계 화면에서 폴더를 선택합니다.
 4. 실행:
    - 포터블 런처: `BloomBlow-Studio.exe`

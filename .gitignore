@@ -7,7 +7,7 @@ __pycache__/
 *.pyo
 *.exe
 
-# Large assets & model weights (stored in Gitea Releases)
+# Large assets & model weights (stored in GitHub Releases)
 assets/
 loras/
 *.safetensors
