@@ -910,13 +910,7 @@ def _run_motion_job(params: dict):
             denoise=float(params.get("denoise", 1.0)),
             seed=int(params.get("seed", 42)),
         )
-        accent_color = params.get("accent_color", "").strip()
-        skirt_rgb = gmf.parse_color(accent_color) or gmf.pick_skirt_color(args.skirt_prompt)
-        eye_rgb = gmf.parse_color(args.eye_color)
-        cuff_rgb = gmf.parse_color(args.cuff_color)
-        glove_rgb = gmf.parse_color(args.glove_color)
-        boot_rgb = gmf.parse_color(args.boot_color)
-        shorts_rgb = gmf.parse_color(args.shorts_color)
+        colors = gmf.resolve_outfit_colors(args)
 
         work_prefix = f"bbstudio_{style}"
         ref_fn = ""
@@ -949,16 +943,18 @@ def _run_motion_job(params: dict):
                 fr,
                 args.skirt,
                 work_prefix,
-                skirt_rgb=skirt_rgb,
+                skirt_rgb=colors["skirt_rgb"],
                 match_outfit=args.match_outfit,
                 hair_prompt=args.hair_prompt,
-                eye_rgb=eye_rgb,
-                cuff_rgb=cuff_rgb,
-                glove_rgb=glove_rgb,
-                boot_rgb=boot_rgb,
+                eye_rgb=colors["eye_rgb"],
+                cuff_rgb=colors["cuff_rgb"],
+                glove_rgb=colors["glove_rgb"],
+                boot_rgb=colors["boot_rgb"],
                 topless=args.topless,
                 body_type=args.body_type,
-                shorts_rgb=shorts_rgb,
+                shorts_rgb=colors["shorts_rgb"],
+                trim_rgb=colors["trim_rgb"],
+                sole_rgb=colors["sole_rgb"],
             )
             try:
                 gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])

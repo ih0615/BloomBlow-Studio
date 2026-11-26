@@ -565,7 +565,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">파이팅 포즈 기본 구도 · 시선 (파이팅 전용 기본값 — 필요 시 펼쳐 수정)</summary>
           <div class="field" style="margin-top:8px;">
             <label>파이팅 포즈 전용 구도 태그</label>
-            <input id="fightPosePre" value="fighting_pose, fighting stance, facing right, looking ahead, focused gaze" />
+            <input id="fightPosePre" value="fighting_pose, upright stance, standing tall, chest out, boxing stance, raised boxing gloves, facing right, looking ahead, focused gaze" />
           </div>
         </details>
         <div class="row">
@@ -630,7 +630,7 @@
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">표정 기본 구도 · 프롬프트 보기 (우측 시선 · 상반신 고정 — 필요 시 펼쳐 수정)</summary>
         <div class="field" style="margin-top:8px;">
           <label>표정 전용 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
-          <input id="exprPosePre" value="solo, (close-up portrait:1.2), head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead" oninput="updatePromptPreviews()" />
+          <input id="exprPosePre" value="solo, (upper body:1.15), bust shot, portrait, (facing right:1.45), three-quarter view, looking ahead" oninput="updatePromptPreviews()" />
         </div>
         <pre id="exprPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
       </details>
@@ -1868,8 +1868,10 @@ function updateExtractSummary(sourceNote='') {
 function inferStyleFromText(text, hairText='') {
   const hlow = (hairText || text || '').toLowerCase();
   const low = (text || '').toLowerCase();
+  const isLong = ['very long', 'waist-length', 'long hair'].some(k => hlow.includes(k)) || /\blong\b/.test(hlow);
+  const halfUp = ['two-side up', 'two side up', 'half twin', 'half-twin', 'half up', 'half-up'].some(k => low.includes(k));
   const rules = [
-    [['twintail', 'twin tail', 'twin drill'], 'short_twin'],
+    [['twintail', 'twin tail', 'twin drill', 'pigtail'], 'short_twin'],
     [['high pony'], 'high_pony'],
     [['side pony'], 'side_pony'],
     [['low pony'], 'low_pony'],
@@ -1880,9 +1882,10 @@ function inferStyleFromText(text, hairText='') {
   for (const [keys, st] of rules) {
     if (keys.some(k => low.includes(k))) return st;
   }
-  if (['very long', 'waist-length', 'long hair'].some(k => hlow.includes(k)) || /\blong\b/.test(hlow)) return 'long';
+  if (isLong) return 'long';
   if (hlow.includes('bob') || low.includes('bob')) return 'bob';
   if (['medium', 'shoulder-length'].some(k => low.includes(k))) return 'medium';
+  if (halfUp) return 'short_twin';
   if (hlow.includes('short hair') || /\bshort\b/.test(hlow)) return 'short';
   return 'medium';
 }

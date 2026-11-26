@@ -18,14 +18,14 @@ from PIL import Image
 import generate_motion_frames as gmf
 
 DERIVED_SLOTS = [
-    ("fighting_pose", "파이팅 스탠딩", "fighting", "fighting_pose, fighting stance, facing right, looking ahead, focused gaze"),
+    ("fighting_pose", "파이팅 스탠딩", "fighting", "fighting_pose, upright stance, standing tall, chest out, boxing stance, raised boxing gloves, facing right, looking ahead, focused gaze"),
     ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
     ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
-    ("03_angry", "03 진지(분노)", "expr", "serious focused expression, slightly furrowed brows, sharp gaze, closed mouth"),
+    ("03_angry", "03 진지(분노)", "expr", "serious intense expression, (furrowed brows, sharp glare:1.15), focused narrowed eyes, firm closed mouth, slight frown"),
     ("04_cheer", "04 쾌활(우세)", "expr", "cheerful bright smile, confident happy gaze, slightly open smile"),
-    ("05_flat", "05 무표정(중립)", "expr", "cool stoic expressionless face, calm gaze, relaxed closed mouth"),
+    ("05_flat", "05 무표정(중립)", "expr", "calm neutral expression, natural open eyes, relaxed eyebrows, composed gaze, straight neutral closed mouth"),
     ("06_pinch", "06 위기(핀치)", "expr", "worried strained expression, slightly furrowed brows, sweat drop, parted lips"),
-    ("07_hit", "07 피격(다운)", "expr", "(closed eyes:1.25), subtle grimace, furrowed brows, tense expression, slight frown"),
+    ("07_hit", "07 피격(다운)", "expr", "(closed eyes, squeezed shut eyes:1.25), (clenched teeth, pained grimace:1.15), furrowed knit eyebrows, tense pained expression, blush, sweat"),
     ("08_joy", "08 환희(KO승)", "expr", "closed eyes, soft happy smile, relieved confident expression, light blush"),
 ]
 
@@ -219,6 +219,186 @@ def _head_facing_delta(rgb: np.ndarray, fg_mask: np.ndarray | None = None) -> fl
     if not np.any(skin) or not np.any(hair):
         return 0.0
     return float(np.where(skin)[1].mean() - np.where(hair)[1].mean()) / max(1, w)
+
+
+def _defringe_white_rgba(rgba: np.ndarray) -> np.ndarray:
+    """Remove outer white studio halo and bleed nearest solid foreground RGB into semi-transparent edge pixels."""
+    out = rgba.astype(np.float32).copy()
+    rgb = out[:, :, :3]
+    a = out[:, :, 3] / 255.0
+    lum = rgb.mean(axis=-1)
+    mn = rgb.min(axis=-1)
+    mx = rgb.max(axis=-1)
+    is_bright_neutral = (lum >= 128.0) & ((mx - mn) <= 36.0) & ((rgb[:, :, 0] - rgb[:, :, 2]) <= 16.0)
+
+    # Fade 1-2px bright white anti-aliased fringe sitting just outside dark ink outlines or dark hair
+    for ksz in (3, 5):
+        bg = a <= 0.15
+        outer = (~bg) & (cv2.dilate(bg.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+        dark_ink = (a >= 0.68) & (lum < 130.0)
+        near_ink = cv2.dilate(dark_ink.astype(np.uint8), np.ones((ksz, ksz), np.uint8)) > 0
+        halo = outer & near_ink & is_bright_neutral
+        if np.any(halo):
+            a[halo] = np.minimum(a[halo], np.clip((212.0 - lum[halo]) / 92.0, 0.0, 1.0))
+
+    # Un-premultiply remaining semi-transparent border pixels from white background, then bleed nearest solid interior color
+    semi = (a > 0.03) & (a < 0.95)
+    if np.any(semi):
+        sa = a[semi, None]
+        rgb[semi] = np.clip((rgb[semi] - (1.0 - sa) * 255.0) / np.maximum(sa, 0.14), 0.0, 255.0)
+
+    solid = a >= 0.90
+    edge = (a > 0.01) & (a < 0.90)
+    if np.any(solid) and np.any(edge):
+        # cv2.distanceTransformWithLabels maps every edge pixel to its closest solid (a >= 0.90) pixel coordinate
+        dist, labels = cv2.distanceTransformWithLabels(
+            (~solid).astype(np.uint8), cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
+        )
+        sy, sx = np.where(solid)
+        lut = np.zeros((len(sy) + 1, 3), dtype=np.float32)
+        lut[1:] = rgb[sy, sx]
+        near_edge = edge & (dist <= 5.0) & (labels > 0) & (labels <= len(sy))
+        if np.any(near_edge):
+            n_rgb = lut[labels[near_edge]]
+            w = np.clip((0.90 - a[near_edge]) / 0.45, 0.45, 1.0)
+            # Completely replace bright fringe RGB whenever the nearest solid interior is dark ink/hair
+            dark_pull = (rgb[near_edge].mean(axis=-1) > 125.0) & (n_rgb.mean(axis=-1) < 120.0)
+            w = np.where(dark_pull, 1.0, w)[:, None]
+            rgb[near_edge] = rgb[near_edge] * (1.0 - w) + n_rgb * w
+
+    rgb[a <= 0.01] = 0.0
+    out[:, :, :3] = np.clip(rgb, 0.0, 255.0)
+    out[:, :, 3] = np.clip(a * 255.0, 0.0, 255.0)
+    return out.astype(np.uint8)
+
+
+def _calibrate_game_vibrancy(rgba: np.ndarray, target_skin_sat: float = 82.0, contrast: float = 1.06) -> np.ndarray:
+    """Adaptively lift washed-out skin/color vibrancy toward native BloomBlow richness while keeping neutral whites/silvers/blacks untouched."""
+    arr = rgba.copy()
+    fg = arr[:, :, 3] > 10
+    if not np.any(fg):
+        return arr
+    rgb = arr[:, :, :3]
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV).astype(np.float32)
+    skin = fg & (rgb[:, :, 0] > 165) & ((rgb[:, :, 0].astype(np.int16) - rgb[:, :, 2].astype(np.int16)) >= 12)
+    cur_skin = float(hsv[skin, 1].mean()) if np.any(skin) else 75.0
+    k = float(np.clip((target_skin_sat / max(24.0, cur_skin)) - 1.0, 0.12, 1.10))
+    s = hsv[:, :, 1]
+    gate = np.clip((s - 12.0) / 16.0, 0.0, 1.0)
+    s_new = np.clip(s * (1.0 + k * gate * np.clip(1.15 - (s / 255.0), 0.25, 1.15)), 0.0, 245.0)
+    hsv[:, :, 1] = np.where(fg, s_new, s)
+    v = hsv[:, :, 2] / 255.0
+    v_new = np.where(fg & (v < 0.94), np.power(np.clip(v, 0.0, 1.0), contrast), v)
+    hsv[:, :, 2] = np.clip(v_new * 255.0, 0.0, 255.0)
+    arr[:, :, :3] = cv2.cvtColor(np.clip(hsv, 0, 255).astype(np.uint8), cv2.COLOR_HSV2RGB)
+    return arr
+
+
+def _erase_enclosed_hair_pockets(
+    rgb: np.ndarray,
+    alpha: np.ndarray,
+    fmask: np.ndarray | None = None,
+    isnet_prob: np.ndarray | None = None,
+    min_pure_area: int = 100,
+) -> None:
+    """Erase white background pockets trapped inside dark hair locks (even when segmentation models predict foreground)."""
+    h, w = rgb.shape[:2]
+    r, g, b = rgb[:, :, 0].astype(np.int16), rgb[:, :, 1].astype(np.int16), rgb[:, :, 2].astype(np.int16)
+    mn = np.minimum(np.minimum(r, g), b)
+    mx = np.maximum(np.maximum(r, g), b)
+    lum = rgb.mean(axis=-1)
+    safe_face = (fmask == 0) if fmask is not None else True
+
+    is_pure_white = (mn >= 224) & ((mx - mn) <= 12) & ((r - b) <= 8)
+    is_cool_pocket = (mn >= 180) & (lum >= 198) & (b >= r - 2) & ((b - r) <= 50)
+    ai_low = (isnet_prob < 0.50) if isnet_prob is not None else np.zeros((h, w), dtype=bool)
+    pocket_cand = (alpha >= 0.45) & safe_face & ((ai_low & (is_pure_white | is_cool_pocket)) | (is_pure_white & (lum >= 228)))
+
+    ncc, lbl, st, _ = cv2.connectedComponentsWithStats(pocket_cand.astype(np.uint8), connectivity=8)
+    for cid in range(1, ncc):
+        area = int(st[cid, cv2.CC_STAT_AREA])
+        if area < 25:
+            continue
+        x, y, bw, bh = st[cid, :4]
+        if y + bh >= h - 4 and int(w * 0.25) <= x <= int(w * 0.72):
+            continue
+        m = lbl == cid
+        # Pure high-prob pockets (where ISNet also said fg) require larger area so small specular glints stay safe
+        if isnet_prob is not None and float(isnet_prob[m].mean()) >= 0.50 and area < min_pure_area:
+            continue
+        ring = (cv2.dilate(m.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0) & (~m) & (alpha >= 0.5)
+        rrgb = rgb[ring]
+        if not len(rrgb):
+            continue
+        dark_frac = float((rrgb.mean(axis=-1) < 105).mean())
+        skin_frac = float(((rrgb[:, 0] > 180) & (rrgb[:, 0].astype(int) - rrgb[:, 2].astype(int) >= 12)).mean())
+        mean_c = rgb[m].mean(axis=0)
+        if skin_frac <= 0.04 and dark_frac >= 0.22 and mean_c[2] >= mean_c[0] - 2:
+            alpha[m] = 0.0
+
+
+def _resolve_rembg_models(comfy_dir: str = "") -> tuple[str | None, str | None]:
+    """Locate BiRefNet_lite.onnx and isnet-anime.onnx using comfy_dir or local studio_config.json."""
+    cd = comfy_dir
+    if not cd:
+        cfg_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_config.json")
+        if os.path.isfile(cfg_p):
+            try:
+                with open(cfg_p, encoding="utf-8") as cf:
+                    cd = (json.load(cf).get("comfy_dir") or "").strip()
+            except Exception:
+                cd = ""
+    biref = gmf.find_rembg_model(cd, "BiRefNet_lite.onnx")
+    isnet = gmf.find_rembg_model(cd, "isnet-anime.onnx")
+    return biref, isnet
+
+
+def cutout_portrait_clean(im: Image.Image, comfy_dir: str = "") -> Image.Image:
+    """Clean full-body standing/fighting portrait: exterior flood-fill, trapped pocket removal, and halo defringing."""
+    base = cutout_solid_bg(im, cut_bottom=True)
+    rgb = np.asarray(base)[:, :, :3]
+    alpha = np.asarray(base)[:, :, 3].astype(np.float32) / 255.0
+    h, w = rgb.shape[:2]
+
+    r, g, b = rgb[:, :, 0].astype(np.int16), rgb[:, :, 1].astype(np.int16), rgb[:, :, 2].astype(np.int16)
+    mn = np.minimum(np.minimum(r, g), b)
+    mx = np.maximum(np.maximum(r, g), b)
+    lum = rgb.mean(axis=-1)
+    is_bg_tone = ((mn >= 215) & ((mx - mn) <= 18) & ((r - b) <= 10)) | (
+        (mn >= 198) & (lum >= 210) & (b >= r - 2) & ((b - r) <= 40)
+    )
+
+    biref_p, isnet_p = _resolve_rembg_models(comfy_dir)
+    pb = pi = None
+    rgb_im = Image.fromarray(rgb, mode="RGB")
+    if biref_p:
+        try:
+            pb = gmf.predict_fg_prob(rgb_im, biref_p, std_norm=True, use_sigmoid=True)
+        except Exception:
+            pb = None
+    if isnet_p:
+        try:
+            pi = gmf.predict_fg_prob(rgb_im, isnet_p, std_norm=False, use_sigmoid=False)
+        except Exception:
+            pi = None
+
+    # Erase enclosed studio-white/cool pockets (between hair/arms/legs) where AI consensus says background.
+    # Never run AI-ignoring dark-ring removal on full-body portraits, or white boot toes/skirts/gloves get holed.
+    if pb is not None and pi is not None:
+        bg_ai = is_bg_tone & (alpha > 0.05) & (pb < 0.48) & (pi < 0.48)
+        ncc, lbl, st, _ = cv2.connectedComponentsWithStats(bg_ai.astype(np.uint8), connectivity=8)
+        for cid in range(1, ncc):
+            if int(st[cid, cv2.CC_STAT_AREA]) >= 12:
+                m = lbl == cid
+                p_min = np.minimum(pb[m], pi[m])
+                alpha[m] = np.minimum(alpha[m], np.clip((p_min - 0.30) / 0.18, 0.0, 1.0))
+    elif (pb is not None) or (pi is not None):
+        p_one = pb if pb is not None else pi
+        bg_ai = is_bg_tone & (alpha > 0.05) & (p_one < 0.30)
+        alpha[bg_ai] = 0.0
+
+    rgba = np.dstack([rgb, np.clip(alpha * 255.0, 0, 255).astype(np.uint8)])
+    return Image.fromarray(_calibrate_game_vibrancy(_defringe_white_rgba(rgba)), mode="RGBA")
 
 
 def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True) -> Image.Image:
@@ -426,7 +606,7 @@ def cutout_expr_clean(
         if prior_alpha is not None:
             alpha = np.minimum(alpha, prior_alpha.astype(np.float32) / 255.0)
 
-        # Flood-fill upper/exterior studio background without overriding BiRefNet-confident cool white tops or cropped lower skin
+        # Flood-fill upper/exterior studio background; extend full side height for pure neutral white so lower hair gaps never stick
         work = (((is_studio_white | is_cream_bg) & ((fmask == 0) | (prob_full < 0.35)) & (prob_full < 0.78)) | (alpha < 0.08)).astype(np.uint8)
         ff = np.zeros((h + 2, w + 2), np.uint8)
         side_lim = int(h * 0.48)
@@ -434,37 +614,24 @@ def cutout_expr_clean(
         for sx, sy in seeds:
             if work[sy, sx] == 1:
                 cv2.floodFill(work, ff, (sx, sy), 2)
-        alpha[work == 2] = 0.0
+        work_neutral = ((is_neutral_white & ((mx - mn) <= 12) & ((r - b) <= 6) & (fmask == 0) & (prob_full < 0.90)) | (work == 2)).astype(np.uint8)
+        ff_n = np.zeros((h + 2, w + 2), np.uint8)
+        for sx, sy in [(0, y) for y in range(side_lim, h, 2)] + [(w - 1, y) for y in range(side_lim, h, 2)]:
+            if work_neutral[sy, sx] == 1:
+                cv2.floodFill(work_neutral, ff_n, (sx, sy), 2)
+        alpha[(work == 2) | (work_neutral == 2)] = 0.0
 
-        # Protect small isolated specular dots (< 350px) enclosed inside solid foreground (e.g. glossy black sports bra shine)
+        # Protect small isolated specular dots (<= 350px) inside solid dark fabric, never low-prob studio white holes
         hn, hlbl, hst, _ = cv2.connectedComponentsWithStats((alpha < 0.5).astype(np.uint8), connectivity=8)
         for hid in range(1, hn):
             hx, hy, hbw, hbh = hst[hid, :4]
             if int(hst[hid, cv2.CC_STAT_AREA]) <= 350 and hx > 2 and hy > 2 and hx + hbw < w - 2 and hy + hbh < h - 2:
-                alpha[hlbl == hid] = 1.0
+                hm = hlbl == hid
+                if not np.all((is_neutral_white[hm] | is_cool_bg[hm]) & (prob_full[hm] < 0.45) & (isnet_prob[hm] < 0.45)):
+                    alpha[hm] = 1.0
 
-        # Remove enclosed neutral/cool pockets trapped inside dark hair only when isnet-anime also disagrees (< 0.50)
-        pocket_cand = (
-            (alpha >= 0.5) & (fmask == 0) & (isnet_prob < 0.50)
-            & ((is_neutral_white & (lum >= 212)) | ((mn >= 180) & (lum >= 198) & (b >= r) & ((b - r) <= 50)))
-        )
-        ncc, lbl, st, _ = cv2.connectedComponentsWithStats(pocket_cand.astype(np.uint8), connectivity=8)
-        for cid in range(1, ncc):
-            if int(st[cid, cv2.CC_STAT_AREA]) < 25:
-                continue
-            x, y, bw, bh = st[cid, :4]
-            if y + bh >= h - 4 and int(w * 0.25) <= x <= int(w * 0.72):
-                continue
-            m = lbl == cid
-            ring = (cv2.dilate(m.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0) & (~m) & (alpha >= 0.5)
-            rrgb = rgb[ring]
-            if not len(rrgb):
-                continue
-            dark_frac = float((rrgb.mean(axis=-1) < 95).mean())
-            skin_frac = float(((rrgb[:, 0] > 180) & (rrgb[:, 0].astype(int) - rrgb[:, 2].astype(int) >= 12)).mean())
-            mean_c = rgb[m].mean(axis=0)
-            if skin_frac <= 0.03 and dark_frac >= 0.22 and mean_c[2] >= mean_c[0] - 1:
-                alpha[m] = 0.0
+        # Remove enclosed neutral/cool pockets trapped inside dark hair locks (even when ISNet stays confident)
+        _erase_enclosed_hair_pockets(rgb, alpha, fmask=fmask, isnet_prob=isnet_prob, min_pure_area=120)
 
     # Keep detected face skin/features opaque without ever painting exterior studio-white/cream background back to alpha=1
     if anchor_alpha is None:
@@ -472,12 +639,8 @@ def cutout_expr_clean(
     else:
         alpha[(fmask > 0) & (~(is_neutral_white | is_cream_bg))] = 1.0
 
-    out = np.dstack([rgb.astype(np.float32), alpha * 255.0])
-    semi = (alpha > 0.03) & (alpha < 0.96) & (is_studio_white | is_cream_bg)
-    if np.any(semi):
-        a = alpha[semi, None]
-        out[semi, :3] = np.clip((out[semi, :3] - (1.0 - a) * 255.0) / np.maximum(a, 0.08), 0.0, 255.0)
-    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), mode="RGBA")
+    rgba = np.dstack([rgb, np.clip(alpha * 255.0, 0, 255).astype(np.uint8)])
+    return Image.fromarray(_calibrate_game_vibrancy(_defringe_white_rgba(rgba)), mode="RGBA")
 
 
 def ai_clean_expr_file(
@@ -616,13 +779,14 @@ def run_standing(
         params.get("base_prefix", "").strip(),
         stand_topless,
         stand_body_str + bare_extra if stand_body_str else "",
+        "vibrant colors, rich shading",
         params.get("base_suffix", "").strip(),
     ]
     pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
-        "punching, throwing punch, extended arm, lunging, crouching, hunched",
+        "punching, throwing punch, extended arm, lunging, crouching, hunched, washed out, pale colors, desaturated, faded colors",
     ]))
     if no_bra:
         neg = ", ".join(filter(None, [
@@ -727,9 +891,9 @@ def run_derived(
     ref_fn = f"bbstudio_derived_ref{os.path.splitext(ref_image)[1]}"
     shutil.copy2(ref_image, os.path.join(gmf.COMFY_INPUT, ref_fn))
 
-    # Crop head & upper chest via foreground bbox so waist/shorts never pull into expression portraits
+    # Crop head & chest via foreground bbox so sports bra/topless upper chest transfers without waist/shorts
     face_ref_fn = "bbstudio_derived_face_ref.png"
-    expr_face_ref_fn = face_ref_fn
+    expr_face_ref_fn = "bbstudio_derived_bust_ref.png"
     with Image.open(ref_image) as im_r:
         cut_r = cutout_solid_bg(im_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
         bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, im_r.width, im_r.height)
@@ -740,11 +904,17 @@ def run_derived(
             min(im_r.height, by0 + int((by1 - by0) * 0.24)),
         )
         im_r.crop(crop_box).save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
-        face_cut = cut_r.crop(crop_box)
-        if _head_facing_delta(np.asarray(face_cut.convert("RGB")), np.asarray(face_cut.getchannel("A")) > 25) < -0.01:
-            # Mirror left-facing standing crop for 01_neutral only so IP-Adapter aligns naturally to facing right
-            expr_face_ref_fn = "bbstudio_derived_face_ref_r.png"
-            im_r.crop(crop_box).transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(os.path.join(gmf.COMFY_INPUT, expr_face_ref_fn))
+        bust_box = (
+            max(0, bx0 - 24),
+            max(0, by0 - 20),
+            min(im_r.width, bx1 + 24),
+            min(im_r.height, by0 + int((by1 - by0) * 0.38)),
+        )
+        bust_img = im_r.crop(bust_box)
+        bust_cut = cut_r.crop(bust_box)
+        if _head_facing_delta(np.asarray(bust_cut.convert("RGB")), np.asarray(bust_cut.getchannel("A")) > 25) < -0.01:
+            bust_img = bust_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        bust_img.save(os.path.join(gmf.COMFY_INPUT, expr_face_ref_fn))
 
     raw_parts = params.get("custom_parts")
     custom = params.get("custom_prompt", "").strip()
@@ -816,9 +986,9 @@ def run_derived(
         if fbox:
             fx0, fy0, fx1, fy1 = fbox
             cx = (fx0 + fx1) // 2
-            cy = fy0 + int((fy1 - fy0) * 0.56)
-            rx = min(int(ew * 0.21), max(int(ew * 0.16), int((fx1 - fx0) * 0.52)))
-            ry = min(int(eh * 0.16), max(int(eh * 0.13), int((fy1 - fy0) * 0.52)))
+            cy = fy0 + int((fy1 - fy0) * 0.42)
+            rx = min(int(ew * 0.22), max(int(ew * 0.16), int((fx1 - fx0) * 0.56)))
+            ry = min(int(eh * 0.18), max(int(eh * 0.14), int((fy1 - fy0) * 0.62)))
         else:
             cx, cy, rx, ry = int(ew * 0.50), int(eh * 0.42), int(ew * 0.20), int(eh * 0.15)
         fmask = np.zeros((eh, ew), dtype=np.uint8)
@@ -865,30 +1035,35 @@ def run_derived(
         if kind == "fighting":
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
-            pos = f"{common_pre}, full body, {tag}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
-            use_neg = f"{neg}, looking at viewer, eye contact, cropped, out of frame"
+            pos = f"{common_pre}, full body, upright stance, standing tall, {tag}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            use_neg = (
+                f"{neg}, looking at viewer, eye contact, cropped, out of frame, "
+                f"crouching, squatting, hunched, forward lean, bent knees, gloves covering face, washed out, pale colors, desaturated"
+            )
             if no_bra:
                 use_neg += (
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
             use_ref = ref_fn
-            use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            use_end = 0.68 if no_bra else 0.80
-            use_wt, use_face_ref, use_face_ip = "style transfer", face_ref_fn, round(min(0.24, ip_weight * 0.38), 2)
-            canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
-            use_canny_str, use_canny_end = (0.28, 0.34) if no_bra else (0.36, 0.42)
+            use_lora = max(1.00, min(1.08, lora_str * 1.22))
+            use_ip = round(min(0.48, ip_weight * 0.75), 2)
+            use_end = 0.65
+            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
+            # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
+            canny_fn = ""
+            use_canny_str, use_canny_end = 0.0, 0.0
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             expr_pose = (
                 params.get("expr_pose_prefix")
-                or "solo, (close-up portrait:1.2), head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead"
+                or "solo, (upper body:1.15), bust shot, portrait, (facing right:1.45), three-quarter view, looking ahead"
             ).strip()
-            pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
+            pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, vibrant colors, rich shading, {suffix}"
             use_neg = (
                 f"{neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, "
                 f"boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.45), looking left, "
-                f"multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi"
+                f"multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated"
             )
             if no_bra:
                 use_neg += bare_neg_tags
@@ -896,13 +1071,19 @@ def run_derived(
                 use_neg += ", choker"
             if sid in ("07_hit", "08_joy"):
                 use_neg += ", open eyes, wide-eyed, pupils, iris"
-            use_lora = max(0.45, lora_str * 0.65)
+            if sid == "07_hit":
+                use_neg += ", smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up"
+            elif sid == "03_angry":
+                use_neg += ", smile, happy, gentle smile, relaxed face, calm expression, emotionless"
+            elif sid == "05_flat":
+                use_neg += ", smile, happy, angry, glaring, furrowed brows, scowl, frown, blush, sweat, half-closed eyes, sleepy"
+            use_lora = max(0.62, lora_str * 0.78)
             if sid != "01_neutral" and neutral_init_fn:
                 init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, 0.88
                 use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.30), 0.55
             else:
-                # Classic anime 3/4 bust portrait framing; only fallback-mirror if output turns left
-                use_ref, use_wt, use_end = face_ref_fn, "style transfer", 0.58
+                # Classic anime 3/4 bust portrait framing down to chest; only fallback-mirror if output turns left
+                use_ref, use_wt, use_end = expr_face_ref_fn, "style transfer", 0.58
 
         slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
         if log:
@@ -989,8 +1170,10 @@ def run_derived(
 def infer_style_from_text(text: str, hair_text: str = "") -> str:
     hlow = (hair_text or text).lower()
     low = text.lower()
+    is_long = any(k in hlow for k in ("very long", "waist-length", "long hair")) or bool(re.search(r"\blong\b", hlow))
+    half_up = any(k in low for k in ("two-side up", "two side up", "half twin", "half-twin", "half up", "half-up"))
     for keys, style in [
-        (("twintail", "twin tail", "twin drill"), "short_twin"),
+        (("twintail", "twin tail", "twin drill", "pigtail"), "short_twin"),
         (("high pony",), "high_pony"),
         (("side pony",), "side_pony"),
         (("low pony",), "low_pony"),
@@ -1000,12 +1183,14 @@ def infer_style_from_text(text: str, hair_text: str = "") -> str:
     ]:
         if any(k in low for k in keys):
             return style
-    if any(k in hlow for k in ("very long", "waist-length", "long hair")) or re.search(r"\blong\b", hlow):
+    if is_long:
         return "long"
     if any(k in hlow for k in ("bob",)) or "bob" in low:
         return "bob"
     if any(k in low for k in ("medium", "shoulder-length")):
         return "medium"
+    if half_up:
+        return "short_twin"
     if "short hair" in hlow or re.search(r"\bshort\b", hlow):
         return "short"
     return "medium"
@@ -1201,23 +1386,23 @@ def extract_from_ref(ref_path: str) -> dict:
     }
 
 
-def place_portrait_1086(src_path: str) -> bytes:
+def place_portrait_1086(src_path: str, comfy_dir: str = "") -> bytes:
     """Cutout and ground portrait onto a 1086x1448 RGBA canvas for BBPACK/1."""
     with Image.open(src_path) as im:
-        cut = cutout_solid_bg(im) if im.mode != "RGBA" else im.convert("RGBA")
+        cut = cutout_portrait_clean(im, comfy_dir=comfy_dir) if im.mode != "RGBA" else Image.fromarray(_defringe_white_rgba(np.asarray(im.convert("RGBA"))), mode="RGBA")
     bbox = cut.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
     assert bbox, f"투명 배경 외 전경이 비어 있습니다: {src_path}"
     left, top, right, bottom = bbox
     w, h = right - left, bottom - top
     tw, th = 1086, 1448
-    scale = min(tw * 0.97 / w, th * 0.93 / h, 1.35)
+    scale = min(tw * 0.97 / w, th * 0.955 / h, 2.0)
     nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
-    if nw > tw or nh > int(th * 0.97):
-        s2 = min(tw / w, (th * 0.97) / h)
+    if nw > tw or nh > int(th * 0.975):
+        s2 = min(tw / w, (th * 0.975) / h)
         nw, nh = max(1, round(w * s2)), max(1, round(h * s2))
     crop = cut.crop(bbox).resize((nw, nh), Image.Resampling.LANCZOS)
     x = max(0, (tw - nw) // 2)
-    y = max(0, round(th * 0.97 - nh))
+    y = max(0, round(th * 0.975 - nh))
     out = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
     out.paste(crop, (x, y), crop)
     buf = io.BytesIO()
