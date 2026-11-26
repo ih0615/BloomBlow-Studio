@@ -101,12 +101,14 @@ def parse_args():
     p.add_argument("--hair-prompt", default="silver hair, long hair, wavy hair, side-swept bangs")
     p.add_argument("--skirt", action="store_true", help="Also replace shorts with skirt in prompt/mask")
     p.add_argument("--topless", action="store_true", help="Replace sports bra with bare chest in prompt/mask")
+    p.add_argument("--body-type", default="standard", choices=("standard", "slim", "slender"), help="Optional slender inward body transform (standard=0px, slim=2px, slender=4px)")
     p.add_argument("--skirt-prompt", default="teal pleated miniskirt, white waistband")
     p.add_argument("--match-outfit", action="store_true", help="Deterministically recolor bra/boots via material mask to match palette")
     p.add_argument("--eye-color", default="", help="Optional eye iris color name or #RRGGBB hex")
     p.add_argument("--cuff-color", default="", help="Optional glove cuff color name or #RRGGBB hex")
     p.add_argument("--glove-color", default="", help="Optional boxing glove main color name or #RRGGBB hex")
     p.add_argument("--boot-color", default="", help="Optional boxing boot main color name or #RRGGBB hex")
+    p.add_argument("--shorts-color", default="", help="Optional boxing shorts main color name or #RRGGBB hex (defaults to --accent-color)")
     p.add_argument("--accent-color", default="", help="Optional outfit accent color name for prompt text")
     p.add_argument("--ref-image", default="", help="Optional reference character illustration for IP-Adapter color/style lock")
     p.add_argument("--ip-weight", type=float, default=0.45, help="IP-Adapter weight when --ref-image is set")
@@ -245,19 +247,22 @@ def recolor_outfit(
     cuff_rgb: tuple[int, int, int] | None = None,
     glove_rgb: tuple[int, int, int] | None = None,
     boot_rgb: tuple[int, int, int] | None = None,
+    shorts_rgb: tuple[int, int, int] | None = None,
 ) -> np.ndarray:
     """Sync bra, boots (and optionally shorts, iris, boxing gloves, glove cuffs) deterministically via material IDs."""
     out = recolor_part(rgba, match_colors(mat, [BRA_MAIN_RGB]), accent_rgb)
     out = recolor_part(out, match_colors(mat, [BRA_TRIM_RGB]), (234, 238, 242))
-    out = recolor_part(out, match_colors(mat, [BOOT_MAIN_RGB]), boot_rgb if boot_rgb is not None else (232, 236, 240))
-    out = recolor_part(out, match_colors(mat, [BOOT_SOLE_RGB]), (195, 28, 32))
+    boot_main = boot_rgb if boot_rgb is not None else (232, 236, 240)
+    out = recolor_part(out, match_colors(mat, [BOOT_MAIN_RGB]), boot_main)
+    sole_rgb = (195, 28, 32) if min(boot_main) >= 200 else (234, 238, 242)
+    out = recolor_part(out, match_colors(mat, [BOOT_SOLE_RGB]), sole_rgb)
     if include_shorts:
-        out = recolor_part(out, match_colors(mat, [SHORTS_MAIN_RGB]), accent_rgb)
+        out = recolor_part(out, match_colors(mat, [SHORTS_MAIN_RGB]), shorts_rgb if shorts_rgb is not None else accent_rgb)
         out = recolor_part(out, match_colors(mat, [SHORTS_TRIM_RGB]), (234, 238, 242))
     if glove_rgb is not None:
         out = recolor_part(out, match_colors(mat, [GLOVE_MAIN_RGB]), glove_rgb)
-    if cuff_rgb is not None:
-        out = recolor_part(out, match_colors(mat, [GLOVE_CUFF_RGB]), cuff_rgb)
+    eff_cuff = cuff_rgb if cuff_rgb is not None else (accent_rgb if (glove_rgb is not None and min(glove_rgb) >= 200) else (234, 238, 242))
+    out = recolor_part(out, match_colors(mat, [GLOVE_CUFF_RGB]), eff_cuff)
     if eye_rgb is not None:
         out = recolor_part(out, _iris_mask(out, mat), eye_rgb)
     return out
@@ -311,6 +316,51 @@ def _infer_hair_rgb(hair_prompt: str) -> tuple[int, int, int] | None:
     return EXTRA_HAIR_COLORS[cname] if cname else None
 
 
+BODY_SLIM_PX = {"standard": 0, "slim": 2, "slender": 4}
+
+
+def resolve_slim_px(body_type: str | int = "standard") -> int:
+    if isinstance(body_type, int):
+        return max(0, min(6, body_type))
+    return BODY_SLIM_PX.get(str(body_type or "standard").strip().lower(), 0)
+
+
+def apply_slender_body(rgba: np.ndarray, mat: np.ndarray, slim_px: int) -> tuple[np.ndarray, np.ndarray]:
+    """Pull torso/limb contours inward via distance-gradient remap, keeping head, gloves, boots, and dark ink crisp."""
+    px = max(0, min(6, int(slim_px)))
+    if px <= 0:
+        return rgba, mat
+    h, w = rgba.shape[:2]
+    alpha = (rgba[:, :, 3] > 20).astype(np.uint8)
+    hair_eye = match_colors(mat, [HAIR_RGB, EYE_RGB])
+    head_zone = cv2.dilate(hair_eye.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (95, 95))) > 0
+    glv_boot = match_colors(mat, [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB])
+    glv_boot = cv2.dilate(glv_boot.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+    slim_weight = (alpha > 0) & (~head_zone) & (~glv_boot)
+
+    dist = cv2.distanceTransform(alpha, cv2.DIST_L2, 5)
+    gy, gx = np.gradient(cv2.GaussianBlur(dist, (15, 15), 0))
+    mag = np.hypot(gx, gy)
+    nx = np.where(mag > 1e-4, gx / np.maximum(mag, 1e-4), 0.0)
+    ny = np.where(mag > 1e-4, gy / np.maximum(mag, 1e-4), 0.0)
+
+    w_edge = np.exp(-np.maximum(0.0, dist - px) / 14.0) * slim_weight.astype(np.float32)
+    w_edge = cv2.GaussianBlur(w_edge, (21, 21), 0)
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    map_x = (xx - (px * w_edge * nx)).astype(np.float32)
+    map_y = (yy - (px * w_edge * ny)).astype(np.float32)
+
+    warped_rgba = cv2.remap(rgba, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
+    warped_mat = cv2.remap(mat, map_x, map_y, interpolation=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
+
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (px * 2 + 1, px * 2 + 1))
+    slim_alpha = (alpha > 0) & ((~slim_weight) | (cv2.erode(alpha, k) > 0))
+    warped_rgba[~slim_alpha] = 0
+    warped_mat[~slim_alpha] = 0
+    return warped_rgba, warped_mat
+
+
 def prepare_inputs(
     style: str,
     frame: str,
@@ -324,6 +374,8 @@ def prepare_inputs(
     glove_rgb: tuple[int, int, int] | None = None,
     boot_rgb: tuple[int, int, int] | None = None,
     topless: bool = False,
+    body_type: str = "standard",
+    shorts_rgb: tuple[int, int, int] | None = None,
 ) -> tuple[str, str, str, dict]:
     stem = f"seed-{style}-{frame}"
     sprite_path = os.path.join(SEED_ROOT, style, f"{stem}.png")
@@ -335,10 +387,13 @@ def prepare_inputs(
     with Image.open(sprite_path) as im_s, Image.open(mat_path) as im_m:
         orig_1254 = np.asarray(im_s.convert("RGBA"))
         mat_1254 = np.asarray(im_m.convert("RGB"))
+        slim_px = resolve_slim_px(body_type)
+        if slim_px > 0:
+            orig_1254, mat_1254 = apply_slender_body(orig_1254, mat_1254, slim_px)
         if match_outfit:
             orig_1254 = recolor_outfit(
                 orig_1254, mat_1254, skirt_rgb, include_shorts=not skirt,
-                eye_rgb=eye_rgb, cuff_rgb=cuff_rgb, glove_rgb=glove_rgb, boot_rgb=boot_rgb,
+                eye_rgb=eye_rgb, cuff_rgb=cuff_rgb, glove_rgb=glove_rgb, boot_rgb=boot_rgb, shorts_rgb=shorts_rgb,
             )
         elif eye_rgb is not None or cuff_rgb is not None or glove_rgb is not None or boot_rgb is not None:
             if glove_rgb is not None:
@@ -350,7 +405,7 @@ def prepare_inputs(
             if eye_rgb is not None:
                 orig_1254 = recolor_part(orig_1254, _iris_mask(orig_1254, mat_1254), eye_rgb)
         rgba_work = np.asarray(Image.fromarray(orig_1254, mode="RGBA").resize((size, size), Image.Resampling.LANCZOS))
-        mat_work = np.asarray(im_m.convert("RGB").resize((size, size), Image.Resampling.NEAREST))
+        mat_work = np.asarray(Image.fromarray(mat_1254, mode="RGB").resize((size, size), Image.Resampling.NEAREST))
 
     # White background composite at SDXL native 1024 resolution
     white = Image.new("RGBA", (size, size), (255, 255, 255, 255))
@@ -444,7 +499,7 @@ def prepare_inputs(
         # Bridge the shorts leg-split air gap in base_for_inpaint so the latent starts as a continuous skirt silhouette
         shorts_bridge = cv2.morphologyEx(shorts_raw.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((25, 65), np.uint8)) > 0
         skirt_fill = (shorts_raw | (shorts_bridge & (~opaque))) & (~upper_protect)
-        base_for_inpaint[skirt_fill] = skirt_rgb
+        base_for_inpaint[skirt_fill] = shorts_rgb if shorts_rgb is not None else skirt_rgb
         canny_erase |= (cv2.dilate(shorts_raw.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0)
 
     canny_edges[canny_erase] = 0
@@ -493,6 +548,7 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     motion_tag = f"motion_{motion_name}, frame_{int(order_str):02d}"
     accent_col = _color_label(getattr(args, "accent_color", "")) or (first_color_name(getattr(args, "skirt_prompt", "")) if args.skirt else "")
     bra_col = accent_col or "teal"
+    shorts_col = _color_label(getattr(args, "shorts_color", "")) or bra_col
     glove_col = _color_label(getattr(args, "glove_color", ""))
     cuff_col = _color_label(getattr(args, "cuff_color", ""))
     boot_col = _color_label(getattr(args, "boot_color", ""))
@@ -503,7 +559,7 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     if args.skirt:
         bot_txt = f"{args.skirt_prompt}, pleated skirt, skirt hem"
     elif args.match_outfit:
-        bot_txt = f"{bra_col} boxing shorts with white trim"
+        bot_txt = f"{shorts_col} boxing shorts with white trim"
     else:
         bot_txt = "cyan shorts"
     outfit_txt = f"{top_txt}, {bot_txt}, {boot_txt}, {glove_txt}"
@@ -1020,6 +1076,7 @@ def ai_clean_frame_file(
     skirt: bool = False,
     backup_path: str = "",
     topless: bool = False,
+    body_type: str = "standard",
 ):
     """Backup pre-AI PNG once and apply double-consensus ONNX refinement in place."""
     if backup_path and not os.path.exists(backup_path):
@@ -1035,6 +1092,12 @@ def ai_clean_frame_file(
         if os.path.isfile(mat_p):
             with Image.open(mat_p) as m_im:
                 mat = np.asarray(m_im.convert("RGB").resize((w, h), Image.Resampling.NEAREST))
+            slim_px = resolve_slim_px(body_type)
+            sp_p = os.path.join(SEED_ROOT, style, f"seed-{style}-{frame}.png")
+            if slim_px > 0 and os.path.isfile(sp_p):
+                with Image.open(sp_p) as sp_im:
+                    sp_arr = np.asarray(sp_im.convert("RGBA").resize((w, h), Image.Resampling.NEAREST))
+                _, mat = apply_slender_body(sp_arr, mat, slim_px)
     refined = refine_motion_ai_cutout(rgba, model_path, mat=mat, skirt=skirt, topless=topless)
     Image.fromarray(refined, mode="RGBA").save(out_path)
     if preview_path:
@@ -1148,6 +1211,7 @@ def main():
     cuff_rgb = parse_color(args.cuff_color)
     glove_rgb = parse_color(args.glove_color)
     boot_rgb = parse_color(args.boot_color)
+    shorts_rgb = parse_color(getattr(args, "shorts_color", ""))
     for i, fr in enumerate(frames, 1):
         out_png = motion_frame_path(args.out_dir, fr, create_dir=True)
         prev_png = os.path.join(prev_dir, f"{fr}_dark.png")
@@ -1167,6 +1231,8 @@ def main():
             glove_rgb=glove_rgb,
             boot_rgb=boot_rgb,
             topless=args.topless,
+            body_type=getattr(args, "body_type", "standard"),
+            shorts_rgb=shorts_rgb,
         )
         gen_path = run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
         composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)

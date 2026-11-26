@@ -368,14 +368,70 @@
           </div>
         </div>
         <div class="field">
-          <label>내 캐릭터 프롬프트 (머리 · 눈 · 글러브 · 의상 · 신발 — 2·3·4·5단계 자동 공유)</label>
-          <textarea id="illCustom" oninput="onSharedPromptInput()">blonde hair, wavy hair, medium hair, shoulder-length hair, side-swept bangs, blue eyes, red boxing gloves, black sports bra with white trim, black boxing shorts with white waistband, white boxing boots with red laces</textarea>
+          <label>내 캐릭터 외형 · 의상 (파트별 입력 — 2·3·4·5단계 자동 공유)</label>
+          <div style="display:flex;flex-direction:column;gap:7px;background:#141720;border:1px solid var(--border);border-radius:6px;padding:9px;">
+            <div class="field">
+              <label>머리카락 (길이 · 색 · 스타일 · 앞머리)</label>
+              <input id="partHair" value="blonde hair, wavy hair, medium hair, shoulder-length hair, side-swept bangs" oninput="onSharedPromptInput()" />
+            </div>
+            <div class="grid2">
+              <div class="field">
+                <label>눈</label>
+                <input id="partEyes" value="blue eyes" oninput="onSharedPromptInput()" />
+              </div>
+              <div class="field">
+                <label>복싱 글러브 · 커프</label>
+                <input id="partGloves" value="red boxing gloves" oninput="onSharedPromptInput()" />
+              </div>
+            </div>
+            <div class="grid2">
+              <div class="field">
+                <div class="row" style="justify-content:space-between;align-items:center;">
+                  <label style="margin:0;">상의</label>
+                  <label class="row" style="gap:4px;font-size:11px;color:var(--warn);margin:0;cursor:pointer;">
+                    <input id="partTopless" type="checkbox" onchange="syncPartTopState(); onSharedPromptInput();" /> 상의 없음 (topless)
+                  </label>
+                </div>
+                <input id="partTop" value="black sports bra with white trim" oninput="onSharedPromptInput()" />
+              </div>
+              <div class="field">
+                <label>하의</label>
+                <input id="partBottom" value="black boxing shorts with white waistband" oninput="onSharedPromptInput()" />
+              </div>
+            </div>
+            <div class="grid2">
+              <div class="field">
+                <label>신발</label>
+                <input id="partBoots" value="white boxing boots with red laces" oninput="onSharedPromptInput()" />
+              </div>
+              <div class="field">
+                <label>체형 (스탠딩 · 파생 · 모션 공유)</label>
+                <select id="partBody" onchange="onSharedPromptInput()">
+                  <option value="standard">기본 (표준 소체)</option>
+                  <option value="slim">슬림 (약간 가늘게 · -2px)</option>
+                  <option value="slender">슬렌더 (가늘게 · -4px)</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label>기타 특징 · 소품 (선택)</label>
+              <input id="partExtra" placeholder="예: choker, scar on cheek" oninput="onSharedPromptInput()" />
+            </div>
+          </div>
         </div>
+        <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">결합된 프롬프트 보기 · 한 줄 프롬프트 일괄 붙여넣기</summary>
+          <pre id="standingFullPromptPreview" class="logs" style="margin-top:6px;max-height:95px;white-space:pre-wrap;"></pre>
+          <div class="row" style="margin-top:6px;">
+            <input id="illCustomPaste" style="flex:1;" placeholder="기존 한 줄 프롬프트를 붙여넣고 오른쪽 버튼으로 파트별 자동 분배" />
+            <button onclick="pastePromptToParts()">파트별 분배</button>
+          </div>
+        </details>
         <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">스탠딩 기본 구도 · 시선 (스탠딩 전용 기본값 — 필요 시 펼쳐 수정)</summary>
           <div class="field" style="margin-top:8px;">
             <label>스탠딩 전용 구도 태그</label>
-            <input id="standPosePre" value="fullbody_standing, standing, looking at viewer" />
+            <input id="standPosePre" value="fullbody_standing, standing, full body, looking at viewer, shiny skin, contrapposto, confident pose, relaxed stance" />
           </div>
         </details>
         <div class="row">
@@ -385,6 +441,10 @@
               <input id="illSeed" type="number" value="42" style="width:100%;" />
               <button onclick="randSeed('illSeed')" title="랜덤">🎲</button>
             </div>
+          </div>
+          <div class="field" style="width:92px;">
+            <label>스탠딩 LoRA</label>
+            <input id="standLora" type="number" step="0.05" min="0.3" max="1.5" value="1.05" title="스탠딩 전용 LoRA 강도 (높을수록 bloomblow_illust 화풍 강화)" />
           </div>
           <div class="field" style="flex:1;">
             <label>저장 파일명 (비우면 standing_seed&lt;시드&gt;.png)</label>
@@ -512,7 +572,7 @@
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">표정 기본 구도 · 프롬프트 보기 (우측 시선 · 상반신 고정 — 필요 시 펼쳐 수정)</summary>
         <div class="field" style="margin-top:8px;">
           <label>표정 전용 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
-          <input id="exprPosePre" value="solo, close-up portrait, upper body, head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead" oninput="updatePromptPreviews()" />
+          <input id="exprPosePre" value="solo, (close-up portrait:1.2), head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead" oninput="updatePromptPreviews()" />
         </div>
         <pre id="exprPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
       </details>
@@ -568,10 +628,17 @@
         </div>
         <div class="grid3" style="margin-top:6px;">
           <div class="field">
-            <label>의상 메인 색</label>
+            <label>상의 · 메인 색</label>
             <div class="color-row">
               <select id="motAccent" onchange="syncPicker('motAccent','motAccentHex'); updateExtractSummary();"></select>
               <input type="color" id="motAccentHex" value="#2a2e36" onchange="setCustomColor('motAccent','motAccentHex'); updateExtractSummary();" />
+            </div>
+          </div>
+          <div class="field">
+            <label>하의 색 (비우면 상의)</label>
+            <div class="color-row">
+              <select id="motShorts" onchange="syncPicker('motShorts','motShortsHex'); updateExtractSummary();"></select>
+              <input type="color" id="motShortsHex" value="#2a2e36" onchange="setCustomColor('motShorts','motShortsHex'); updateExtractSummary();" />
             </div>
           </div>
           <div class="field">
@@ -618,12 +685,7 @@
         <div class="row" style="margin-top:6px;">
           <label class="row" style="gap:5px;"><input id="motMatchOutfit" type="checkbox" checked onchange="updatePromptPreviews()" /> 의상 마테리얼 리컬러링</label>
           <label class="row" style="gap:5px;"><input id="motSkip" type="checkbox" /> 기존 스킵</label>
-          <label class="row" style="gap:5px;"><input id="motSkirt" type="checkbox" onchange="document.getElementById('skirtRow').style.display=this.checked?'flex':'none'; updateExtractSummary();" /> 스커트 변환</label>
-          <label class="row" style="gap:5px;"><input id="motTopless" type="checkbox" onchange="updateExtractSummary()" /> 상의 없음 (topless)</label>
-        </div>
-        <div id="skirtRow" class="field" style="display:none;margin-top:6px;">
-          <label>스커트 프롬프트</label>
-          <input id="motSkirtPrompt" value="teal pleated miniskirt, white waistband" oninput="updatePromptPreviews()" />
+          <span style="font-size:11px;color:var(--muted);">체형 · topless · 스커트는 2단계 파트 입력 자동 연동</span>
         </div>
       </details>
       <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
@@ -1068,6 +1130,7 @@ async function init() {
   stSel.value = st.styles.includes('medium') ? 'medium' : st.styles[0];
 
   fillColorSelect('motAccent', false, 'black');
+  fillColorSelect('motShorts', true, 'keep');
   fillColorSelect('motGlove', true, 'keep');
   fillColorSelect('motBoot', true, 'keep');
   fillColorSelect('motEye', true, 'blue');
@@ -1080,6 +1143,8 @@ async function init() {
 
   document.getElementById('projectDir').value = st.default_project_dir;
   if (st.comfy_dir) document.getElementById('comfyDir').value = st.comfy_dir;
+  syncPartTopState();
+  updatePromptPreviews();
   const savedStep = Number(localStorage.getItem('bb_step')) || 2;
   setStep((st.setup_missing && st.setup_missing.length) ? 1 : savedStep);
   await loadProject();
@@ -1254,16 +1319,146 @@ const LOWER_AND_HAND_KEYS = [
   'laces', 'shoelace', 'gloves', 'legs', 'thighs', 'ankles', 'feet',
   'fullbody', 'full body', 'standing',
 ];
+const HAIR_CHUNK_KEYS = [
+  'hair', 'bang', 'twin', 'pony', 'braid', 'bun', 'curl', 'wave', 'straight',
+  'drill', 'hime', 'ahoge', 'ribbon', 'scrunchie', 'side up', 'side-up',
+  'half up', 'half-up', 'pigtail', 'updo', 'blonde', 'brunette',
+];
+const BOTTOM_CHUNK_KEYS = [
+  'shorts', 'skirt', 'pants', 'trousers', 'jeans', 'leggings', 'tights',
+  'pantyhose', 'stockings', 'thighhighs', 'socks', 'kneehighs', 'trunks', 'spats', 'waistband',
+];
+const TOP_CHUNK_KEYS = [
+  'sports bra', 'bra', 'bandeau', 'sarashi', 'chest wrap', 'bikini top', 'tank top', 'shirt', 'vest', 'top',
+];
+const NO_BRA_KEYS = ['topless', 'nude', 'naked', 'no bra', 'bare chest'];
+const BODY_PROMPT_TAGS = { standard: '', slim: 'slim', slender: 'slender, thin' };
+
+function syncPartTopState() {
+  const topless = !!document.getElementById('partTopless')?.checked;
+  const topEl = document.getElementById('partTop');
+  if (!topEl) return;
+  topEl.disabled = topless;
+  topEl.style.opacity = topless ? '0.45' : '1';
+}
+
+function readCustomParts() {
+  const top = document.getElementById('partTop')?.value.trim() || '';
+  const topless = !!document.getElementById('partTopless')?.checked || NO_BRA_KEYS.some(k => top.toLowerCase().includes(k));
+  const body = document.getElementById('partBody')?.value || 'standard';
+  return {
+    hair: document.getElementById('partHair')?.value.trim() || '',
+    eyes: document.getElementById('partEyes')?.value.trim() || '',
+    top: topless && NO_BRA_KEYS.some(k => top.toLowerCase().includes(k)) ? '' : top,
+    topless,
+    body: Object.prototype.hasOwnProperty.call(BODY_PROMPT_TAGS, body) ? body : 'standard',
+    bottom: document.getElementById('partBottom')?.value.trim() || '',
+    gloves: document.getElementById('partGloves')?.value.trim() || '',
+    boots: document.getElementById('partBoots')?.value.trim() || '',
+    extra: document.getElementById('partExtra')?.value.trim() || '',
+  };
+}
+
+function readMotionFlags() {
+  const parts = readCustomParts();
+  const bot = (parts.bottom || '').trim();
+  const skirt = bot.toLowerCase().includes('skirt');
+  return {
+    body_type: parts.body || 'standard',
+    topless: !!parts.topless,
+    skirt,
+    skirt_prompt: skirt ? bot : '',
+  };
+}
+
+function joinCustomParts(parts, includeLower=true) {
+  const bodyTag = BODY_PROMPT_TAGS[parts.body] || '';
+  const seq = [parts.hair, parts.eyes, bodyTag, parts.topless ? 'topless' : parts.top];
+  if (includeLower) {
+    seq.push(parts.bottom, parts.gloves, parts.boots);
+    if (parts.extra) seq.push(parts.extra);
+  } else if (parts.extra) {
+    const cleanExtra = parts.extra.split(',').map(s => s.trim())
+      .filter(p => p && !LOWER_AND_HAND_KEYS.some(k => p.toLowerCase().includes(k))).join(', ');
+    if (cleanExtra) seq.push(cleanExtra);
+  }
+  return seq.map(s => (s || '').trim()).filter(Boolean).join(', ');
+}
+
+function writeCustomParts(parts) {
+  if (!parts) return;
+  document.getElementById('partHair').value = parts.hair || '';
+  document.getElementById('partEyes').value = parts.eyes || '';
+  document.getElementById('partTop').value = parts.top || '';
+  document.getElementById('partTopless').checked = !!parts.topless;
+  const bodyEl = document.getElementById('partBody');
+  if (bodyEl) bodyEl.value = Object.prototype.hasOwnProperty.call(BODY_PROMPT_TAGS, parts.body) ? parts.body : 'standard';
+  document.getElementById('partBottom').value = parts.bottom || '';
+  document.getElementById('partGloves').value = parts.gloves || '';
+  document.getElementById('partBoots').value = parts.boots || '';
+  document.getElementById('partExtra').value = parts.extra || '';
+  syncPartTopState();
+}
+
+function parsePromptToParts(text) {
+  const b = { hair: [], eyes: [], top: [], bottom: [], gloves: [], boots: [], extra: [] };
+  let topless = false;
+  let body = 'standard';
+  for (const raw of (text || '').split(',')) {
+    const c = raw.trim();
+    if (!c) continue;
+    const cl = c.toLowerCase();
+    if (cl === 'slender' || cl === 'thin' || cl === 'slim') {
+      if (cl === 'slender' || cl === 'thin') body = 'slender';
+      else if (body === 'standard') body = 'slim';
+      continue;
+    }
+    if (['slender', 'skinny', 'narrow waist', 'thin arms'].some(w => cl.includes(w))) body = 'slender';
+    else if (/\bslim\b/.test(cl) && body === 'standard') body = 'slim';
+    if (NO_BRA_KEYS.some(k => cl.includes(k))) {
+      topless = true;
+      if (NO_BRA_KEYS.includes(cl)) continue;
+    }
+    if (cl.includes('eyes') || /\beye\b/.test(cl)) b.eyes.push(c);
+    else if (cl.includes('glove') || cl.includes('cuff')) b.gloves.push(c);
+    else if (['boot', 'shoe', 'sneaker', 'heel', 'sandal', 'footwear'].some(w => cl.includes(w))) b.boots.push(c);
+    else if (BOTTOM_CHUNK_KEYS.some(w => cl.includes(w))) b.bottom.push(c);
+    else if (TOP_CHUNK_KEYS.some(w => cl.includes(w))) b.top.push(c);
+    else if (HAIR_CHUNK_KEYS.some(w => cl.includes(w))) b.hair.push(c);
+    else b.extra.push(c);
+  }
+  return {
+    hair: b.hair.join(', '),
+    eyes: b.eyes.join(', '),
+    top: b.top.join(', '),
+    topless,
+    body,
+    bottom: b.bottom.join(', '),
+    gloves: b.gloves.join(', '),
+    boots: b.boots.join(', '),
+    extra: b.extra.join(', '),
+  };
+}
+
+function pastePromptToParts() {
+  const raw = document.getElementById('illCustomPaste').value.trim();
+  if (!raw) return;
+  writeCustomParts(parsePromptToParts(raw));
+  state.promptDirty = true;
+  applyPartsToMotion(readCustomParts(), '한 줄 붙여넣기 분배');
+  updatePromptPreviews();
+}
 
 function buildDerivedPromptText(slot, tagOverride='') {
   const pre = (document.getElementById('illBasePre').value.trim() || 'bloomblow_illust, 1girl, female boxer');
   const suf = (document.getElementById('illBasePost').value.trim() || 'simple background, white background');
   const neg = document.getElementById('illNeg').value.trim();
-  const custom = document.getElementById('illCustom').value.trim();
+  const parts = readCustomParts();
+  const custom = joinCustomParts(parts, true);
   const slotObj = (state.project?.derived || []).find(d => d.slot === slot);
   const tag = tagOverride || slotObj?.prompt || '<표정 태그>';
   const custLow = custom.toLowerCase();
-  const noBra = ['topless', 'nude', 'naked', 'no bra', 'bare chest'].some(k => custLow.includes(k));
+  const noBra = parts.topless || NO_BRA_KEYS.some(k => custLow.includes(k));
   const addNipples = noBra && !custLow.includes('no nipple') && !custLow.includes('nippleless');
   const bareExtra = (addNipples && !custLow.includes('nipple')) ? ', nipples' : '';
   const bareNeg = noBra
@@ -1276,9 +1471,8 @@ function buildDerivedPromptText(slot, tagOverride='') {
       neg: `${neg}, looking at viewer, eye contact, cropped, out of frame${bareNeg}`,
     };
   }
-  const upperCustom = custom.split(',').map(s => s.trim())
-    .filter(p => p && !LOWER_AND_HAND_KEYS.some(k => p.toLowerCase().includes(k))).join(', ');
-  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, close-up portrait, upper body, head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead');
+  const upperCustom = joinCustomParts(parts, false);
+  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, (close-up portrait:1.2), head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead');
   let useNeg = `${neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.45), looking left, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi${bareNeg}`;
   if (slot === '07_hit' || slot === '08_joy') useNeg += ', open eyes, wide-eyed, pupils, iris';
   return {
@@ -1306,10 +1500,9 @@ function buildMotionPromptText(frameName='motion-01', hairOverride='') {
   const hpLow = hairRaw.toLowerCase();
   const colorNames = state.colors || Object.keys(COLOR_HEX);
   const matchOutfit = document.getElementById('motMatchOutfit').checked;
-  const skirt = document.getElementById('motSkirt').checked;
-  const topless = document.getElementById('motTopless')?.checked || false;
-  const skirtPrompt = document.getElementById('motSkirtPrompt').value.trim();
+  const { skirt, topless, skirt_prompt: skirtPrompt } = readMotionFlags();
   const acc = colorLabel(readColorValue('motAccent', 'motAccentHex'), colorNames) || (skirt ? firstColorInText(skirtPrompt, colorNames) : '') || 'teal';
+  const shortsCol = colorLabel(readColorValue('motShorts', 'motShortsHex'), colorNames) || acc;
   const gloveCol = colorLabel(readColorValue('motGlove', 'motGloveHex'), colorNames);
   const cuffCol = colorLabel(readColorValue('motCuff', 'motCuffHex'), colorNames);
   const bootCol = colorLabel(readColorValue('motBoot', 'motBootHex'), colorNames);
@@ -1318,7 +1511,7 @@ function buildMotionPromptText(frameName='motion-01', hairOverride='') {
   const topTxt = topless ? 'topless, bare chest, breasts, nipples, nsfw' : `${acc} sports bra`;
   const botTxt = skirt
     ? `${skirtPrompt}, pleated skirt, skirt hem`
-    : (matchOutfit ? `${acc} boxing shorts with white trim` : 'cyan shorts');
+    : (matchOutfit ? `${shortsCol} boxing shorts with white trim` : 'cyan shorts');
   const outfitTxt = `${topTxt}, ${botTxt}, ${bootTxt}, ${gloveTxt}`;
 
   let hairPos = hairRaw;
@@ -1355,6 +1548,12 @@ function updateFrameModalPromptPreview() {
 }
 
 function updatePromptPreviews() {
+  const sEl = document.getElementById('standingFullPromptPreview');
+  if (sEl) {
+    const basePre = [document.getElementById('illBasePre').value.trim(), document.getElementById('standPosePre').value.trim()].filter(Boolean).join(', ');
+    const suf = document.getElementById('illBasePost').value.trim() || 'simple background, white background';
+    sEl.textContent = [basePre, joinCustomParts(readCustomParts(), true), suf].filter(Boolean).join(', ');
+  }
   const eEl = document.getElementById('exprPromptPreview');
   if (eEl) {
     const r = buildDerivedPromptText('01_neutral', '<슬롯별 표정 태그>');
@@ -1371,17 +1570,18 @@ function updatePromptPreviews() {
 
 function updateExtractSummary(sourceNote='') {
   const st = document.getElementById('motStyle').value;
+  const { body_type: body, topless, skirt: skirtOn } = readMotionFlags();
   const hair = document.getElementById('motHair').value.trim();
   const acc = readColorValue('motAccent', 'motAccentHex') || 'black';
+  const shortsCol = readColorValue('motShorts', 'motShortsHex') || acc;
   const glove = readColorValue('motGlove', 'motGloveHex') || '원본';
   const boot = readColorValue('motBoot', 'motBootHex') || '원본';
   const eye = readColorValue('motEye', 'motEyeHex') || '원본';
   const cuff = readColorValue('motCuff', 'motCuffHex') || '원본';
-  const topless = document.getElementById('motTopless')?.checked;
   const refName = (document.getElementById('motRef').value.trim().split(/[/\\]/).pop()) || '미지정';
   document.getElementById('extractSummary').innerHTML =
     `<b>기준:</b> ${refName} ${sourceNote ? `<span style="color:var(--muted);font-size:11px;">(${sourceNote})</span>` : ''}<br/>` +
-    `<b>소체:</b> <code>${st}</code>${topless ? ' · <code>topless</code>' : ''} · <b>의상:</b> <code>${acc}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
+    `<b>소체:</b> <code>${st}</code>${body !== 'standard' ? ` · <code>${body}</code>` : ''}${topless ? ' · <code>topless</code>' : ''}${skirtOn ? ' · <code>skirt</code>' : ''} · <b>상의:</b> <code>${acc}</code> · <b>하의:</b> <code>${shortsCol}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
     `<b>헤어:</b> <span style="color:#cbd5e1;">${hair || '(없음)'}</span>`;
   updatePromptPreviews();
 }
@@ -1431,16 +1631,10 @@ function extractPartColor(cl, partRe, colorNames) {
   return firstColorInText(cl, colorNames);
 }
 
-async function applyPromptToMotion(cp, sourceNote='공통 프롬프트 공유') {
-  const chunks = cp.split(',').map(c => c.trim()).filter(Boolean);
-  const hairKeys = [
-    'hair', 'bang', 'twin', 'pony', 'braid', 'bun', 'curl', 'wave', 'straight',
-    'drill', 'hime', 'ahoge', 'ribbon', 'scrunchie', 'side up', 'side-up',
-    'half up', 'half-up', 'pigtail', 'updo', 'blonde', 'brunette',
-  ];
-  const hairChunks = chunks.filter(c => hairKeys.some(k => c.toLowerCase().includes(k)));
-  const hairPrompt = hairChunks.join(', ');
-  const st = inferStyleFromText(cp, hairPrompt);
+async function applyPartsToMotion(parts, sourceNote='파트 입력 자동 연동') {
+  const hairPrompt = (parts?.hair || '').trim();
+  const fullText = joinCustomParts(parts || {}, true);
+  const st = inferStyleFromText(fullText, hairPrompt);
   const stSel = document.getElementById('motStyle');
   if (state.styles.includes(st) && stSel.value !== st) {
     stSel.value = st;
@@ -1448,25 +1642,21 @@ async function applyPromptToMotion(cp, sourceNote='공통 프롬프트 공유') 
   }
   if (hairPrompt) document.getElementById('motHair').value = hairPrompt;
   const colorNames = state.colors || [];
-  let eyeHit = '', accHit = '', gloveHit = '', cuffHit = '', bootHit = '';
-  for (const c of chunks) {
-    const cl = c.toLowerCase();
-    if (cl.includes('eyes') && !eyeHit) eyeHit = extractPartColor(cl, 'eyes?\\b', colorNames);
-    if (/\b(?:sports\s+)?bra\b/.test(cl) || cl.includes('boxing shorts') || cl.includes('shorts') || cl.includes('skirt')) {
-      const h = firstColorInText(cl, colorNames);
-      if (h) accHit = h;
-    }
-    if (cl.includes('glove') && !gloveHit) gloveHit = extractPartColor(cl, '(?:boxing\\s+)?gloves?\\b', colorNames);
-    if (cl.includes('cuff') && !cuffHit) cuffHit = extractPartColor(cl, 'cuffs?\\b', colorNames);
-    if ((cl.includes('boot') || cl.includes('shoe')) && !bootHit) bootHit = extractPartColor(cl, '(?:boxing\\s+)?(?:boots?|shoes?)\\b', colorNames);
-  }
+  const topCol = firstColorInText((parts?.top || '').toLowerCase(), colorNames);
+  const botCol = firstColorInText((parts?.bottom || '').toLowerCase(), colorNames);
+  const accHit = topCol || botCol;
+  const glvL = (parts?.gloves || '').toLowerCase();
+  const gloveHit = glvL ? extractPartColor(glvL, '(?:boxing\\s+)?gloves?\\b', colorNames) : '';
+  const cuffHit = glvL.includes('cuff') ? extractPartColor(glvL, 'cuffs?\\b', colorNames) : '';
+  const bootHit = parts?.boots ? extractPartColor(parts.boots.toLowerCase(), '(?:boxing\\s+)?(?:boots?|shoes?)\\b', colorNames) : '';
+  const eyeHit = parts?.eyes ? extractPartColor(parts.eyes.toLowerCase(), 'eyes?\\b', colorNames) : '';
+
   if (accHit) applyExtractedColor('motAccent', 'motAccentHex', accHit, false);
+  applyExtractedColor('motShorts', 'motShortsHex', botCol, true);
   applyExtractedColor('motGlove', 'motGloveHex', gloveHit, true);
   applyExtractedColor('motBoot', 'motBootHex', bootHit, true);
   applyExtractedColor('motEye', 'motEyeHex', eyeHit, true);
   applyExtractedColor('motCuff', 'motCuffHex', cuffHit, true);
-  const cpLow = cp.toLowerCase();
-  document.getElementById('motTopless').checked = ['topless', 'nude', 'naked', 'no bra', 'bare chest'].some(k => cpLow.includes(k));
   updateExtractSummary(sourceNote);
 }
 
@@ -1475,10 +1665,10 @@ function onSharedPromptInput() {
   state.promptDirty = true;
   clearTimeout(_sharedPromptTimer);
   _sharedPromptTimer = setTimeout(() => {
-    const cp = document.getElementById('illCustom').value.trim();
-    if (cp) applyPromptToMotion(cp, '1번 공통 프롬프트 공유');
+    const parts = readCustomParts();
+    applyPartsToMotion(parts, '2단계 파트 입력 공유');
     updatePromptPreviews();
-  }, 180);
+  }, 160);
 }
 
 async function extractFromRef(pathArg='', syncShared=false) {
@@ -1493,16 +1683,18 @@ async function extractFromRef(pathArg='', syncShared=false) {
     }
     if (res.hair_prompt) document.getElementById('motHair').value = res.hair_prompt;
     applyExtractedColor('motAccent', 'motAccentHex', res.accent_color, false);
+    applyExtractedColor('motShorts', 'motShortsHex', res.shorts_color, true);
     applyExtractedColor('motGlove', 'motGloveHex', res.glove_color, true);
     applyExtractedColor('motBoot', 'motBootHex', res.boot_color, true);
     applyExtractedColor('motEye', 'motEyeHex', res.eye_color, true);
     applyExtractedColor('motCuff', 'motCuffHex', res.cuff_color, true);
-    document.getElementById('motTopless').checked = !!res.topless;
-    if (res.custom_prompt && (syncShared || !state.promptDirty)) {
-      document.getElementById('illCustom').value = res.custom_prompt;
+    const loadedParts = res.custom_parts || (res.custom_prompt ? parsePromptToParts(res.custom_prompt) : null);
+    if (loadedParts && (syncShared || !state.promptDirty)) {
+      writeCustomParts(loadedParts);
+      updatePromptPreviews();
       state.promptDirty = false;
     } else if (res.source !== 'prompt+image' && state.promptDirty) {
-      await applyPromptToMotion(document.getElementById('illCustom').value.trim(), '이미지 색상 + 1번 프롬프트');
+      await applyPartsToMotion(readCustomParts(), '이미지 색상 + 2단계 파트');
       return;
     }
     updateExtractSummary(res.source === 'prompt+image' ? '프롬프트+이미지 추출' : '이미지 픽셀 추출');
@@ -1710,16 +1902,19 @@ function openStandingModal(item) {
 function illustPayload(overrides={}) {
   const basePre = [document.getElementById('illBasePre').value.trim(), document.getElementById('standPosePre').value.trim()]
     .filter(Boolean).join(', ');
+  const parts = readCustomParts();
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
     base_prefix: basePre,
-    custom_prompt: document.getElementById('illCustom').value,
+    custom_parts: parts,
+    custom_prompt: joinCustomParts(parts, true),
+    body_type: parts.body || 'standard',
     base_suffix: document.getElementById('illBasePost').value,
     negative: document.getElementById('illNeg').value,
     seed: Number(overrides.seed ?? document.getElementById('illSeed').value),
     steps: Number(document.getElementById('illSteps').value),
     cfg: Number(document.getElementById('illCfg').value),
-    lora_strength: Number(document.getElementById('illLora').value),
+    lora_strength: Number(overrides.lora_strength ?? document.getElementById('standLora')?.value ?? document.getElementById('illLora').value),
     filename: overrides.filename ?? document.getElementById('illFile').value.trim(),
   };
 }
@@ -1905,13 +2100,12 @@ function motionPayload(framesList, overrides={}) {
     ip_weight: Number(overrides.ip_weight ?? document.getElementById('motIp').value),
     match_outfit: document.getElementById('motMatchOutfit').checked,
     accent_color: readColorValue('motAccent', 'motAccentHex'),
+    shorts_color: readColorValue('motShorts', 'motShortsHex'),
     glove_color: readColorValue('motGlove', 'motGloveHex'),
     boot_color: readColorValue('motBoot', 'motBootHex'),
     eye_color: readColorValue('motEye', 'motEyeHex'),
     cuff_color: readColorValue('motCuff', 'motCuffHex'),
-    skirt: document.getElementById('motSkirt').checked,
-    topless: document.getElementById('motTopless')?.checked || false,
-    skirt_prompt: document.getElementById('motSkirtPrompt').value.trim(),
+    ...readMotionFlags(),
     seed: Number(overrides.seed ?? document.getElementById('motSeed').value),
     denoise: Number(overrides.denoise ?? document.getElementById('motDenoise').value),
     canny_strength: Number(document.getElementById('motCanny').value),
@@ -1938,11 +2132,14 @@ async function runIllust() {
 }
 
 function derivedPayload(slotsList, overrides={}) {
+  const parts = readCustomParts();
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
     ref_image: (document.getElementById('standRef').value || document.getElementById('motRef').value).trim(),
     base_prefix: document.getElementById('illBasePre').value.trim(),
-    custom_prompt: document.getElementById('illCustom').value.trim(),
+    custom_parts: parts,
+    custom_prompt: joinCustomParts(parts, true),
+    body_type: parts.body || 'standard',
     base_suffix: document.getElementById('illBasePost').value.trim(),
     negative: document.getElementById('illNeg').value.trim(),
     expr_pose_prefix: document.getElementById('exprPosePre')?.value.trim() || '',
@@ -2040,12 +2237,14 @@ function buildAiScopePayload(scope) {
     return { project_dir: pdir, target: 'expr', slots, isExpr: true };
   }
   const frames = resolveAiTargetFrames(scope);
+  const { skirt, topless, body_type } = readMotionFlags();
   return {
     project_dir: pdir,
     target: 'motion',
     style: document.getElementById('motStyle').value,
-    skirt: document.getElementById('motSkirt').checked,
-    topless: document.getElementById('motTopless')?.checked || false,
+    skirt,
+    topless,
+    body_type,
     frames,
     isExpr: false,
   };

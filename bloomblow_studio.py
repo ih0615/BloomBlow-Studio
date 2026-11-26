@@ -872,12 +872,14 @@ def _run_motion_job(params: dict):
             hair_prompt=params.get("hair_prompt", "silver hair, wavy hair, side-swept bangs"),
             skirt=bool(params.get("skirt", False)),
             topless=bool(params.get("topless", False)),
+            body_type=params.get("body_type", "standard"),
             skirt_prompt=params.get("skirt_prompt", "teal pleated miniskirt, white waistband"),
             match_outfit=bool(params.get("match_outfit", True)),
             eye_color=params.get("eye_color", ""),
             cuff_color=params.get("cuff_color", ""),
             glove_color=params.get("glove_color", ""),
             boot_color=params.get("boot_color", ""),
+            shorts_color=params.get("shorts_color", ""),
             accent_color=params.get("accent_color", ""),
             ref_image=params.get("ref_image", "").strip(),
             ip_weight=float(params.get("ip_weight", 0.45)),
@@ -893,6 +895,7 @@ def _run_motion_job(params: dict):
         cuff_rgb = gmf.parse_color(args.cuff_color)
         glove_rgb = gmf.parse_color(args.glove_color)
         boot_rgb = gmf.parse_color(args.boot_color)
+        shorts_rgb = gmf.parse_color(args.shorts_color)
 
         work_prefix = f"bbstudio_{style}"
         ref_fn = ""
@@ -933,6 +936,8 @@ def _run_motion_job(params: dict):
                 glove_rgb=glove_rgb,
                 boot_rgb=boot_rgb,
                 topless=args.topless,
+                body_type=args.body_type,
+                shorts_rgb=shorts_rgb,
             )
             gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
             gmf.composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)
@@ -1020,6 +1025,7 @@ def _run_ai_clean_job(params: dict):
         style = params.get("style", "medium")
         skirt = bool(params.get("skirt", False))
         topless = bool(params.get("topless", False))
+        body_type = params.get("body_type", "standard")
         req_frames = params.get("frames") or ["all"]
         found_map = gmf.iter_motion_frame_files(out_dir)
         if req_frames == ["all"]:
@@ -1045,7 +1051,7 @@ def _run_ai_clean_job(params: dict):
             _log(f"[{idx}/{len(frames)}] CPU AI 배경 정리 중: {fr}")
             gmf.ai_clean_frame_file(
                 out_png, prev_png, mdl, style=style, frame=fr,
-                skirt=skirt, backup_path=bak_png, topless=topless,
+                skirt=skirt, backup_path=bak_png, topless=topless, body_type=body_type,
             )
             with _LOCK:
                 _JOB["progress"] = idx

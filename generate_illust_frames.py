@@ -43,6 +43,128 @@ _LOWER_AND_HAND_KEYS = (
     "fullbody", "full body", "standing",
 )
 
+CUSTOM_PART_KEYS = ("hair", "eyes", "top", "bottom", "gloves", "boots", "extra")
+BODY_PROMPT_TAGS = {
+    "standard": "",
+    "slim": "slim",
+    "slender": "slender, thin",
+}
+
+
+def normalize_body_type(val: str | None = "standard") -> str:
+    b = str(val or "standard").strip().lower()
+    return b if b in BODY_PROMPT_TAGS else "standard"
+
+
+_HAIR_CHUNK_KEYS = (
+    "hair", "bang", "twin", "pony", "braid", "bun", "curl", "wave", "straight",
+    "drill", "hime", "ahoge", "ribbon", "scrunchie", "side up", "side-up",
+    "half up", "half-up", "pigtail", "updo", "blonde", "brunette",
+)
+_BOTTOM_CHUNK_KEYS = (
+    "shorts", "skirt", "pants", "trousers", "jeans", "leggings", "tights",
+    "pantyhose", "stockings", "thighhighs", "socks", "kneehighs", "trunks", "spats", "waistband",
+)
+_TOP_CHUNK_KEYS = (
+    "sports bra", "bra", "bandeau", "sarashi", "chest wrap", "bikini top", "tank top", "shirt", "vest", "top",
+)
+
+
+def parse_custom_parts(custom_prompt: str = "", raw_parts: dict | None = None) -> dict:
+    """Normalize structured character parts or split a legacy flat prompt into named parts."""
+    if isinstance(raw_parts, dict) and (any(str(raw_parts.get(k) or "").strip() for k in CUSTOM_PART_KEYS) or "topless" in raw_parts or "body" in raw_parts):
+        out = {k: str(raw_parts.get(k) or "").strip() for k in CUSTOM_PART_KEYS}
+        out["topless"] = bool(raw_parts.get("topless", False)) or gmf.detect_topless(out["top"])
+        if out["topless"] and gmf.detect_topless(out["top"]):
+            out["top"] = ""
+        out["body"] = normalize_body_type(raw_parts.get("body"))
+        return out
+
+    buckets: dict[str, list[str]] = {k: [] for k in CUSTOM_PART_KEYS}
+    topless = False
+    body = "standard"
+    for raw in (custom_prompt or "").split(","):
+        c = raw.strip()
+        if not c:
+            continue
+        cl = c.lower()
+        if cl in ("slender", "thin", "slim"):
+            if cl in ("slender", "thin"):
+                body = "slender"
+            elif body == "standard":
+                body = "slim"
+            continue
+        if any(w in cl for w in ("slender", "skinny", "narrow waist", "thin arms")):
+            body = "slender"
+        elif re.search(r"\bslim\b", cl) and body == "standard":
+            body = "slim"
+        if gmf.detect_topless(cl):
+            topless = True
+            if cl in gmf.NO_BRA_KEYS or cl == "bare chest":
+                continue
+        if "eyes" in cl or re.search(r"\beye\b", cl):
+            buckets["eyes"].append(c)
+        elif "glove" in cl or "cuff" in cl:
+            buckets["gloves"].append(c)
+        elif any(w in cl for w in ("boot", "shoe", "sneaker", "heel", "sandal", "footwear")):
+            buckets["boots"].append(c)
+        elif any(w in cl for w in _BOTTOM_CHUNK_KEYS):
+            buckets["bottom"].append(c)
+        elif any(w in cl for w in _TOP_CHUNK_KEYS):
+            buckets["top"].append(c)
+        elif any(k in cl for k in _HAIR_CHUNK_KEYS):
+            buckets["hair"].append(c)
+        else:
+            buckets["extra"].append(c)
+    out = {k: ", ".join(v) for k, v in buckets.items()}
+    out["topless"] = topless
+    out["body"] = body
+    return out
+
+
+def _emph_color_part(text: str, main_w: float, trim_w: float) -> str:
+    """Apply CLIP attention weights to colored clothing/gear parts so adjacent parts do not bleed colors."""
+    t = (text or "").strip()
+    if not t or not gmf.first_color_name(t):
+        return t
+    if " with " in t.lower():
+        main_p, rest_p = re.split(r"\bwith\b", t, maxsplit=1, flags=re.IGNORECASE)
+        return f"({main_p.strip()}:{main_w:.2f}), ({rest_p.strip()}:{trim_w:.2f})"
+    if "," in t and any(w in t.lower() for w in ("waistband", "trim", "laces")):
+        head_p, tail_p = t.split(",", 1)
+        return f"({head_p.strip()}:{main_w:.2f}), ({tail_p.strip()}:{trim_w:.2f})"
+    return f"({t}:{main_w:.2f})"
+
+
+def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: bool = False) -> str:
+    """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
+    body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
+    seq = [parts.get("hair", ""), parts.get("eyes", ""), body_tag]
+    if parts.get("topless"):
+        seq.append("topless")
+    elif parts.get("top"):
+        top = parts.get("top", "")
+        seq.append(_emph_color_part(top, 1.30, 1.10) if emphasize_parts else top)
+    if include_lower:
+        bot = parts.get("bottom", "")
+        glv = parts.get("gloves", "")
+        bts = parts.get("boots", "")
+        if emphasize_parts:
+            bot = _emph_color_part(bot, 1.25, 1.10)
+            glv = _emph_color_part(glv, 1.35, 1.20)
+            bts = _emph_color_part(bts, 1.25, 1.15)
+        seq.extend([bot, glv, bts])
+        if parts.get("extra"):
+            seq.append(parts.get("extra", ""))
+    elif parts.get("extra"):
+        filtered = ", ".join(
+            p.strip() for p in parts["extra"].split(",")
+            if p.strip() and not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS)
+        )
+        if filtered:
+            seq.append(filtered)
+    return ", ".join(s.strip() for s in seq if s and s.strip())
+
 SEED_MOTION_IDS = (
     "idle", "step", "back", "sway", "ducking", "guard_low", "guard_high",
     "jab", "straight", "body", "hook", "right_upper", "hit_small",
@@ -82,6 +204,20 @@ SEED_DEFAULT_COLORS = {
     "5": "#D85F45", "6": "#F4E8D1", "7": "#F4E8D1", "8": "#D85F45",
     "9": "#D85F45", "10": "#F4E8D1", "11": "#3F9FA8", "12": None,
 }
+
+
+def _head_facing_delta(rgb: np.ndarray, fg_mask: np.ndarray | None = None) -> float:
+    """Return normalized `(skin_cx - hair_cx) / w` in the upper head band; positive means facing right."""
+    h, w = rgb.shape[:2]
+    y0, y1 = int(h * 0.12), max(int(h * 0.12) + 1, int(h * 0.48))
+    top_rgb = rgb[y0:y1]
+    fg = fg_mask[y0:y1] if fg_mask is not None else np.any(top_rgb < 245, axis=-1)
+    r, g, b = top_rgb[:, :, 0].astype(np.int16), top_rgb[:, :, 1].astype(np.int16), top_rgb[:, :, 2].astype(np.int16)
+    skin = fg & (r >= 185) & ((r - g) >= 4) & ((r - g) <= 40) & ((g - b) >= 2) & ((g - b) <= 36) & ((r - b) <= 68)
+    hair = fg & (~skin)
+    if not np.any(skin) or not np.any(hair):
+        return 0.0
+    return float(np.where(skin)[1].mean() - np.where(hair)[1].mean()) / max(1, w)
 
 
 def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True) -> Image.Image:
@@ -168,19 +304,30 @@ def assemble_expressions_sheet(derived_dir: str) -> str | None:
 
 
 def _detect_face_box(rgb_np: np.ndarray) -> tuple[int, int, int, int] | None:
-    """Locate upper-portrait skin bounding box (x0, y0, x1, y1) for 3/4-safe face masking."""
+    """Locate upper-portrait core face skin bounding box (x0, y0, x1, y1), excluding blonde/pink hair."""
     h, w = rgb_np.shape[:2]
     rn, gn, bn = rgb_np[:, :, 0].astype(np.int16), rgb_np[:, :, 1].astype(np.int16), rgb_np[:, :, 2].astype(np.int16)
-    skin = (rn >= 170) & (rn > gn) & (gn >= bn - 5) & ((rn - bn) >= 6) & ((rn - bn) <= 95)
-    y_lo, y_hi = int(h * 0.16), int(h * 0.58)
+    skin = (rn >= 190) & ((rn - gn) >= 4) & ((rn - gn) <= 40) & ((gn - bn) >= 2) & ((gn - bn) <= 36) & ((rn - bn) <= 68)
+    y_lo, y_hi = int(h * 0.20), int(h * 0.54)
+    n_c, _, stats, centroids = cv2.connectedComponentsWithStats(skin[y_lo:y_hi, :].astype(np.uint8))
+    best_box = None
+    best_area = 0
+    for ci in range(1, n_c):
+        area = int(stats[ci, cv2.CC_STAT_AREA])
+        if area > best_area and 0.15 * w <= centroids[ci][0] <= 0.85 * w:
+            best_area = area
+            bx, by, bw, bh = int(stats[ci, 0]), int(stats[ci, 1]), int(stats[ci, 2]), int(stats[ci, 3])
+            best_box = (bx, y_lo + by, bx + bw, y_lo + by + bh)
+    if best_box and best_area >= 300:
+        return best_box
     sy, sx = np.where(skin[y_lo:y_hi, :])
     if len(sx) < 200:
         return None
     return (
-        int(np.percentile(sx, 5)),
-        y_lo + int(np.percentile(sy, 5)),
-        int(np.percentile(sx, 95)),
-        y_lo + int(np.percentile(sy, 95)),
+        int(np.percentile(sx, 10)),
+        y_lo + int(np.percentile(sy, 10)),
+        int(np.percentile(sx, 90)),
+        y_lo + int(np.percentile(sy, 90)),
     )
 
 
@@ -219,8 +366,9 @@ def cutout_expr_clean(
     mx = np.maximum(np.maximum(r, g), b)
     lum = rgb.mean(axis=-1)
 
-    # Never treat warm peach/skin highlights (r - b > 8) as studio white
+    # Never treat warm peach/skin highlights (r - b > 8) as studio white unless BiRefNet marks it low-fg cream background
     is_neutral_white = (mn >= 216) & ((mx - mn) <= 14) & ((r - b) <= 8)
+    is_cream_bg = (mn >= 216) & ((mx - mn) <= 28) & ((r - b) <= 24)
     is_cool_bg = (mn >= 172) & (lum >= 188) & (b >= r - 2) & ((b - r) <= 52)
     is_studio_white = is_neutral_white | is_cool_bg
 
@@ -241,9 +389,9 @@ def cutout_expr_clean(
             if anchor_alpha.shape[:2] != (h, w)
             else anchor_alpha.astype(np.float32).copy()
         )
-        # Trim outer-edge neutral white clouds if 02..08 shifted jaw/hair slightly inside the inherited 01_neutral alpha
+        # Trim outer-edge neutral/cream background clouds if 02..08 shifted jaw/hair slightly inside the inherited 01_neutral alpha
         edge_air = cv2.dilate((alpha < 0.25).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
-        alpha[edge_air & is_neutral_white & (fmask == 0)] = 0.0
+        alpha[edge_air & (is_neutral_white | is_cream_bg) & (fmask == 0)] = 0.0
     else:
         is_biref = "birefnet" in os.path.basename(model_path).lower()
         isnet_path = os.path.join(os.path.dirname(model_path), "isnet-anime.onnx")
@@ -261,12 +409,13 @@ def cutout_expr_clean(
             else:
                 return cutout_solid_bg(im, cut_bottom=False)
 
-        # Never erase dark outlines, dark skin shadows, or colored hair/clothes
-        alpha = np.where(is_studio_white, np.clip((prob_full - 0.15) / 0.70, 0.0, 1.0), 1.0).astype(np.float32)
+        # Never erase dark outlines, dark skin shadows, or colored hair/clothes; allow low-fg pale cream backgrounds through
+        is_light_bg = is_studio_white | (is_cream_bg & (prob_full < 0.35))
+        alpha = np.where(is_light_bg, np.clip((prob_full - 0.15) / 0.70, 0.0, 1.0), 1.0).astype(np.float32)
         isnet_prob = prob_full
         if is_biref and isnet_path:
-            # Restrict isnet-anime intersection to near-neutral studio white so cool-shaded white tops and silver hair stay intact.
-            pure_white = (mn >= 226) & ((mx - mn) <= 22) & ((r - b) <= 8)
+            # Restrict isnet-anime intersection to near-neutral/cream studio bg so cool-shaded white tops and silver hair stay intact.
+            pure_white = (mn >= 220) & ((mx - mn) <= 26) & ((r - b) <= 22)
             isnet_prob = gmf.predict_fg_prob(rgb_im, isnet_path, std_norm=False, use_sigmoid=False)
             alpha = np.where(
                 pure_white & (isnet_prob < 0.25),
@@ -277,7 +426,7 @@ def cutout_expr_clean(
             alpha = np.minimum(alpha, prior_alpha.astype(np.float32) / 255.0)
 
         # Flood-fill upper/exterior studio background without overriding BiRefNet-confident cool white tops or cropped lower skin
-        work = ((is_studio_white & (fmask == 0) & (prob_full < 0.78)) | (alpha < 0.08)).astype(np.uint8)
+        work = (((is_studio_white | is_cream_bg) & ((fmask == 0) | (prob_full < 0.35)) & (prob_full < 0.78)) | (alpha < 0.08)).astype(np.uint8)
         ff = np.zeros((h + 2, w + 2), np.uint8)
         side_lim = int(h * 0.48)
         seeds = [(x, 0) for x in range(0, w, 2)] + [(0, y) for y in range(0, side_lim, 2)] + [(w - 1, y) for y in range(0, side_lim, 2)]
@@ -316,11 +465,14 @@ def cutout_expr_clean(
             if skin_frac <= 0.03 and dark_frac >= 0.22 and mean_c[2] >= mean_c[0] - 1:
                 alpha[m] = 0.0
 
-    # Always keep the detected face region 100% opaque so expressions never punch holes in cheeks/eyes
-    alpha[fmask > 0] = 1.0
+    # Keep detected face skin/features opaque without ever painting exterior studio-white/cream background back to alpha=1
+    if anchor_alpha is None:
+        alpha[(fmask > 0) & (work != 2) & ((~(is_studio_white | is_cream_bg)) | (prob_full >= 0.45))] = 1.0
+    else:
+        alpha[(fmask > 0) & (~(is_neutral_white | is_cream_bg))] = 1.0
 
     out = np.dstack([rgb.astype(np.float32), alpha * 255.0])
-    semi = (alpha > 0.03) & (alpha < 0.96) & is_studio_white
+    semi = (alpha > 0.03) & (alpha < 0.96) & (is_studio_white | is_cream_bg)
     if np.any(semi):
         a = alpha[semi, None]
         out[semi, :3] = np.clip((out[semi, :3] - (1.0 - a) * 255.0) / np.maximum(a, 0.08), 0.0, 255.0)
@@ -448,15 +600,35 @@ def run_standing(
     seed = int(params.get("seed", 42))
     steps = int(params.get("steps", 26))
     cfg = float(params.get("cfg", 6.5))
-    lora_str = float(params.get("lora_strength", 0.85))
+    lora_str = float(params.get("lora_strength", 1.05))
+    parts_obj = parse_custom_parts(params.get("custom_prompt", ""), params.get("custom_parts"))
+    body_type = normalize_body_type(params.get("body_type") or parts_obj.get("body"))
+    parts_obj["body"] = body_type
+    custom_str = join_custom_parts(parts_obj, include_lower=True) or params.get("custom_prompt", "").strip()
+    stand_body_str = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom_str
+    cust_low = custom_str.lower()
+    no_bra = bool(parts_obj.get("topless")) or gmf.detect_topless(custom_str)
+    add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
+    stand_topless = "(topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
+    bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
     parts = [
         params.get("base_prefix", "").strip(),
-        params.get("custom_prompt", "").strip(),
+        stand_topless,
+        stand_body_str + bare_extra if stand_body_str else "",
         params.get("base_suffix", "").strip(),
     ]
     pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
-    neg = params.get("negative", "").strip()
+    neg = ", ".join(filter(None, [
+        params.get("negative", "").strip(),
+        "punching, throwing punch, extended arm, lunging, crouching, hunched",
+    ]))
+    if no_bra:
+        neg = ", ".join(filter(None, [
+            neg,
+            "(sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)",
+            "nippleless, censored, barbie doll anatomy" if add_nipples else "",
+        ]))
     out_name = params.get("filename", "").strip() or f"standing_seed{seed}.png"
     if not out_name.lower().endswith(".png"):
         out_name += ".png"
@@ -474,13 +646,16 @@ def run_standing(
         return None
     shutil.copy2(src, dst)
     with open(dst + ".json", "w", encoding="utf-8") as mf:
-        json.dump({"custom_prompt": params.get("custom_prompt", "").strip(), "seed": seed}, mf, ensure_ascii=False, indent=2)
+        json.dump(
+            {"custom_prompt": custom_str, "custom_parts": parts_obj, "body_type": body_type, "seed": seed},
+            mf, ensure_ascii=False, indent=2,
+        )
     if log:
         log(f"일러스트 완료: {dst}")
     return dst
 
 
-def _prep_fighting_pose_canny(has_skirt: bool = False, no_bra: bool = False) -> str:
+def _prep_fighting_pose_canny(has_skirt: bool = False, no_bra: bool = False, body_type: str = "standard") -> str:
     """Build a hair-free boxing-guard Canny guide from the-seed idle-1 so fighting_pose keeps crisp stance without overriding hairstyle or bare-chest outfits."""
     idle_p = os.path.join(gmf.SEED_ROOT, "medium", "seed-medium-idle-1.png")
     mat_p = os.path.join(gmf.SEED_ROOT, "medium", "seed-medium-idle-1-material.png")
@@ -489,6 +664,9 @@ def _prep_fighting_pose_canny(has_skirt: bool = False, no_bra: bool = False) -> 
     with Image.open(idle_p) as im_i, Image.open(mat_p) as im_m:
         rgba = np.asarray(im_i.convert("RGBA"))
         mat = np.asarray(im_m.convert("RGB"))
+    slim_px = gmf.resolve_slim_px(body_type)
+    if slim_px > 0:
+        rgba, mat = gmf.apply_slender_body(rgba, mat, slim_px)
     gray = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2GRAY)
     alpha = rgba[:, :, 3] > 20
     keep_cols = [
@@ -549,23 +727,37 @@ def run_derived(
 
     # Crop head & upper chest via foreground bbox so waist/shorts never pull into expression portraits
     face_ref_fn = "bbstudio_derived_face_ref.png"
+    expr_face_ref_fn = face_ref_fn
     with Image.open(ref_image) as im_r:
         cut_r = cutout_solid_bg(im_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
         bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, im_r.width, im_r.height)
-        im_r.crop((
+        crop_box = (
             max(0, bx0 - 24),
             max(0, by0 - 20),
             min(im_r.width, bx1 + 24),
-            min(im_r.height, by0 + int((by1 - by0) * 0.32)),
-        )).save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
+            min(im_r.height, by0 + int((by1 - by0) * 0.24)),
+        )
+        im_r.crop(crop_box).save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
+        face_cut = cut_r.crop(crop_box)
+        if _head_facing_delta(np.asarray(face_cut.convert("RGB")), np.asarray(face_cut.getchannel("A")) > 25) < -0.01:
+            # Mirror left-facing standing crop for 01_neutral only so IP-Adapter aligns naturally to facing right
+            expr_face_ref_fn = "bbstudio_derived_face_ref_r.png"
+            im_r.crop(crop_box).transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(os.path.join(gmf.COMFY_INPUT, expr_face_ref_fn))
 
+    raw_parts = params.get("custom_parts")
     custom = params.get("custom_prompt", "").strip()
-    if not custom and os.path.isfile(ref_image + ".json"):
+    if not raw_parts and not custom and os.path.isfile(ref_image + ".json"):
         try:
             with open(ref_image + ".json", "r", encoding="utf-8") as rjf:
-                custom = (json.load(rjf).get("custom_prompt") or "").strip()
+                rj = json.load(rjf)
+                raw_parts = rj.get("custom_parts")
+                custom = (rj.get("custom_prompt") or "").strip()
         except Exception:
             pass
+    parts_obj = parse_custom_parts(custom, raw_parts)
+    body_type = normalize_body_type(params.get("body_type") or parts_obj.get("body"))
+    parts_obj["body"] = body_type
+    custom = join_custom_parts(parts_obj, include_lower=True) or custom
     suffix = params.get("base_suffix", "simple background, white background").strip()
     neg = params.get("negative", "").strip()
     seed_base = int(params.get("seed", 1000))
@@ -621,11 +813,12 @@ def run_derived(
         fbox = _detect_face_box(np.asarray(bg))
         if fbox:
             fx0, fy0, fx1, fy1 = fbox
-            cx, cy = (fx0 + fx1) // 2, (fy0 + fy1) // 2
-            rx = max(int(ew * 0.22), int((fx1 - fx0) * 0.65))
-            ry = max(int(eh * 0.19), int((fy1 - fy0) * 0.65))
+            cx = (fx0 + fx1) // 2
+            cy = fy0 + int((fy1 - fy0) * 0.56)
+            rx = min(int(ew * 0.21), max(int(ew * 0.16), int((fx1 - fx0) * 0.52)))
+            ry = min(int(eh * 0.16), max(int(eh * 0.13), int((fy1 - fy0) * 0.52)))
         else:
-            cx, cy, rx, ry = int(ew * 0.50), int(eh * 0.42), int(ew * 0.24), int(eh * 0.20)
+            cx, cy, rx, ry = int(ew * 0.50), int(eh * 0.42), int(ew * 0.20), int(eh * 0.15)
         fmask = np.zeros((eh, ew), dtype=np.uint8)
         cv2.ellipse(fmask, (cx, cy), (rx, ry), 0, 0, 360, 255, -1)
         edges[fmask > 20] = 0
@@ -668,24 +861,26 @@ def run_derived(
             ", nippleless, censored, barbie doll anatomy" if add_nipples else ""
         )
         if kind == "fighting":
-            pos = f"{common_pre}, full body, {tag}, {custom}{bare_extra}, {suffix}"
+            fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
+            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
+            pos = f"{common_pre}, full body, {tag}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
             use_neg = f"{neg}, looking at viewer, eye contact, cropped, out of frame"
             if no_bra:
-                use_neg += bare_neg_tags
+                use_neg += (
+                    ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
+                    + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
+                )
             use_ref = ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            use_end = 0.80
+            use_end = 0.68 if no_bra else 0.80
             use_wt, use_face_ref, use_face_ip = "style transfer", face_ref_fn, round(min(0.24, ip_weight * 0.38), 2)
-            canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra)
+            canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
             use_canny_str, use_canny_end = (0.28, 0.34) if no_bra else (0.36, 0.42)
         else:
-            upper_custom = ", ".join(
-                part.strip() for part in custom.split(",")
-                if part.strip() and not any(w in part.lower() for w in _LOWER_AND_HAND_KEYS)
-            )
+            upper_custom = join_custom_parts(parts_obj, include_lower=False)
             expr_pose = (
                 params.get("expr_pose_prefix")
-                or "solo, close-up portrait, upper body, head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead"
+                or "solo, (close-up portrait:1.2), head and shoulders, bust shot, (facing right:1.45), three-quarter view, looking ahead"
             ).strip()
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
             use_neg = (
@@ -704,7 +899,7 @@ def run_derived(
                 init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, 0.88
                 use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.30), 0.55
             else:
-                # Natural anime close-up portrait framing via style-transfer IP without rigid torso Canny lines
+                # Classic anime 3/4 bust portrait framing; only fallback-mirror if output turns left
                 use_ref, use_wt, use_end = face_ref_fn, "style transfer", 0.58
 
         slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
@@ -726,9 +921,32 @@ def run_derived(
             with Image.open(src) as im_e:
                 anc_a = None if sid == "01_neutral" else neutral_alpha
                 cleaned_im = cutout_expr_clean(im_e, expr_model, anchor_alpha=anc_a)
-                cleaned_im.save(dst, "PNG")
-                if sid == "01_neutral":
-                    neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
+            if sid == "01_neutral" and "facing right" in expr_pose.lower():
+                d0 = _head_facing_delta(np.asarray(cleaned_im.convert("RGB")), np.asarray(cleaned_im.getchannel("A")) > 128)
+                if d0 < 0.0:
+                    if log:
+                        log(f"[01_neutral] 좌측 시선 감지({d0:+.3f}) → 우측 시선 재시도 (seed={slot_seed + 31})...")
+                    src2 = exec_illust_comfy(
+                        pos, use_neg, slot_seed + 31, steps, cfg, use_lora, comfy_dir,
+                        ref_fn=expr_face_ref_fn, ip_weight=use_ip, ip_end=0.45, ip_weight_type=use_wt,
+                        face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
+                        init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
+                        canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
+                        prefix=f"BloomBlowAutoTmp/{sid}_r", is_cancelled=is_cancelled,
+                    )
+                    if src2:
+                        with Image.open(src2) as im_e2:
+                            cleaned2 = cutout_expr_clean(im_e2, expr_model, anchor_alpha=None)
+                        d1 = _head_facing_delta(np.asarray(cleaned2.convert("RGB")), np.asarray(cleaned2.getchannel("A")) > 128)
+                        if d1 >= 0.0:
+                            cleaned_im = cleaned2
+                        else:
+                            cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                    else:
+                        cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            cleaned_im.save(dst, "PNG")
+            if sid == "01_neutral":
+                neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
         else:
             shutil.copy2(src, dst)
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
@@ -737,11 +955,11 @@ def run_derived(
         last_out = dst
         if sid == "fighting_pose":
             with open(dst + ".json", "w", encoding="utf-8") as mf:
-                json.dump({"custom_prompt": custom, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
+                json.dump({"custom_prompt": custom, "custom_parts": parts_obj, "body_type": body_type, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
             cand_p = os.path.join(fight_dir, f"fighting_pose_seed{slot_seed}.png")
             shutil.copy2(src, cand_p)
             with open(cand_p + ".json", "w", encoding="utf-8") as mf:
-                json.dump({"custom_prompt": custom, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
+                json.dump({"custom_prompt": custom, "custom_parts": parts_obj, "body_type": body_type, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
             last_out = cand_p
         if sid == "01_neutral":
             _prep_neutral_anchor()
@@ -903,42 +1121,46 @@ def extract_from_ref(ref_path: str) -> dict:
     cuff_color = ""
     glove_color = ""
     boot_color = ""
+    shorts_color = ""
     source = "image"
 
     cp = ""
+    raw_parts = None
+    body_type = "standard"
     meta_path = ref_path + ".json"
     if os.path.isfile(meta_path):
         with open(meta_path, encoding="utf-8") as mf:
             meta = json.load(mf)
         cp = meta.get("custom_prompt", "")
+        raw_parts = meta.get("custom_parts")
+        body_type = normalize_body_type(meta.get("body_type") or (raw_parts.get("body") if isinstance(raw_parts, dict) else ""))
     if not cp and png_cp:
         cp = png_cp
 
-    if cp:
+    parts_obj = None
+    if cp or raw_parts:
         source = "prompt+image"
-        chunks = [c.strip() for c in cp.split(",") if c.strip()]
-        hair_keys = (
-            "hair", "bang", "twin", "pony", "braid", "bun", "curl", "wave", "straight",
-            "drill", "hime", "ahoge", "ribbon", "scrunchie", "side up", "side-up",
-            "half up", "half-up", "pigtail", "updo", "blonde", "brunette",
-        )
-        hair_chunks = [c for c in chunks if any(k in c.lower() for k in hair_keys)]
-        hair_prompt = ", ".join(hair_chunks)
+        parts_obj = parse_custom_parts(cp, raw_parts)
+        if body_type == "standard" and parts_obj.get("body") != "standard":
+            body_type = parts_obj["body"]
+        parts_obj["body"] = body_type
+        cp = join_custom_parts(parts_obj, include_lower=True) or cp
+        hair_prompt = parts_obj["hair"]
         style = infer_style_from_text(cp, hair_prompt)
-        for c in chunks:
-            cl = c.lower()
-            if "eyes" in cl and not eye_color:
-                eye_color = _extract_part_color(cl, r"eyes?\b")
-            if re.search(r"\b(?:sports\s+)?bra\b", cl) or "boxing shorts" in cl or "shorts" in cl or "skirt" in cl:
-                cname = gmf.first_color_name(cl)
-                if cname:
-                    accent_color = cname
-            if "glove" in cl and not glove_color:
-                glove_color = _extract_part_color(cl, r"(?:boxing\s+)?gloves?\b")
-            if "cuff" in cl and not cuff_color:
-                cuff_color = _extract_part_color(cl, r"cuffs?\b")
-            if ("boot" in cl or "shoe" in cl) and not boot_color:
-                boot_color = _extract_part_color(cl, r"(?:boxing\s+)?(?:boots?|shoes?)\b")
+        if parts_obj["eyes"]:
+            eye_color = _extract_part_color(parts_obj["eyes"].lower(), r"eyes?\b")
+        top_bot_col = gmf.first_color_name((parts_obj["top"] or "").lower()) or gmf.first_color_name((parts_obj["bottom"] or "").lower())
+        if top_bot_col:
+            accent_color = top_bot_col
+        if parts_obj["bottom"]:
+            shorts_color = _extract_part_color(parts_obj["bottom"].lower(), r"(?:shorts|skirt|pants|trousers|jeans|leggings|trunks|bottom)\b")
+        if parts_obj["gloves"]:
+            glv_l = parts_obj["gloves"].lower()
+            glove_color = _extract_part_color(glv_l, r"(?:boxing\s+)?gloves?\b")
+            if "cuff" in glv_l:
+                cuff_color = _extract_part_color(glv_l, r"cuffs?\b")
+        if parts_obj["boots"]:
+            boot_color = _extract_part_color(parts_obj["boots"].lower(), r"(?:boxing\s+)?(?:boots?|shoes?)\b")
 
     if hair_prompt and not gmf.first_color_name(hair_prompt, gmf.EXTRA_HAIR_COLORS):
         hword = _describe_hair_hex(hair_hex)
@@ -950,15 +1172,20 @@ def extract_from_ref(ref_path: str) -> dict:
 
     return {
         "style": style,
+        "body_type": body_type,
         "hair_prompt": hair_prompt,
         "hair_hex": hair_hex,
         "accent_color": accent_color,
+        "shorts_color": shorts_color,
         "eye_color": eye_color,
         "glove_color": glove_color,
         "cuff_color": cuff_color,
         "boot_color": boot_color,
-        "topless": gmf.detect_topless(cp),
+        "skirt": "skirt" in ((parts_obj.get("bottom") if parts_obj else cp) or "").lower(),
+        "skirt_prompt": (parts_obj.get("bottom") or "").strip() if (parts_obj and "skirt" in (parts_obj.get("bottom") or "").lower()) else "",
+        "topless": parts_obj["topless"] if parts_obj else gmf.detect_topless(cp),
         "custom_prompt": cp,
+        "custom_parts": parts_obj,
         "source": source,
     }
 
