@@ -1,5 +1,6 @@
 # Local machine config & runtime
 studio_config.json
+studio_project.json
 python_embeded/
 _python_embed.zip
 __pycache__/

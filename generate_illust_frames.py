@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import time
+import urllib.error
 import urllib.request
 import uuid
 import zipfile
@@ -714,6 +715,7 @@ def run_derived(
     set_current=None,
     set_last_output=None,
     is_cancelled=None,
+    recover_comfy=None,
 ) -> str | None:
     """Generate fighting-pose candidate(s) and/or 8 anchored bust expression portraits + sheet."""
     dirs = project_illust_dirs(base_dir)
@@ -905,8 +907,17 @@ def run_derived(
         slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
         if log:
             log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중: {label} (seed={slot_seed})")
-        src = exec_illust_comfy(
-            pos, use_neg, slot_seed, steps, cfg, use_lora, comfy_dir,
+
+        def _exec_slot(**kw):
+            try:
+                return exec_illust_comfy(**kw)
+            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+                if recover_comfy and recover_comfy(exc):
+                    return exec_illust_comfy(**kw)
+                raise
+
+        src = _exec_slot(
+            pos=pos, neg=use_neg, seed=slot_seed, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
             ref_fn=use_ref, ip_weight=use_ip, ip_end=use_end, ip_weight_type=use_wt,
             face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
             init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
@@ -926,8 +937,8 @@ def run_derived(
                 if d0 < 0.0:
                     if log:
                         log(f"[01_neutral] 좌측 시선 감지({d0:+.3f}) → 우측 시선 재시도 (seed={slot_seed + 31})...")
-                    src2 = exec_illust_comfy(
-                        pos, use_neg, slot_seed + 31, steps, cfg, use_lora, comfy_dir,
+                    src2 = _exec_slot(
+                        pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
                         ref_fn=expr_face_ref_fn, ip_weight=use_ip, ip_end=0.45, ip_weight_type=use_wt,
                         face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
                         init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
@@ -1410,3 +1421,140 @@ def build_bbpack(
     if log:
         log(f".bbpack 생성 완료 ({mb:.1f} MB): {out_bbpack}")
     return out_bbpack
+
+
+def import_bbpack(bbpack_bytes: bytes, base_dir: str, motions_dir: str, log=None) -> dict:
+    """Extract a BBPACK/1 archive into project folders and return studio project_state fields."""
+    os.makedirs(base_dir, exist_ok=True)
+    dirs = project_illust_dirs(base_dir)
+    for d in (dirs["standing"], dirs["fighting"], dirs["expressions"]):
+        os.makedirs(d, exist_ok=True)
+
+    with zipfile.ZipFile(io.BytesIO(bbpack_bytes), "r") as zf:
+        names = set(zf.namelist())
+        assert "manifest.json" in names and "boxer.json" in names, "올바른 BBPACK/1 파일이 아닙니다 (manifest/boxer.json 누락)."
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        assert manifest.get("format") == "BBPACK/1", f"지원하지 않는 포맷입니다: {manifest.get('format')}"
+        boxer = json.loads(zf.read("boxer.json").decode("utf-8"))
+
+        img_map = (manifest.get("content") or {}).get("images") or {}
+        stand_arc = img_map.get("standing") or "images/standing.png"
+        standing_path = ""
+        if stand_arc in names:
+            standing_path = os.path.join(dirs["standing"], "standing_bbpack.png")
+            with open(standing_path, "wb") as f:
+                f.write(zf.read(stand_arc))
+
+        fight_arc = img_map.get("fightingPose") or "images/fighting_pose.png"
+        fighting_path = ""
+        if fight_arc in names:
+            fighting_path = os.path.join(dirs["fighting"], "fighting_pose.png")
+            with open(fighting_path, "wb") as f:
+                f.write(zf.read(fight_arc))
+
+        sheet_arc = img_map.get("expressionSheet") or "images/expressions_sheet.png"
+        expr_count = 0
+        if sheet_arc in names:
+            sheet_bytes = zf.read(sheet_arc)
+            with open(os.path.join(dirs["expressions"], "expressions_sheet.png"), "wb") as f:
+                f.write(sheet_bytes)
+            shutil.rmtree(os.path.join(dirs["expressions"], "_before_ai"), ignore_errors=True)
+            expr_slots = [s for s in DERIVED_SLOTS if s[2] == "expr"]
+            with Image.open(io.BytesIO(sheet_bytes)) as sh_im:
+                sh_rgba = sh_im.convert("RGBA")
+                cw, ch = sh_rgba.width // 4, sh_rgba.height // 2
+                for i, (sid, _, _, _) in enumerate(expr_slots):
+                    cx, cy = (i % 4) * cw, (i // 4) * ch
+                    cell = sh_rgba.crop((cx, cy, cx + cw, cy + ch))
+                    if cell.getchannel("A").getbbox():
+                        cell.save(os.path.join(dirs["expressions"], f"{sid}.png"), "PNG")
+                        expr_count += 1
+
+        look = boxer.get("look") or {}
+        style = (look.get("hairId") or "medium").strip() or "medium"
+        motion_count = 0
+        mset_arc = (manifest.get("content") or {}).get("motionSet") or "motions/_pack.json"
+        if mset_arc in names:
+            os.makedirs(motions_dir, exist_ok=True)
+            prev_dir = os.path.join(motions_dir, "_dark_preview")
+            os.makedirs(prev_dir, exist_ok=True)
+            shutil.rmtree(os.path.join(motions_dir, "_before_ai"), ignore_errors=True)
+            mdef = json.loads(zf.read(mset_arc).decode("utf-8"))
+            canvas_sz = int(mdef.get("canvasSize") or 1254)
+            style_dir = os.path.join(gmf.SEED_ROOT, style)
+            valid_map = {}
+            if os.path.isdir(style_dir):
+                for fr in gmf.list_all_frames(style):
+                    mot_k, ord_k = fr.rsplit("-", 1)
+                    if ord_k.isdigit():
+                        valid_map[(mot_k, int(ord_k))] = fr
+            mbase = os.path.dirname(mset_arc)
+            for mot, minfo in (mdef.get("motions") or {}).items():
+                sheet_rel = minfo.get("sheet") or f"{mot}.png"
+                sheet_p = f"{mbase}/{sheet_rel}".lstrip("/") if mbase else sheet_rel
+                if sheet_p not in names:
+                    continue
+                with Image.open(io.BytesIO(zf.read(sheet_p))) as ms_im:
+                    ms_rgba = ms_im.convert("RGBA")
+                    for fm in minfo.get("frames") or []:
+                        ord_i = int(fm.get("order") or 0)
+                        if valid_map:
+                            if (mot, ord_i) not in valid_map:
+                                continue
+                            fr_name = valid_map[(mot, ord_i)]
+                        else:
+                            fr_name = f"{mot}-{ord_i}"
+                        c, tr = fm["cell"], fm["trim"]
+                        patch = ms_rgba.crop((c["x"], c["y"], c["x"] + c["width"], c["y"] + c["height"]))
+                        full = Image.new("RGBA", (canvas_sz, canvas_sz), (0, 0, 0, 0))
+                        full.paste(patch, (int(tr["x"]), int(tr["y"])))
+                        out_p = gmf.motion_frame_path(motions_dir, fr_name, create_dir=True)
+                        full.save(out_p, "PNG")
+                        gmf.write_dark_preview(out_p, os.path.join(prev_dir, f"{fr_name}_dark.png"))
+                        motion_count += 1
+            if os.path.isdir(prev_dir) and any(fn.endswith("_dark.png") for fn in os.listdir(prev_dir)):
+                gmf.export_motion_gifs(prev_dir, motions_dir)
+
+    ident = boxer.get("identity") or {}
+    tal = boxer.get("talent") or {}
+    cstyle = tal.get("combatStyle") or {}
+    garden = boxer.get("garden") or {}
+    prov = boxer.get("provenance") or {}
+    project_state = {
+        "motStyle": style,
+        "motAccent": (look.get("themeColor") or "").strip(),
+        "standRef": standing_path,
+        "motRef": fighting_path or standing_path,
+        "bbFamily": ident.get("familyName") or "",
+        "bbGiven": ident.get("givenName") or "",
+        "bbNameOrder": ident.get("nameOrder") or "family-first",
+        "bbAge": int(ident.get("age") or 22),
+        "bbCountry": ident.get("countryId") or "JP",
+        "bbClass": tal.get("classification") or "控えめ努力型",
+        "bbArch": tal.get("archetypeId") or "balance",
+        "bbGrowth": tal.get("growthCurveType") or "STANDARD",
+        "bbRange": cstyle.get("range") or "ミドル",
+        "bbOffense": cstyle.get("offense") or "ボクサー",
+        "bbDefense": cstyle.get("defense") or "フットワーク",
+        "bbMotif": ident.get("motif") or "",
+        "bbCatch": ident.get("catch") or "",
+        "bbProfile": ident.get("profile") or "",
+        "bbSns": ident.get("snsHandle") or "",
+        "bbHashJp": ident.get("hashtagNameJp") or "",
+        "bbHashEn": ident.get("hashtagNameEn") or "",
+        "bbGardenRole": garden.get("role") or "BOTH",
+        "bbGardenPlace": garden.get("initialPlacement") or "domestic_unranked",
+        "bbGardenBand": garden.get("rankBand") or "MIDDLE",
+        "bbCreator": prov.get("creator") or "bloomblow-studio",
+        "bbNote": prov.get("note") or "",
+        "bbRights": bool(prov.get("rightsConfirmed", True)),
+    }
+    if log:
+        log(f".bbpack 불러오기 완료: 표정 {expr_count}종, 모션 {motion_count}프레임")
+    return {
+        "ok": True,
+        "title": manifest.get("title") or "",
+        "expr_count": expr_count,
+        "motion_count": motion_count,
+        "project_state": project_state,
+    }

@@ -701,6 +701,26 @@ def _start_comfy() -> dict:
     return {"ok": True, "started_pid": _COMFY_PROC.pid}
 
 
+def _ensure_comfy_recovery(exc: BaseException | None = None) -> bool:
+    """Attempt one ComfyUI restart+wait when a mid-batch connection failure occurs."""
+    if _CANCEL.is_set() or _comfy_alive(force=True):
+        return False
+    if not os.path.isfile(os.path.join(COMFY_DIR, "main.py")):
+        return False
+    _log(f"ComfyUI 응답 끊김 감지({exc}) — 자동 재시작 후 이어서 재시도합니다...")
+    _terminate_comfy()
+    _invalidate_status_caches()
+    _start_comfy()
+    for _ in range(45):
+        if _CANCEL.is_set():
+            return False
+        if _comfy_alive(force=True):
+            _log("ComfyUI 자동 복구 완료 — 중단된 프레임을 재시도합니다.")
+            return True
+        time.sleep(2.0)
+    return False
+
+
 def _is_safe_path(p: str) -> bool:
     try:
         rp = os.path.realpath(p)
@@ -828,6 +848,7 @@ def _run_derived_job(params: dict):
             set_current=lambda v: _set_job("current_frame", v),
             set_last_output=lambda v: _set_job("last_output", v),
             is_cancelled=_CANCEL.is_set,
+            recover_comfy=_ensure_comfy_recovery,
         )
     except Exception as exc:
         with _LOCK:
@@ -939,7 +960,13 @@ def _run_motion_job(params: dict):
                 body_type=args.body_type,
                 shorts_rgb=shorts_rgb,
             )
-            gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
+            try:
+                gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
+            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+                if _ensure_comfy_recovery(exc):
+                    gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
+                else:
+                    raise
             gmf.composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)
             bak_p = os.path.join(out_dir, "_before_ai", f"{fr}.png")
             if os.path.isfile(bak_p):
@@ -1193,6 +1220,57 @@ def _delete_project_png(body: dict) -> dict:
     return {"ok": True, "deleted": rp_target}
 
 
+def _project_state_path(base_dir: str) -> str:
+    return os.path.join(base_dir, "studio_project.json")
+
+
+def _read_project_state(base_dir: str) -> dict | None:
+    p = _project_state_path(base_dir)
+    if os.path.isfile(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+    return None
+
+
+def _write_project_state(base_dir: str, state_data: dict):
+    os.makedirs(base_dir, exist_ok=True)
+    with open(_project_state_path(base_dir), "w", encoding="utf-8") as f:
+        json.dump(state_data, f, ensure_ascii=False, indent=2)
+
+
+def _save_edited_png(img_path: str, png_bytes: bytes, project_dir: str, kind: str) -> dict:
+    assert img_path and _is_safe_path(img_path), "허용되지 않은 이미지 경로"
+    assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n"), "올바른 PNG 데이터가 아닙니다."
+    base_dir, motions_dir = _resolve_motions_dir(project_dir or os.path.dirname(img_path))
+    assert _is_safe_path(base_dir), "허용되지 않은 프로젝트 경로"
+
+    parent_dir = os.path.dirname(img_path)
+    stem = os.path.splitext(os.path.basename(img_path))[0]
+    bak_dir = os.path.join(motions_dir if kind == "frame" else parent_dir, "_before_ai")
+    os.makedirs(bak_dir, exist_ok=True)
+    bak_png = os.path.join(bak_dir, f"{stem}.png")
+    if os.path.isfile(img_path) and not os.path.isfile(bak_png):
+        shutil.copy2(img_path, bak_png)
+
+    with open(img_path, "wb") as f:
+        f.write(png_bytes)
+
+    if kind == "expr":
+        gi.assemble_expressions_sheet(parent_dir)
+    elif kind == "frame":
+        prev_dir = os.path.join(motions_dir, "_dark_preview")
+        os.makedirs(prev_dir, exist_ok=True)
+        prev_png = os.path.join(prev_dir, f"{stem}_dark.png")
+        gmf.write_dark_preview(img_path, prev_png)
+        if any(fn.endswith("_dark.png") for fn in os.listdir(prev_dir)):
+            gmf.export_motion_gifs(prev_dir, motions_dir)
+    return {"ok": True, "path": img_path, "backup_path": bak_png if os.path.isfile(bak_png) else ""}
+
+
 def _scan_project(project_dir: str, style: str) -> dict:
     assert _is_safe_path(project_dir), "허용되지 않은 경로"
     base_dir, motions_dir = _resolve_motions_dir(project_dir)
@@ -1215,10 +1293,12 @@ def _scan_project(project_dir: str, style: str) -> dict:
                         illusts.append({"name": fn, "path": p, "mtime": os.path.getmtime(p)})
 
     all_frames = gmf.list_all_frames(style) if os.path.isdir(os.path.join(gmf.SEED_ROOT, style)) else []
+    bak_dir = os.path.join(motions_dir, "_before_ai")
     frames = []
     for fr in all_frames:
         out_p = gmf.motion_frame_path(motions_dir, fr)
         prev_p = os.path.join(prev_dir, f"{fr}_dark.png")
+        bak_p = os.path.join(bak_dir, f"{fr}.png")
         motion = fr.rsplit("-", 1)[0] if "-" in fr else fr
         frames.append({
             "frame": fr,
@@ -1226,7 +1306,8 @@ def _scan_project(project_dir: str, style: str) -> dict:
             "exists": os.path.exists(out_p),
             "out_path": out_p,
             "preview_path": prev_p if os.path.exists(prev_p) else "",
-            "mtime": os.path.getmtime(prev_p) if os.path.exists(prev_p) else 0,
+            "backup_path": bak_p if os.path.isfile(bak_p) else "",
+            "mtime": os.path.getmtime(prev_p) if os.path.exists(prev_p) else (os.path.getmtime(out_p) if os.path.exists(out_p) else 0),
         })
 
     gifs = []
@@ -1240,6 +1321,11 @@ def _scan_project(project_dir: str, style: str) -> dict:
     derived = []
     for sid, label, kind, tag in gi.DERIVED_SLOTS:
         p = gi.find_derived_file(base_dir, sid)
+        bak_ep = ""
+        if kind == "expr":
+            cand_b = os.path.join(os.path.dirname(p), "_before_ai", f"{sid}.png")
+            if os.path.isfile(cand_b):
+                bak_ep = cand_b
         derived.append({
             "slot": sid,
             "label": label,
@@ -1247,6 +1333,7 @@ def _scan_project(project_dir: str, style: str) -> dict:
             "prompt": tag,
             "exists": os.path.exists(p),
             "path": p if os.path.exists(p) else "",
+            "backup_path": bak_ep,
             "mtime": os.path.getmtime(p) if os.path.exists(p) else 0,
         })
     sheet_p = gi.find_derived_file(base_dir, "expressions_sheet", "expressions_sheet.png")
@@ -1266,7 +1353,6 @@ def _scan_project(project_dir: str, style: str) -> dict:
         if os.path.isfile(fp):
             fighting_poses.append({"name": "fighting_pose.png", "path": fp, "mtime": os.path.getmtime(fp)})
 
-    bak_dir = os.path.join(motions_dir, "_before_ai")
     ai_backup_frames = (
         sorted(fn[:-4] for fn in os.listdir(bak_dir) if fn.lower().endswith(".png"))
         if os.path.isdir(bak_dir)
@@ -1293,6 +1379,7 @@ def _scan_project(project_dir: str, style: str) -> dict:
         "gifs": gifs,
         "ai_backup_frames": ai_backup_frames,
         "ai_backup_exprs": ai_backup_exprs,
+        "project_state": _read_project_state(base_dir),
     }
 
 
@@ -1436,8 +1523,45 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         self.send_error(404)
 
+    def _read_raw_body(self, max_bytes: int = 256 * 1024 * 1024) -> bytes:
+        ln = int(self.headers.get("Content-Length", "0"))
+        assert 0 < ln <= max_bytes, f"허용되지 않은 업로드 크기: {ln}"
+        return self.rfile.read(ln)
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if parsed.path == "/api/image/save":
+            try:
+                raw_png = self._read_raw_body(64 * 1024 * 1024)
+                img_path = qs.get("path", [""])[0]
+                kind = qs.get("kind", [""])[0]
+                pdir = qs.get("project_dir", [DEFAULT_PROJECT_DIR])[0]
+                _allow_local_project_dir(pdir, self.client_address[0])
+                self._send_json(_save_edited_png(img_path, raw_png, pdir, kind))
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
+        if parsed.path == "/api/bbpack/import":
+            with _LOCK:
+                if _JOB["running"]:
+                    self._send_json({"error": "작업 진행 중에는 .bbpack을 불러올 수 없습니다."}, 409)
+                    return
+            try:
+                raw_zip = self._read_raw_body(256 * 1024 * 1024)
+                pdir = (qs.get("project_dir", [DEFAULT_PROJECT_DIR])[0] or "").strip() or DEFAULT_PROJECT_DIR
+                _allow_local_project_dir(pdir, self.client_address[0])
+                assert _is_safe_path(pdir), "허용되지 않은 프로젝트 경로"
+                base_dir, motions_dir = _resolve_motions_dir(pdir)
+                res = gi.import_bbpack(raw_zip, base_dir, motions_dir, log=_log)
+                _write_project_state(base_dir, res["project_state"])
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
         try:
             body = self._read_json()
         except Exception as exc:
@@ -1547,6 +1671,20 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json(_delete_project_png(body))
             except RuntimeError as exc:
                 self._send_json({"error": str(exc)}, 409)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
+        if parsed.path == "/api/project/state":
+            try:
+                pdir = (body.get("project_dir") or DEFAULT_PROJECT_DIR).strip()
+                _allow_local_project_dir(pdir, self.client_address[0])
+                assert _is_safe_path(pdir), "허용되지 않은 프로젝트 경로"
+                base_dir, _ = _resolve_motions_dir(pdir)
+                st_data = body.get("state")
+                assert isinstance(st_data, dict), "잘못된 project_state"
+                _write_project_state(base_dir, st_data)
+                self._send_json({"ok": True})
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 400)
             return

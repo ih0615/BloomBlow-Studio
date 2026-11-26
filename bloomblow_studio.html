@@ -17,6 +17,26 @@
     --danger: #ef4444;
     --warn: #f59e0b;
     --sprite-bg: #1a1c24;
+    --sprite-bg-img: none;
+    --sprite-bg-pos: 0 0;
+    --sprite-bg-size: auto;
+  }
+  body.bg-checker {
+    --sprite-bg: #323848;
+    --sprite-bg-img: linear-gradient(45deg, #252936 25%, transparent 25%),
+      linear-gradient(-45deg, #252936 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #252936 75%),
+      linear-gradient(-45deg, transparent 75%, #252936 75%);
+    --sprite-bg-pos: 0 0, 0 8px, 8px -8px, -8px 0;
+    --sprite-bg-size: 16px 16px;
+  }
+  body.bg-light { --sprite-bg: #e5e7eb; }
+  body.bg-magenta { --sprite-bg: #ff00ff; }
+  .sprite-bg-box {
+    background-color: var(--sprite-bg) !important;
+    background-image: var(--sprite-bg-img) !important;
+    background-position: var(--sprite-bg-pos) !important;
+    background-size: var(--sprite-bg-size) !important;
   }
   * { box-sizing: border-box; }
   body {
@@ -167,7 +187,9 @@
   .sprite-card:hover { border-color: var(--accent); }
   .sprite-card.missing { opacity: .45; }
   .sprite-card img {
-    width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: var(--sprite-bg); border-radius: 5px;
+    width: 100%; aspect-ratio: 1 / 1; object-fit: contain; border-radius: 5px;
+    background-color: var(--sprite-bg); background-image: var(--sprite-bg-img);
+    background-position: var(--sprite-bg-pos); background-size: var(--sprite-bg-size);
   }
   .sprite-meta { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
 
@@ -179,8 +201,30 @@
   .modal-body { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; margin-top: 10px; }
   @media (max-width: 780px) { .modal-body { grid-template-columns: 1fr; } }
   .modal-img {
-    width: 100%; aspect-ratio: 1 / 1; object-fit: contain; background: var(--sprite-bg);
+    width: 100%; aspect-ratio: 1 / 1; object-fit: contain;
+    background-color: var(--sprite-bg); background-image: var(--sprite-bg-img);
+    background-position: var(--sprite-bg-pos); background-size: var(--sprite-bg-size);
     border-radius: 8px; border: 1px solid var(--border);
+  }
+  #alphaEditorModal { max-width: 1180px; width: 95vw; }
+  #aeCanvasWrap {
+    height: 66vh; position: relative; overflow: hidden; border: 1px solid var(--border);
+    border-radius: 8px; touch-action: none; user-select: none; cursor: crosshair;
+  }
+  #aeCanvasWrap.panning { cursor: grab; }
+  #aeCanvasWrap.panning:active { cursor: grabbing; }
+  #aeViewCanvas { width: 100%; height: 100%; display: block; }
+  #ingameModal { max-width: 1060px; width: 95vw; }
+  .ig-stage {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+    border-radius: 10px; border: 1px solid var(--border);
+    background: radial-gradient(circle at 50% 25%, #23304c 0%, #101420 75%);
+  }
+  .ig-dialogue {
+    position: absolute; left: 18px; right: 18px; bottom: 14px;
+    background: rgba(12, 16, 26, .88); border: 1px solid rgba(56, 189, 248, .5);
+    border-radius: 10px; padding: 11px 14px; display: flex; gap: 12px; align-items: flex-end;
+    backdrop-filter: blur(4px);
   }
   .color-row { display: flex; gap: 5px; align-items: center; }
   .color-row select { flex: 1; }
@@ -196,6 +240,12 @@
     <span id="setupPill" class="pill" style="cursor:pointer;" onclick="setStep(1)">모델/노드 확인 중...</span>
   </div>
   <div class="row">
+    <select id="spriteBgSelect" title="표정 · 모션 투명 배경 (누끼 검수용)" onchange="setSpriteBg(this.value)" style="padding:3px 7px;font-size:11px;">
+      <option value="dark">배경: 어두움</option>
+      <option value="checker">배경: 체커보드</option>
+      <option value="light">배경: 밝음</option>
+      <option value="magenta">배경: 마젠타</option>
+    </select>
     <span id="hdrProjPill" class="pill" style="cursor:pointer;" onclick="setStep(1)" title="클릭 시 1. 셋팅에서 작업 폴더 변경">작업: -</span>
     <button onclick="window.open('/guide', '_blank')">❓ 설명서</button>
   </div>
@@ -450,6 +500,14 @@
             <label>저장 파일명 (비우면 standing_seed&lt;시드&gt;.png)</label>
             <input id="illFile" placeholder="standing_seed42.png (자동)" />
           </div>
+          <div class="field" style="width:66px;">
+            <label>생성 수</label>
+            <select id="illBatchCount" title="연속 시드 생성 (장수)">
+              <option value="1" selected>1장</option>
+              <option value="2">2장</option>
+              <option value="4">4장</option>
+            </select>
+          </div>
           <div class="field" style="align-self:end;">
             <button id="btnRunIllust" class="primary" onclick="runIllust()">▶ 생성</button>
           </div>
@@ -566,7 +624,7 @@
       </div>
       <details id="sheetPreviewWrap" open style="display:none;background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 9px;">
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">4×2 완성 시트 (1536×1024 RGBA) 보기</summary>
-        <img id="sheetPreviewImg" style="width:100%;margin-top:8px;background:var(--sprite-bg);border:1px solid var(--border);border-radius:6px;" />
+        <img id="sheetPreviewImg" class="sprite-bg-box" style="width:100%;margin-top:8px;border:1px solid var(--border);border-radius:6px;" />
       </details>
       <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">표정 기본 구도 · 프롬프트 보기 (우측 시선 · 상반신 고정 — 필요 시 펼쳐 수정)</summary>
@@ -607,9 +665,11 @@
       </div>
       <div class="row">
         <button id="btnRunMotion" class="run2" onclick="runMotionAll()" style="flex:1;">▶ 모션 69프레임 일괄 생성</button>
+        <button id="btnResumeMotion" class="primary" onclick="runMotionResume()" style="display:none;" title="아직 없는 프레임만 이어서 생성">▶ 미완료 이어 생성</button>
         <button onclick="refreshGifs()">🎞 GIF 24종 갱신</button>
         <button id="btnAiCleanAll" onclick="runAiClean('filtered')" title="남는 CPU(ONNX)로 배경 할로·닫힌 구멍만 선택 정리">✨ AI 배경 정리 (CPU)</button>
         <button id="btnAiRevertAll" onclick="runAiRevert('filtered')" style="display:none;" title="AI 배경 정리 직전 원본으로 복구">↩ <span id="aiRevertLabel">전체 AI 원복</span> (<span id="aiBackupCount">0</span>)</button>
+        <button onclick="openIngameModal('motion')" title="링 배경 위 모션·인게임 미리보기">🎮 인게임</button>
         <button id="btnClearMotion" onclick="clearProjectStage('motion_all')" style="color:#fca5a5;border-color:#7f1d1d;" title="생성된 모션 프레임·미리보기·GIF·AI 백업을 모두 삭제">🗑 모션 전체 제거</button>
       </div>
       <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
@@ -722,7 +782,12 @@
     <div class="panel">
       <div class="panel-title">
         <span>6. 캐릭터 팩 (.bbpack) 내보내기</span>
-        <span class="tag">BBPACK/1 · 1086×1448 · 1536×1024 · 24모션 아틀라스</span>
+        <div class="row" style="gap:6px;">
+          <input type="file" id="bbImportFile" accept=".bbpack,.zip" style="display:none;" onchange="importBbpackFile(this)" />
+          <button onclick="document.getElementById('bbImportFile').click()" style="padding:3px 9px;font-size:11px;" title="기존 .bbpack 파일을 현재 작업 폴더로 불러와 수정 후 재내보내기">📥 기존 .bbpack 불러오기</button>
+          <button onclick="openIngameModal('story')" style="padding:3px 9px;font-size:11px;" title="대사창 · 링 모션 인게임 미리보기">🎮 인게임 미리보기</button>
+          <span class="tag">BBPACK/1 · 1086×1448 · 1536×1024 · 24모션 아틀라스</span>
+        </div>
       </div>
       <div id="bbChecklist" style="background:#141720;border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:12px;line-height:1.6;">
         준비 상태 확인 중...
@@ -963,6 +1028,7 @@
       <div id="exprModalAiRow" class="row" style="display:none;">
         <button id="btnAiCleanDerOne" onclick="runAiClean('expr_one')" style="flex:1;">✨ 이 표정 AI 배경 정리 (CPU)</button>
         <button id="btnAiRevertDerOne" onclick="runAiRevert('expr_one')" style="display:none;">↩ AI 원복</button>
+        <button id="btnEditDerAlpha" onclick="openAlphaEditorFromModal('expr')" style="display:none;" title="확대/축소 알파 지우개 · 복구 브러시">🖌 알파 지우개</button>
       </div>
       <div id="derModalProgWrap" style="display:none;flex-direction:column;gap:5px;">
         <span id="derModalStatus" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
@@ -1004,12 +1070,103 @@
       <div class="row">
         <button id="btnAiCleanOne" onclick="runAiClean('one')" style="flex:1;">✨ 이 프레임 AI 배경 정리 (CPU)</button>
         <button id="btnAiRevertOne" onclick="runAiRevert('one')" style="display:none;">↩ AI 원복</button>
+        <button id="btnEditFrameAlpha" onclick="openAlphaEditorFromModal('frame')" style="display:none;" title="확대/축소 알파 지우개 · 복구 브러시">🖌 알파 지우개</button>
       </div>
       <div id="frameModalProgWrap" style="display:none;flex-direction:column;gap:5px;">
         <span id="frameModalStatus" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
         <div class="prog-track"><div id="frameModalProg" class="prog-fill active" style="width:100%;"></div></div>
       </div>
       <span id="modalNote" style="color:var(--muted);font-size:11px;">완료 시 원본 PNG·어두운 프리뷰·해당 모션 GIF가 자동으로 함께 갱신됩니다.</span>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="alphaEditorModal">
+  <div class="panel-title">
+    <span id="aeTitle">알파 지우개 · 리터치</span>
+    <div class="row" style="gap:6px;">
+      <span id="aeStatus" style="font-size:11px;color:var(--muted);"></span>
+      <button onclick="closeAlphaEditor()">닫기</button>
+    </div>
+  </div>
+  <div class="row" style="justify-content:space-between;margin:8px 0;background:#141720;border:1px solid var(--border);border-radius:8px;padding:7px 10px;">
+    <div class="row" style="gap:6px;">
+      <button id="aeToolErase" class="primary" onclick="setAeTool('erase')">🧹 지우개</button>
+      <button id="aeToolRestore" onclick="setAeTool('restore')" title="원본(_before_ai 또는 편집 전) 픽셀 복구">🩹 복구</button>
+      <button id="aeToolPan" onclick="setAeTool('pan')" title="스페이스바+드래그 또는 우/중클릭으로도 이동 가능">✋ 이동</button>
+      <label class="row" style="gap:5px;font-size:11px;color:var(--muted);margin-left:6px;">
+        브러시
+        <input id="aeBrushSize" type="range" min="1" max="80" value="16" oninput="document.getElementById('aeBrushLabel').textContent=this.value+'px'; renderAeViewport();" style="width:90px;padding:0;" />
+        <span id="aeBrushLabel" style="min-width:34px;color:var(--text);">16px</span>
+      </label>
+    </div>
+    <div class="row" style="gap:5px;">
+      <button onclick="zoomAe(1/1.25)" title="축소">➖</button>
+      <span id="aeZoomLabel" style="font-size:11px;min-width:44px;text-align:center;font-weight:700;">100%</span>
+      <button onclick="zoomAe(1.25)" title="확대">➕</button>
+      <button onclick="fitAeCanvas()">맞춤</button>
+      <button onclick="zoomAeTo(1)">1:1</button>
+      <select id="aeBgSelect" onchange="setSpriteBg(this.value)" style="padding:3px 6px;font-size:11px;">
+        <option value="dark">배경: 어두움</option>
+        <option value="checker">배경: 체커</option>
+        <option value="light">배경: 밝음</option>
+        <option value="magenta">배경: 마젠타</option>
+      </select>
+      <button id="aeUndoBtn" onclick="undoAe()" disabled title="Ctrl+Z">↩ 취소</button>
+      <button onclick="resetAeToOrig()">원본 리셋</button>
+      <button id="aeSaveBtn" class="run2" onclick="saveAlphaEditor()">💾 저장</button>
+    </div>
+  </div>
+  <div id="aeCanvasWrap" class="sprite-bg-box">
+    <canvas id="aeViewCanvas"></canvas>
+  </div>
+  <div style="margin-top:6px;font-size:11px;color:var(--muted);">
+    휠: 커서 기준 확대/축소 · 스페이스+드래그 또는 우클릭 드래그: 화면 이동 · Ctrl+Z: 실행 취소
+  </div>
+</dialog>
+
+<dialog id="ingameModal">
+  <div class="panel-title">
+    <span id="igTitle">인게임 목업 미리보기</span>
+    <div class="row" style="gap:6px;">
+      <button id="igTabStory" class="tab active" onclick="switchIngameTab('story')">스토리 · 대사창</button>
+      <button id="igTabMotion" class="tab" onclick="switchIngameTab('motion')">링 모션</button>
+      <button onclick="closeIngameModal()">닫기</button>
+    </div>
+  </div>
+  <div id="igStoryWrap" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+    <div class="ig-stage">
+      <div style="position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent,transparent 38px,rgba(255,255,255,.04) 39px,rgba(255,255,255,.04) 40px);pointer-events:none;"></div>
+      <div style="position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(180deg,rgba(30,41,59,.35),rgba(15,23,42,.95));border-top:2px solid rgba(56,189,248,.35);pointer-events:none;"></div>
+      <img id="igStandingImg" style="position:absolute;right:5%;bottom:0;height:94%;object-fit:contain;filter:drop-shadow(0 8px 24px rgba(0,0,0,.65));pointer-events:none;" />
+      <div class="ig-dialogue">
+        <img id="igExprImg" class="sprite-bg-box" style="width:96px;height:128px;object-fit:contain;border-radius:8px;border:1px solid var(--border);flex-shrink:0;" />
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;">
+          <div class="row" style="justify-content:space-between;">
+            <strong id="igSpeakerName" style="font-size:15px;color:#38bdf8;">-</strong>
+            <span id="igSpeakerBadges" style="font-size:11px;color:var(--muted);"></span>
+          </div>
+          <div id="igCatchText" style="font-size:11px;color:#facc15;font-weight:600;"></div>
+          <div id="igDialogueText" style="font-size:13px;color:var(--text);line-height:1.5;"></div>
+        </div>
+      </div>
+    </div>
+    <div id="igExprBtns" class="row" style="gap:6px;"></div>
+  </div>
+  <div id="igMotionWrap" style="margin-top:10px;display:none;flex-direction:column;gap:8px;">
+    <div class="row" style="justify-content:space-between;background:#141720;border:1px solid var(--border);border-radius:8px;padding:7px 10px;">
+      <div class="row" style="gap:8px;">
+        <select id="igMotionSel" onchange="startIngameMotion()"></select>
+        <label class="row" style="gap:4px;font-size:12px;"><input id="igFlipChk" type="checkbox" /> 좌우 반전</label>
+        <label class="row" style="gap:4px;font-size:12px;"><input id="igGuideChk" type="checkbox" checked /> 기준 크기 가이드</label>
+      </div>
+      <label class="row" style="gap:6px;font-size:12px;">
+        크기 <input id="igScaleRng" type="range" min="40" max="140" value="100" oninput="document.getElementById('igScaleVal').textContent=this.value+'%';" style="width:110px;padding:0;" />
+        <span id="igScaleVal">100%</span>
+      </label>
+    </div>
+    <div class="ig-stage" style="background:#0f1422;">
+      <canvas id="igRingCanvas" width="960" height="540" style="width:100%;height:100%;display:block;"></canvas>
     </div>
   </div>
 </dialog>
@@ -1022,7 +1179,7 @@ const COLOR_HEX = {
 };
 let state = {
   styles: [], colors: [], comfyPresets: {}, project: null, view: 'gifs', loadedProjectDir: '',
-  activeFrame: '', activeSlot: '', activeStanding: '',
+  activeFrame: '', activeSlot: '', activeStanding: '', spriteBg: 'dark',
   viewStanding: '', viewFighting: '', activeFighting: '', wasRunning: false, comfyStarting: false, lastProgress: -1,
   lastCompletedSeq: null, lastBbpackShown: '',
 };
@@ -1121,6 +1278,105 @@ document.addEventListener('keydown', (e) => {
   stepMove(e.key === 'ArrowRight' ? 1 : -1);
 });
 
+const PROJECT_FIELD_IDS = [
+  'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
+  'standLora', 'standPosePre', 'exprPosePre', 'motStyle', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
+  'motMatchOutfit', 'bbFamily', 'bbGiven', 'bbNameOrder', 'bbAge', 'bbCountry', 'bbClass', 'bbArch', 'bbGrowth',
+  'bbRange', 'bbOffense', 'bbDefense', 'bbMotif', 'bbCatch', 'bbProfile', 'bbSns', 'bbHashJp', 'bbHashEn',
+  'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
+];
+const PROJECT_COLOR_FIELDS = [
+  ['motAccent', 'motAccentHex'], ['motShorts', 'motShortsHex'], ['motGlove', 'motGloveHex'],
+  ['motCuff', 'motCuffHex'], ['motBoot', 'motBootHex'], ['motEye', 'motEyeHex'],
+];
+let _defaultProjectSnapshot = null;
+let _saveStateTimer = null;
+
+function setSpriteBg(mode) {
+  const m = ['dark', 'checker', 'light', 'magenta'].includes(mode) ? mode : 'dark';
+  const prev = state.spriteBg;
+  state.spriteBg = m;
+  document.body.classList.remove('bg-checker', 'bg-light', 'bg-magenta');
+  if (m !== 'dark') document.body.classList.add('bg-' + m);
+  const s1 = document.getElementById('spriteBgSelect');
+  const s2 = document.getElementById('aeBgSelect');
+  if (s1 && s1.value !== m) s1.value = m;
+  if (s2 && s2.value !== m) s2.value = m;
+  try { localStorage.setItem('bb_sprite_bg', m); } catch (e) {}
+  if (prev !== m && state.project) {
+    renderFrames();
+    if (document.getElementById('frameModal').open && state.activeFrame) {
+      const f = (state.project.frames || []).find(x => x.frame === state.activeFrame);
+      const vp = f ? visibleMotionImgPath(f) : '';
+      if (vp) document.getElementById('modalImg').src = imgUrl(vp, f.mtime);
+    }
+  }
+  if (document.getElementById('alphaEditorModal')?.open) renderAeViewport();
+}
+
+function visibleMotionImgPath(f) {
+  if (!f) return '';
+  if (state.spriteBg !== 'dark' && f.exists && f.out_path) return f.out_path;
+  return f.preview_path || (f.exists ? f.out_path : '');
+}
+
+function collectProjectState() {
+  const out = {};
+  for (const id of PROJECT_FIELD_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    out[id] = el.type === 'checkbox' ? !!el.checked : el.value;
+  }
+  for (const [selId, hexId] of PROJECT_COLOR_FIELDS) {
+    out[selId] = readColorValue(selId, hexId);
+  }
+  out.standRef = document.getElementById('standRef').value.trim();
+  out.motRef = document.getElementById('motRef').value.trim();
+  return out;
+}
+
+function applyProjectState(stData, fallbackDefaults=false) {
+  const src = stData || (fallbackDefaults ? _defaultProjectSnapshot : null);
+  if (!src) return;
+  for (const id of PROJECT_FIELD_IDS) {
+    if (!(id in src)) continue;
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = !!src[id];
+    else el.value = src[id] ?? '';
+  }
+  for (const [selId, hexId] of PROJECT_COLOR_FIELDS) {
+    if (selId in src) applyExtractedColor(selId, hexId, src[selId], selId !== 'motAccent');
+  }
+  if ('standRef' in src) {
+    const sr = src.standRef || '';
+    document.getElementById('standRef').value = sr;
+    if (sr) state.viewStanding = sr;
+  }
+  if ('motRef' in src) {
+    const mr = src.motRef || '';
+    document.getElementById('motRef').value = mr;
+    if (mr) state.viewFighting = mr;
+  }
+  syncPartTopState();
+  updateExtractSummary();
+  updatePromptPreviews();
+}
+
+function scheduleSaveProjectState() {
+  if (!state.loadedProjectDir) return;
+  clearTimeout(_saveStateTimer);
+  _saveStateTimer = setTimeout(() => { saveProjectStateNow(); }, 350);
+}
+
+async function saveProjectStateNow() {
+  const pdir = document.getElementById('projectDir').value.trim();
+  if (!pdir) return;
+  try {
+    await api('/api/project/state', 'POST', { project_dir: pdir, state: collectProjectState() });
+  } catch (e) {}
+}
+
 async function init() {
   const st = await api('/api/status');
   state.styles = st.styles;
@@ -1145,6 +1401,17 @@ async function init() {
   if (st.comfy_dir) document.getElementById('comfyDir').value = st.comfy_dir;
   syncPartTopState();
   updatePromptPreviews();
+  _defaultProjectSnapshot = collectProjectState();
+  for (const id of [...PROJECT_FIELD_IDS, ...PROJECT_COLOR_FIELDS.flat()]) {
+    const el = document.getElementById(id);
+    if (el && !el.dataset.bbBound) {
+      el.dataset.bbBound = '1';
+      el.addEventListener('change', scheduleSaveProjectState);
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.addEventListener('input', scheduleSaveProjectState);
+    }
+  }
+  const savedBg = localStorage.getItem('bb_sprite_bg') || 'dark';
+  setSpriteBg(savedBg);
   const savedStep = Number(localStorage.getItem('bb_step')) || 2;
   setStep((st.setup_missing && st.setup_missing.length) ? 1 : savedStep);
   await loadProject();
@@ -1267,6 +1534,7 @@ async function loadProject(persist=false) {
   document.getElementById('hdrProjPill').textContent = `작업: ${pname}`;
   const style = document.getElementById('motStyle').value || 'medium';
   try {
+    const isFirstLoad = !state.loadedProjectDir;
     const switched = state.loadedProjectDir && state.loadedProjectDir !== pdir;
     const saveQ = (persist || switched) ? '&save=1' : '';
     state.project = await api(`/api/project?project_dir=${encodeURIComponent(pdir)}&style=${encodeURIComponent(style)}${saveQ}`);
@@ -1283,6 +1551,17 @@ async function loadProject(persist=false) {
       state.activeFighting = '';
       state.promptDirty = false;
       updateExtractSummary();
+    }
+    if (switched || isFirstLoad) {
+      if (state.project?.project_state) {
+        applyProjectState(state.project.project_state, false);
+        const curStyle = document.getElementById('motStyle').value || 'medium';
+        if (curStyle !== style) {
+          state.project = await api(`/api/project?project_dir=${encodeURIComponent(pdir)}&style=${encodeURIComponent(curStyle)}`);
+        }
+      } else if (switched) {
+        applyProjectState(null, true);
+      }
     }
     renderIllusts();
     renderDerived();
@@ -1990,7 +2269,7 @@ function renderDerived() {
   for (const d of list) {
     const card = document.createElement('div');
     card.className = 'sprite-card' + (d.exists ? '' : ' missing');
-    const imgHtml = d.path ? `<img src="${imgUrl(d.path, d.mtime)}" style="background:var(--sprite-bg);" />` : `<div style="aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;background:var(--sprite-bg);color:var(--muted);">미생성</div>`;
+    const imgHtml = d.path ? `<img src="${imgUrl(d.path, d.mtime)}" />` : `<div class="sprite-bg-box" style="aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;color:var(--muted);">미생성</div>`;
     card.innerHTML = `${imgHtml}<div class="sprite-meta"><span>${d.label}</span><span style="color:var(--accent);font-size:11px;">재뽑기</span></div>`;
     card.onclick = () => openDerivedModal(d);
     box.appendChild(card);
@@ -2015,6 +2294,8 @@ function openDerivedModal(d) {
   const bakExprs = state.project?.ai_backup_exprs || [];
   document.getElementById('exprModalAiRow').style.display = d.kind === 'expr' ? 'flex' : 'none';
   document.getElementById('btnAiRevertDerOne').style.display = (d.kind === 'expr' && bakExprs.includes(d.slot)) ? 'inline-block' : 'none';
+  const editDerBtn = document.getElementById('btnEditDerAlpha');
+  if (editDerBtn) editDerBtn.style.display = (d.kind === 'expr' && d.path) ? 'inline-block' : 'none';
   updateDerivedModalPromptPreview();
   document.getElementById('derivedModal').showModal();
 }
@@ -2060,15 +2341,18 @@ function renderFrames() {
   const filter = document.getElementById('motionFilter').value;
   document.getElementById('btnRerunMotion').style.display = filter === 'all' ? 'none' : 'inline-block';
   const all = state.project?.frames || [];
-  document.getElementById('frameDoneCount').textContent = all.filter(f => f.exists).length;
+  const doneCnt = all.filter(f => f.exists).length;
+  document.getElementById('frameDoneCount').textContent = doneCnt;
+  const resBtn = document.getElementById('btnResumeMotion');
+  if (resBtn) resBtn.style.display = (doneCnt > 0 && doneCnt < all.length) ? 'inline-block' : 'none';
   syncAiScopeUI();
   const list = filter === 'all' ? all : all.filter(f => f.motion === filter);
   box.innerHTML = '';
   for (const f of list) {
     const card = document.createElement('div');
     card.className = 'sprite-card' + (f.exists ? '' : ' missing');
-    const visPath = f.preview_path || (f.exists ? f.out_path : '');
-    const imgHtml = visPath ? `<img src="${imgUrl(visPath, f.mtime)}" />` : `<div style="aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;background:var(--sprite-bg);color:var(--muted);">미생성</div>`;
+    const visPath = visibleMotionImgPath(f);
+    const imgHtml = visPath ? `<img src="${imgUrl(visPath, f.mtime)}" />` : `<div class="sprite-bg-box" style="aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;color:var(--muted);">미생성</div>`;
     card.innerHTML = `${imgHtml}<div class="sprite-meta"><span>${f.frame}</span><span style="color:var(--accent);font-size:11px;">재뽑기</span></div>`;
     card.onclick = () => openFrameModal(f);
     box.appendChild(card);
@@ -2078,7 +2362,7 @@ function renderFrames() {
 function openFrameModal(f) {
   state.activeFrame = f.frame;
   document.getElementById('modalTitle').textContent = `${f.frame} — 개별 프레임 재뽑기`;
-  const visPath = f.preview_path || (f.exists ? f.out_path : '');
+  const visPath = visibleMotionImgPath(f);
   document.getElementById('modalImg').src = visPath ? imgUrl(visPath, f.mtime) : '';
   document.getElementById('oneSeed').value = document.getElementById('motSeed').value;
   document.getElementById('oneDenoise').value = document.getElementById('motDenoise').value;
@@ -2086,6 +2370,8 @@ function openFrameModal(f) {
   document.getElementById('oneHair').value = '';
   const bakList = state.project?.ai_backup_frames || [];
   document.getElementById('btnAiRevertOne').style.display = bakList.includes(f.frame) ? 'inline-block' : 'none';
+  const editFrmBtn = document.getElementById('btnEditFrameAlpha');
+  if (editFrmBtn) editFrmBtn.style.display = (f.exists && f.out_path) ? 'inline-block' : 'none';
   updateFrameModalPromptPreview();
   document.getElementById('frameModal').showModal();
 }
@@ -2125,8 +2411,14 @@ function showPending(label) {
 
 async function runIllust() {
   try {
-    showPending('스탠딩 일러스트 생성 요청 중...');
-    await api('/api/workflow/illust', 'POST', illustPayload());
+    saveProjectStateNow();
+    const count = Math.max(1, Number(document.getElementById('illBatchCount')?.value || 1));
+    const baseSeed = Number(document.getElementById('illSeed').value || 42);
+    showPending(count > 1 ? `스탠딩 ${count}장 연속 생성 요청 중...` : '스탠딩 일러스트 생성 요청 중...');
+    for (let i = 0; i < count; i++) {
+      const ov = count > 1 ? { seed: baseSeed + i, output_name: `standing_seed${baseSeed + i}.png` } : {};
+      await api('/api/workflow/illust', 'POST', illustPayload(ov));
+    }
     await poll();
   } catch (e) { alert(e.message); await poll(); }
 }
@@ -2156,6 +2448,7 @@ function derivedPayload(slotsList, overrides={}) {
 
 async function runFightingPose() {
   try {
+    saveProjectStateNow();
     showPending('파이팅 포즈 생성 요청 중...');
     await api('/api/workflow/derived', 'POST', derivedPayload(['fighting_pose'], {
       slot_prompt: document.getElementById('fightPosePre').value.trim(),
@@ -2166,6 +2459,7 @@ async function runFightingPose() {
 
 async function runDerivedAll() {
   try {
+    saveProjectStateNow();
     showPending('표정 8종 일괄 생성 요청 중...');
     await api('/api/workflow/derived', 'POST', derivedPayload(['expr_all']));
     await poll();
@@ -2189,8 +2483,19 @@ async function runSingleDerived() {
 
 async function runMotionAll() {
   try {
+    saveProjectStateNow();
     showPending('모션 69프레임 생성 요청 중...');
     await api('/api/workflow/motion', 'POST', motionPayload(['all']));
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runMotionResume() {
+  try {
+    saveProjectStateNow();
+    document.getElementById('motSkip').checked = true;
+    showPending('미완료 모션 프레임 이어서 생성 요청 중...');
+    await api('/api/workflow/motion', 'POST', motionPayload(['all'], { skip_existing: true }));
     await poll();
   } catch (e) { alert(e.message); await poll(); }
 }
@@ -2275,7 +2580,7 @@ async function runAiRevert(scope) {
     await loadProject();
     if (!pl.isExpr && state.activeFrame && document.getElementById('frameModal').open) {
       const found = (state.project?.frames || []).find(f => f.frame === state.activeFrame);
-      const visPath = found ? (found.preview_path || (found.exists ? found.out_path : '')) : '';
+      const visPath = visibleMotionImgPath(found);
       if (visPath) document.getElementById('modalImg').src = imgUrl(visPath, Date.now());
     }
     if (pl.isExpr && state.activeSlot && document.getElementById('derivedModal').open) {
@@ -2303,6 +2608,7 @@ async function clearProjectStage(target) {
 
 async function runBbpack() {
   try {
+    saveProjectStateNow();
     showPending('.bbpack 패키징 시작 중...');
     document.getElementById('bbResult').style.display = 'none';
     await api('/api/workflow/bbpack', 'POST', {
@@ -2417,6 +2723,8 @@ async function poll() {
     document.getElementById('btnRunDerived').disabled = !st.comfy_running;
     document.getElementById('btnRunDerOne').disabled = !st.comfy_running;
     document.getElementById('btnRunMotion').disabled = !st.comfy_running;
+    const resumeBtn = document.getElementById('btnResumeMotion');
+    if (resumeBtn) resumeBtn.disabled = !st.comfy_running;
     document.getElementById('btnRerunMotion').disabled = !st.comfy_running;
     document.querySelectorAll('.gif-rerun-btn').forEach(b => { b.disabled = !st.comfy_running; });
     document.getElementById('btnRunOne').disabled = !st.comfy_running;
@@ -2479,7 +2787,7 @@ async function poll() {
       }
       if (state.activeFrame && document.getElementById('frameModal').open) {
         const found = (state.project?.frames || []).find(f => f.frame === state.activeFrame);
-        const visPath = found ? (found.preview_path || (found.exists ? found.out_path : '')) : '';
+        const visPath = visibleMotionImgPath(found);
         if (visPath) document.getElementById('modalImg').src = imgUrl(visPath, Date.now());
       }
       if (state.activeSlot && document.getElementById('derivedModal').open) {
@@ -2504,6 +2812,492 @@ async function poll() {
     }
     state.wasRunning = running;
   } catch (e) {}
+}
+
+async function importBbpackFile(inp) {
+  const file = inp?.files?.[0];
+  if (!file) return;
+  inp.value = '';
+  const pdir = document.getElementById('projectDir').value.trim();
+  if (!pdir) { alert('먼저 작업 대상 폴더를 지정하세요.'); return; }
+  if (!confirm(`"${file.name}" 내용을 현재 작업 폴더(${pdir})로 불러올까요?\n(기존 스탠딩/표정/모션 및 6단계 설정이 덮어쓰여집니다.)`)) return;
+  try {
+    showPending(`.bbpack 불러오는 중: ${file.name}`);
+    const res = await fetch(`/api/bbpack/import?project_dir=${encodeURIComponent(pdir)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.project_state) applyProjectState(data.project_state, false);
+    state.loadedProjectDir = '';
+    await loadProject(true);
+    document.getElementById('jobTitle').textContent = `.bbpack 불러오기 완료 (표정 ${data.expr_count || 0}종 · 모션 ${data.motion_count || 0}프레임)`;
+  } catch (e) {
+    alert(e.message || String(e));
+  } finally {
+    await poll();
+  }
+}
+
+// --- Zoomable Alpha Eraser & Restore Brush Editor ---
+const ae = {
+  kind: '', path: '', backupPath: '', tool: 'erase',
+  scale: 1, panX: 0, panY: 0, drawing: false, panning: false, spaceDown: false,
+  lastPt: null, panStart: null, mouse: null,
+  workCanvas: document.createElement('canvas'), origCanvas: document.createElement('canvas'),
+  undoStack: [],
+};
+
+function setAeTool(t) {
+  ae.tool = t;
+  document.getElementById('aeToolErase').className = t === 'erase' ? 'primary' : '';
+  document.getElementById('aeToolRestore').className = t === 'restore' ? 'primary' : '';
+  document.getElementById('aeToolPan').className = t === 'pan' ? 'primary' : '';
+  document.getElementById('aeCanvasWrap').classList.toggle('panning', t === 'pan' || ae.spaceDown);
+}
+
+function loadImgEl(src) {
+  return new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error('이미지 로드 실패'));
+    im.src = src;
+  });
+}
+
+async function openAlphaEditorFromModal(kind) {
+  let targetPath = '', backupPath = '', label = '';
+  if (kind === 'expr') {
+    const d = (state.project?.derived || []).find(x => x.slot === state.activeSlot);
+    if (!d || !d.path) return;
+    targetPath = d.path;
+    backupPath = d.backup_path || '';
+    label = `${d.label} (${d.slot})`;
+  } else if (kind === 'frame') {
+    const f = (state.project?.frames || []).find(x => x.frame === state.activeFrame);
+    if (!f || !f.exists || !f.out_path) return;
+    targetPath = f.out_path;
+    backupPath = f.backup_path || '';
+    label = f.frame;
+  } else return;
+
+  try {
+    document.getElementById('aeStatus').textContent = '이미지 로딩 중...';
+    const [curIm, origIm] = await Promise.all([
+      loadImgEl(imgUrl(targetPath, Date.now())),
+      backupPath ? loadImgEl(imgUrl(backupPath, Date.now())).catch(() => null) : Promise.resolve(null),
+    ]);
+    ae.kind = kind;
+    ae.path = targetPath;
+    ae.backupPath = backupPath;
+    ae.undoStack = [];
+    document.getElementById('aeUndoBtn').disabled = true;
+    document.getElementById('aeTitle').textContent = `알파 지우개 · ${label} (${curIm.naturalWidth}×${curIm.naturalHeight})`;
+
+    ae.workCanvas.width = curIm.naturalWidth;
+    ae.workCanvas.height = curIm.naturalHeight;
+    ae.workCanvas.getContext('2d').clearRect(0, 0, curIm.naturalWidth, curIm.naturalHeight);
+    ae.workCanvas.getContext('2d').drawImage(curIm, 0, 0);
+
+    const refIm = origIm || curIm;
+    ae.origCanvas.width = curIm.naturalWidth;
+    ae.origCanvas.height = curIm.naturalHeight;
+    const octx = ae.origCanvas.getContext('2d');
+    octx.clearRect(0, 0, curIm.naturalWidth, curIm.naturalHeight);
+    octx.drawImage(refIm, 0, 0, curIm.naturalWidth, curIm.naturalHeight);
+
+    setAeTool('erase');
+    document.getElementById('aeStatus').textContent = origIm ? '원본(_before_ai) 기준 복구 가능' : '현재 이미지 기준 복구 가능';
+    document.getElementById('alphaEditorModal').showModal();
+    requestAnimationFrame(() => { resizeAeCanvas(); fitAeCanvas(); });
+  } catch (e) {
+    alert(e.message || String(e));
+  }
+}
+
+function closeAlphaEditor() {
+  document.getElementById('alphaEditorModal').close();
+}
+
+function resizeAeCanvas() {
+  const wrap = document.getElementById('aeCanvasWrap');
+  const cv = document.getElementById('aeViewCanvas');
+  if (!wrap || !cv) return;
+  cv.width = Math.max(100, wrap.clientWidth);
+  cv.height = Math.max(100, wrap.clientHeight);
+  renderAeViewport();
+}
+
+function fitAeCanvas() {
+  const cv = document.getElementById('aeViewCanvas');
+  const w = ae.workCanvas.width || 1, h = ae.workCanvas.height || 1;
+  ae.scale = Math.min((cv.width - 24) / w, (cv.height - 24) / h);
+  ae.panX = (cv.width - w * ae.scale) / 2;
+  ae.panY = (cv.height - h * ae.scale) / 2;
+  updateAeZoomLabel();
+  renderAeViewport();
+}
+
+function zoomAe(factor, cx=null, cy=null) {
+  const cv = document.getElementById('aeViewCanvas');
+  const mx = cx ?? cv.width / 2;
+  const my = cy ?? cv.height / 2;
+  const next = Math.min(16, Math.max(0.25, ae.scale * factor));
+  ae.panX = mx - (mx - ae.panX) * (next / ae.scale);
+  ae.panY = my - (my - ae.panY) * (next / ae.scale);
+  ae.scale = next;
+  updateAeZoomLabel();
+  renderAeViewport();
+}
+
+function zoomAeTo(targetScale) {
+  const cv = document.getElementById('aeViewCanvas');
+  const w = ae.workCanvas.width || 1, h = ae.workCanvas.height || 1;
+  ae.scale = targetScale;
+  ae.panX = (cv.width - w * ae.scale) / 2;
+  ae.panY = (cv.height - h * ae.scale) / 2;
+  updateAeZoomLabel();
+  renderAeViewport();
+}
+
+function updateAeZoomLabel() {
+  document.getElementById('aeZoomLabel').textContent = Math.round(ae.scale * 100) + '%';
+}
+
+function renderAeViewport() {
+  const cv = document.getElementById('aeViewCanvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.save();
+  ctx.setTransform(ae.scale, 0, 0, ae.scale, ae.panX, ae.panY);
+  ctx.imageSmoothingEnabled = ae.scale < 2.5;
+  ctx.drawImage(ae.workCanvas, 0, 0);
+  ctx.strokeStyle = 'rgba(56,189,248,0.45)';
+  ctx.lineWidth = 1 / ae.scale;
+  ctx.strokeRect(0, 0, ae.workCanvas.width, ae.workCanvas.height);
+  ctx.restore();
+
+  if (ae.mouse && ae.tool !== 'pan' && !ae.spaceDown) {
+    const r = (Number(document.getElementById('aeBrushSize').value || 16) / 2) * ae.scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(ae.mouse.x, ae.mouse.y, Math.max(1.5, r), 0, Math.PI * 2);
+    ctx.strokeStyle = ae.tool === 'restore' ? '#4ade80' : '#f87171';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function pushAeUndo() {
+  const w = ae.workCanvas.width, h = ae.workCanvas.height;
+  const snap = ae.workCanvas.getContext('2d').getImageData(0, 0, w, h);
+  ae.undoStack.push(snap);
+  if (ae.undoStack.length > 20) ae.undoStack.shift();
+  document.getElementById('aeUndoBtn').disabled = false;
+}
+
+function undoAe() {
+  if (!ae.undoStack.length) return;
+  const snap = ae.undoStack.pop();
+  ae.workCanvas.getContext('2d').putImageData(snap, 0, 0);
+  document.getElementById('aeUndoBtn').disabled = !ae.undoStack.length;
+  renderAeViewport();
+}
+
+function resetAeToOrig() {
+  pushAeUndo();
+  const ctx = ae.workCanvas.getContext('2d');
+  ctx.clearRect(0, 0, ae.workCanvas.width, ae.workCanvas.height);
+  ctx.drawImage(ae.origCanvas, 0, 0);
+  renderAeViewport();
+}
+
+function aeDabAt(ix, iy) {
+  const radius = Number(document.getElementById('aeBrushSize').value || 16) / 2;
+  const ctx = ae.workCanvas.getContext('2d');
+  ctx.save();
+  if (ae.tool === 'erase') {
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.arc(ix, iy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (ae.tool === 'restore') {
+    ctx.beginPath();
+    ctx.arc(ix, iy, radius, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(ae.origCanvas, 0, 0);
+  }
+  ctx.restore();
+}
+
+function aeStroke(fromPt, toPt) {
+  const radius = Number(document.getElementById('aeBrushSize').value || 16) / 2;
+  const dx = toPt.x - fromPt.x, dy = toPt.y - fromPt.y;
+  const dist = Math.hypot(dx, dy);
+  const step = Math.max(1, radius * 0.3);
+  const n = Math.max(1, Math.ceil(dist / step));
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    aeDabAt(fromPt.x + dx * t, fromPt.y + dy * t);
+  }
+}
+
+function clientToAeImage(ev) {
+  const rect = document.getElementById('aeViewCanvas').getBoundingClientRect();
+  const cx = ev.clientX - rect.left;
+  const cy = ev.clientY - rect.top;
+  return { cx, cy, x: (cx - ae.panX) / ae.scale, y: (cy - ae.panY) / ae.scale };
+}
+
+(() => {
+  const cv = document.getElementById('aeViewCanvas');
+  if (!cv) return;
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    const pt = clientToAeImage(e);
+    zoomAe(e.deltaY < 0 ? 1.18 : 1 / 1.18, pt.cx, pt.cy);
+  }, { passive: false });
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId);
+    const pt = clientToAeImage(e);
+    ae.mouse = { x: pt.cx, y: pt.cy };
+    if (ae.tool === 'pan' || ae.spaceDown || e.button === 1 || e.button === 2) {
+      ae.panning = true;
+      ae.panStart = { x: e.clientX, y: e.clientY, px: ae.panX, py: ae.panY };
+      return;
+    }
+    pushAeUndo();
+    ae.drawing = true;
+    ae.lastPt = { x: pt.x, y: pt.y };
+    aeDabAt(pt.x, pt.y);
+    renderAeViewport();
+  });
+  cv.addEventListener('pointermove', e => {
+    const pt = clientToAeImage(e);
+    ae.mouse = { x: pt.cx, y: pt.cy };
+    if (ae.panning && ae.panStart) {
+      ae.panX = ae.panStart.px + (e.clientX - ae.panStart.x);
+      ae.panY = ae.panStart.py + (e.clientY - ae.panStart.y);
+      renderAeViewport();
+      return;
+    }
+    if (ae.drawing && ae.lastPt) {
+      aeStroke(ae.lastPt, { x: pt.x, y: pt.y });
+      ae.lastPt = { x: pt.x, y: pt.y };
+    }
+    renderAeViewport();
+  });
+  const endPtr = () => { ae.drawing = false; ae.panning = false; ae.lastPt = null; };
+  cv.addEventListener('pointerup', endPtr);
+  cv.addEventListener('pointercancel', endPtr);
+  cv.addEventListener('pointerleave', () => { ae.mouse = null; renderAeViewport(); });
+  window.addEventListener('resize', () => { if (document.getElementById('alphaEditorModal').open) resizeAeCanvas(); });
+  document.addEventListener('keydown', e => {
+    if (!document.getElementById('alphaEditorModal').open) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      ae.spaceDown = true;
+      document.getElementById('aeCanvasWrap').classList.add('panning');
+      renderAeViewport();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      undoAe();
+    }
+  });
+  document.addEventListener('keyup', e => {
+    if (e.code === 'Space') {
+      ae.spaceDown = false;
+      document.getElementById('aeCanvasWrap').classList.toggle('panning', ae.tool === 'pan');
+      renderAeViewport();
+    }
+  });
+})();
+
+async function saveAlphaEditor() {
+  const btn = document.getElementById('aeSaveBtn');
+  btn.disabled = true;
+  document.getElementById('aeStatus').textContent = '저장 및 시트/GIF 반영 중...';
+  try {
+    const blob = await new Promise(resolve => ae.workCanvas.toBlob(resolve, 'image/png'));
+    const pdir = document.getElementById('projectDir').value.trim();
+    const res = await fetch(
+      `/api/image/save?path=${encodeURIComponent(ae.path)}&kind=${encodeURIComponent(ae.kind)}&project_dir=${encodeURIComponent(pdir)}`,
+      { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob }
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    await loadProject();
+    const now = Date.now();
+    if (ae.kind === 'expr' && document.getElementById('derivedModal').open) {
+      document.getElementById('derModalImg').src = imgUrl(ae.path, now);
+      document.getElementById('btnAiRevertDerOne').style.display = 'inline-block';
+    } else if (ae.kind === 'frame' && document.getElementById('frameModal').open) {
+      const found = (state.project?.frames || []).find(x => x.frame === state.activeFrame);
+      const vp = visibleMotionImgPath(found) || ae.path;
+      document.getElementById('modalImg').src = imgUrl(vp, now);
+      document.getElementById('btnAiRevertOne').style.display = 'inline-block';
+    }
+    closeAlphaEditor();
+    document.getElementById('jobTitle').textContent = '알파 수동 편집 저장 완료';
+  } catch (e) {
+    alert(e.message || String(e));
+    document.getElementById('aeStatus').textContent = '저장 실패';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// --- In-game Mockup Preview (Story Dialogue + Transparent Ring Motion) ---
+const IG_LINES = {
+  '01_neutral': '컨디션은 완벽해. 오늘도 내 리듬으로 간다.',
+  '02_talk': '가드가 빈 틈이 보였어—지금 들어가겠어!',
+  '03_angry': '봐줄 생각은 없어. 전력으로 상대해 주지.',
+  '04_cheer': '좋아, 흐름 탔어! 관중 소리도 들리네.',
+  '05_flat': '불필요한 움직임은 빼고, 정확하게 꽂는다.',
+  '06_pinch': '헉… 꽤 날카로운데. 하지만 아직 안 무너져!',
+  '07_hit': '윽…! 방금 한 방, 묵직했네…!',
+  '08_joy': '해냈다! 끝까지 버텨서 이겼어!',
+};
+let _igAnimTimer = null;
+let _igSeqToken = 0;
+
+function switchIngameTab(tab) {
+  const isStory = tab === 'story';
+  document.getElementById('igTabStory').classList.toggle('active', isStory);
+  document.getElementById('igTabMotion').classList.toggle('active', !isStory);
+  document.getElementById('igStoryWrap').style.display = isStory ? 'flex' : 'none';
+  document.getElementById('igMotionWrap').style.display = isStory ? 'none' : 'flex';
+  if (isStory) stopIngameMotion();
+  else startIngameMotion();
+}
+
+function stopIngameMotion() {
+  _igSeqToken++;
+  clearTimeout(_igAnimTimer);
+  _igAnimTimer = null;
+}
+
+function closeIngameModal() {
+  stopIngameMotion();
+  document.getElementById('ingameModal').close();
+}
+
+function openIngameModal(defaultTab='story') {
+  const fam = document.getElementById('bbFamily').value.trim() || '花守';
+  const giv = document.getElementById('bbGiven').value.trim() || 'さくら';
+  const ord = document.getElementById('bbNameOrder').value;
+  document.getElementById('igSpeakerName').textContent = ord === 'given-first' ? `${giv} ${fam}` : `${fam} ${giv}`;
+  document.getElementById('igCatchText').textContent = document.getElementById('bbCatch').value.trim();
+  const cls = document.getElementById('bbClass').value;
+  const rng = document.getElementById('bbRange').value;
+  const off = document.getElementById('bbOffense').value;
+  document.getElementById('igSpeakerBadges').textContent = `${cls} · ${rng}/${off}`;
+
+  const fightRef = state.activeFighting || state.viewFighting;
+  const standRef = document.getElementById('standRef').value.trim() || state.viewStanding;
+  const stImg = document.getElementById('igStandingImg');
+  stImg.src = (standRef || fightRef) ? imgUrl(standRef || fightRef, Date.now()) : '';
+
+  const exprs = (state.project?.derived || []).filter(d => d.kind === 'expr');
+  const btnRow = document.getElementById('igExprBtns');
+  btnRow.innerHTML = '';
+  const selectExpr = (d) => {
+    document.getElementById('igExprImg').src = d.path ? imgUrl(d.path, d.mtime) : '';
+    document.getElementById('igDialogueText').textContent = IG_LINES[d.slot] || '링 위에 오를 준비는 끝났어.';
+    btnRow.querySelectorAll('button').forEach(b => { b.className = b.dataset.slot === d.slot ? 'primary' : ''; });
+  };
+  for (const d of exprs) {
+    const b = document.createElement('button');
+    b.dataset.slot = d.slot;
+    b.textContent = d.label;
+    b.disabled = !d.exists;
+    b.onclick = () => selectExpr(d);
+    btnRow.appendChild(b);
+  }
+  const firstExpr = exprs.find(d => d.exists) || exprs[0];
+  if (firstExpr) selectExpr(firstExpr);
+
+  const motSel = document.getElementById('igMotionSel');
+  const frames = (state.project?.frames || []).filter(f => f.exists);
+  const mots = [...new Set(frames.map(f => f.motion))];
+  motSel.innerHTML = mots.length
+    ? mots.map(m => `<option value="${m}">${m}</option>`).join('')
+    : '<option value="">생성된 모션 없음</option>';
+  if (mots.includes('idle')) motSel.value = 'idle';
+
+  document.getElementById('ingameModal').showModal();
+  switchIngameTab(defaultTab);
+}
+
+async function startIngameMotion() {
+  stopIngameMotion();
+  const tok = _igSeqToken;
+  const mot = document.getElementById('igMotionSel').value;
+  const cv = document.getElementById('igRingCanvas');
+  const ctx = cv.getContext('2d');
+  const drawRingBg = () => {
+    const w = cv.width, h = cv.height;
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(0.62, '#1e293b');
+    grad.addColorStop(0.63, '#253859');
+    grad.addColorStop(1, '#18243c');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    for (const [y, col] of [[155, '#dc2626'], [215, '#e2e8f0'], [275, '#2563eb']]) {
+      ctx.strokeStyle = col; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(34, 120, 18, 260);
+    ctx.fillRect(w - 52, 120, 18, 260);
+    if (document.getElementById('igGuideChk').checked) {
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(56,189,248,0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(w / 2 - 140, 88, 280, 392);
+      ctx.restore();
+    }
+  };
+  drawRingBg();
+  if (!mot) return;
+
+  const allFrames = state.project?.frames || [];
+  let list = allFrames.filter(f => f.motion === mot && f.exists);
+  if ((mot === 'hit_hook_small' || mot === 'hit_hook_big') && list.length === 1) {
+    const hs1 = allFrames.find(f => f.motion === 'hit_small' && f.exists);
+    if (hs1) list = [hs1, ...list];
+  }
+  const imgs = await Promise.all(list.map(f => loadImgEl(imgUrl(f.out_path, f.mtime)).catch(() => null)));
+  const validImgs = imgs.filter(Boolean);
+  if (!validImgs.length || tok !== _igSeqToken) return;
+
+  const slowEnd = ['win', 'lose', 'goesdown', 'backfall', 'down_appeal'].includes(mot);
+  let idx = 0;
+  const tick = () => {
+    if (tok !== _igSeqToken || !document.getElementById('ingameModal').open) return;
+    drawRingBg();
+    const im = validImgs[idx % validImgs.length];
+    const sc = Number(document.getElementById('igScaleRng').value || 100) / 100;
+    const drawSz = 420 * sc;
+    const cx = cv.width / 2, bottomY = 486;
+    ctx.save();
+    ctx.translate(cx, bottomY - drawSz / 2);
+    if (document.getElementById('igFlipChk').checked) ctx.scale(-1, 1);
+    ctx.drawImage(im, -drawSz / 2, -drawSz / 2, drawSz, drawSz);
+    ctx.restore();
+    const isLast = (idx % validImgs.length) === (validImgs.length - 1);
+    const delay = (slowEnd && isLast && validImgs.length > 1) ? 840 : 240;
+    idx++;
+    _igAnimTimer = setTimeout(tick, delay);
+  };
+  tick();
 }
 
 init();
