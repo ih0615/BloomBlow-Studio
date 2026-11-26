@@ -453,6 +453,62 @@ def apply_slender_body(rgba: np.ndarray, mat: np.ndarray, slim_px: int) -> tuple
     return warped_rgba, warped_mat
 
 
+def _compute_head_hair_frame(
+    mat_work: np.ndarray,
+    hair_raw: np.ndarray,
+    skin_raw: np.ndarray,
+) -> dict | None:
+    """Compute head-oriented skull center, crown projection, and up/front unit axes even on tilted/fallen poses."""
+    if not np.any(hair_raw) or not np.any(skin_raw):
+        return None
+    eye_raw = match_colors(mat_work, [EYE_RGB])
+    face_anchor = eye_raw if np.any(eye_raw) else ((cv2.dilate(skin_raw.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0) & hair_raw)
+    if not np.any(face_anchor):
+        return None
+    fy, fx = np.where(face_anchor)
+    fc = np.array([float(fx.mean()), float(fy.mean())])
+    hy, hx = np.where(hair_raw)
+    pts = np.column_stack([hx.astype(np.float32), hy.astype(np.float32)])
+    skull = pts[np.linalg.norm(pts - fc, axis=1) <= 95.0]
+    if len(skull) < 20:
+        return None
+    sc = skull.mean(axis=0)
+    sy, sx = np.where(skin_raw)
+    spts = np.column_stack([sx.astype(np.float32), sy.astype(np.float32)])
+    sd = np.linalg.norm(spts - sc, axis=1)
+    fskin = spts[sd <= 75.0].mean(axis=0) if np.any(sd <= 75.0) else fc
+    u_up = sc - fskin
+    n_up = float(np.linalg.norm(u_up))
+    if n_up < 1e-4:
+        u_up = np.array([0.0, -1.0], dtype=np.float32)
+    else:
+        u_up = (u_up / n_up).astype(np.float32)
+    u_side = np.array([-u_up[1], u_up[0]], dtype=np.float32)
+    if float(np.dot(fc - sc, u_side)) < 0.0:
+        u_side = -u_side
+    crown_d = float(np.percentile((skull - sc) @ u_up, 98))
+    wide_skull = pts[np.linalg.norm(pts - fc, axis=1) <= 145.0]
+    max_seed_up = float(np.percentile((wide_skull - sc) @ u_up, 99.5)) if len(wide_skull) else crown_d
+    return {
+        "sc": sc,
+        "u_up": u_up,
+        "u_side": u_side,
+        "crown_d": crown_d,
+        "max_seed_up": max_seed_up,
+    }
+
+
+def _ellipse_mask(shape: tuple[int, int], center: np.ndarray, u_axis: np.ndarray, v_axis: np.ndarray, r_u: float, r_v: float) -> np.ndarray:
+    """Return boolean mask of a rotated ellipse defined in (u_axis, v_axis) coordinates."""
+    h, w = shape
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    dx = xs - float(center[0])
+    dy = ys - float(center[1])
+    pu = dx * float(u_axis[0]) + dy * float(u_axis[1])
+    pv = dx * float(v_axis[0]) + dy * float(v_axis[1])
+    return ((pu / max(1.0, r_u)) ** 2 + (pv / max(1.0, r_v)) ** 2) <= 1.0
+
+
 def prepare_inputs(
     style: str,
     frame: str,
@@ -528,11 +584,56 @@ def prepare_inputs(
         k_tail = np.zeros((281, 241), np.uint8)
         k_tail[:145, 95:] = 1
         hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_tail, iterations=1) > 0
-    if any(k in hp_low for k in ("side up", "side-up", "half up", "half-up", "twin", "pony", "bun", "updo", "pigtail")):
-        # Allow tied side-up / high-tied hair tails & ribbons to expand upward and outward above the crown
-        k_up = np.zeros((131, 131), np.uint8)
-        k_up[55:, :] = 1
+    has_seed_ties = np.any(match_colors(mat_work, [HAIR_TIE_RGB]))
+    is_twin_up = any(k in hp_low for k in ("two-side up", "two side up", "half twin", "half-twin", "half up", "half-up", "twin", "pigtail"))
+    is_tied_up = is_twin_up or any(k in hp_low for k in ("pony", "bun", "updo"))
+    if is_tied_up:
+        k_up = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (75, 75))
         hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_up, iterations=1) > 0
+
+    head_info = _compute_head_hair_frame(mat_work, hair_raw, skin_raw)
+    crown_lock = np.zeros_like(hair_raw)
+    twin_tuft_mask = np.zeros_like(hair_raw)
+    twin_tie_mask = np.zeros_like(hair_raw)
+    if head_info is not None:
+        sc, u_up, u_side = head_info["sc"], head_info["u_up"], head_info["u_side"]
+        crown_d, max_seed_up = head_info["crown_d"], head_info["max_seed_up"]
+        ys_g, xs_g = np.mgrid[0:size, 0:size].astype(np.float32)
+        dx_g, dy_g = xs_g - float(sc[0]), ys_g - float(sc[1])
+        head_band = (dx_g * dx_g + dy_g * dy_g) <= (175.0 ** 2)
+        up_proj = dx_g * float(u_up[0]) + dy_g * float(u_up[1])
+        side_proj = dx_g * float(u_side[0]) + dy_g * float(u_side[1])
+        if not is_tied_up:
+            hair_exp[head_band & (up_proj > crown_d + 10.0)] = False
+        elif has_seed_ties:
+            hair_exp[head_band & (up_proj > max_seed_up + 16.0)] = False
+        else:
+            # Lock skull crown height while anchoring symmetric fixed-height tufts above head
+            hair_raw_edge = hair_raw & (~(cv2.erode(hair_raw.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0))
+            crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 10.0) & (np.abs(side_proj) <= 26.0)
+            max_up = 30.0 if is_twin_up else 36.0
+            hair_exp[head_band & (up_proj > crown_d + max_up)] = False
+            hair_exp[head_band & (np.abs(side_proj) <= 22.0) & (up_proj > crown_d + 6.0)] = False
+            if is_twin_up:
+                c1 = sc - 42.0 * u_side + (crown_d + 0.0) * u_up
+                c2 = sc + 30.0 * u_side + (crown_d + 0.0) * u_up
+                u_t1 = (-0.82 * u_side + 0.57 * u_up)
+                v_t1 = np.array([-u_t1[1], u_t1[0]], dtype=np.float32)
+                u_t2 = (0.76 * u_side + 0.65 * u_up)
+                v_t2 = np.array([-u_t2[1], u_t2[0]], dtype=np.float32)
+                twin_tuft_mask = (
+                    _ellipse_mask((size, size), c1, u_t1, v_t1, 22.0, 11.0)
+                    | _ellipse_mask((size, size), c2, u_t2, v_t2, 18.0, 9.0)
+                ) & head_band & (~body_solid)
+                hair_exp |= twin_tuft_mask
+                hair_exp[head_band & (up_proj > crown_d + max_up)] = False
+                if "ribbon" in hp_low or "bow" in hp_low:
+                    r1 = sc - 30.0 * u_side + (crown_d - 2.0) * u_up
+                    r2 = sc + 22.0 * u_side + (crown_d - 1.0) * u_up
+                    twin_tie_mask = (
+                        _ellipse_mask((size, size), r1, u_side, u_up, 8.0, 6.0)
+                        | _ellipse_mask((size, size), r2, u_side, u_up, 7.0, 5.0)
+                    ) & (~skin_raw) & (~body_solid)
 
     gloves_raw = match_colors(mat_work, [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB])
     glove_shield = cv2.dilate(gloves_raw.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)), iterations=1) > 0
@@ -554,6 +655,14 @@ def prepare_inputs(
         silv = np.clip(gray_work.astype(np.float32) * 0.72 + (80.0 if bright_hair else 25.0), 20, 248).astype(np.uint8)
         base_for_inpaint = rgb_work.copy()
         base_for_inpaint[hair_tint] = np.stack([silv] * 3, axis=-1)[hair_tint]
+    if np.any(twin_tuft_mask):
+        # Seed shaded hair color & ribbon ties inside fixed-height tuft guides to stabilize crown height
+        tuft_col = np.array(hair_rgb, dtype=np.uint8) if hair_rgb is not None else np.median(base_for_inpaint[hair_raw], axis=0).astype(np.uint8)
+        fill_t = twin_tuft_mask & (~hair_raw) & (~skin_raw) & (~gloves_raw)
+        base_for_inpaint[fill_t] = tuft_col
+        if np.any(twin_tie_mask):
+            tie_col = _infer_secondary_color(hp_low, tuple(int(v) for v in tuft_col)) or (238, 238, 240)
+            base_for_inpaint[twin_tie_mask] = np.array(tie_col, dtype=np.uint8)
 
     # Preserve interior bang strand Canny near face skin unless prompt asks for a different bang/silhouette style
     canny_edges = cv2.Canny(gray_work, 80, 180)
@@ -564,7 +673,7 @@ def prepare_inputs(
         if keep_bangs
         else np.zeros_like(hair_raw)
     )
-    canny_erase = (cv2.dilate(hair_clean.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0) & (~eye_protect) & (~face_bangs)
+    canny_erase = (cv2.dilate(hair_clean.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0) & (~eye_protect) & (~face_bangs) & (~crown_lock)
 
     eye_box_protect = cv2.dilate(match_colors(mat_work, [EYE_RGB]).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
     bare_body_mask = np.zeros_like(hair_raw)
@@ -625,6 +734,9 @@ def prepare_inputs(
         canny_erase |= (cv2.dilate(lower_shorts.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0)
 
     canny_edges[canny_erase] = 0
+    if np.any(twin_tie_mask):
+        tie_ring = twin_tie_mask & (~(cv2.erode(twin_tie_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0))
+        canny_edges[tie_ring] = 175
     canny_rgb = np.stack([canny_edges] * 3, axis=-1)
     skin_core = (cv2.erode(skin_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~hair_clean) & (~bare_body_mask)
     thigh_protect = skin_core & (~skirt_mask)
@@ -687,10 +799,10 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     top_txt = "topless, bare chest, breasts, nipples, nsfw" if topless else f"{bra_col} sports bra"
     trim_col = _rgb_to_label(_infer_secondary_color(getattr(args, "skirt_prompt", ""), parse_color(shorts_col or bra_col)))
     if args.skirt:
-        wb_txt = f", {trim_col} waistband, {trim_col} trim" if (trim_col and "waistband" not in args.skirt_prompt.lower()) else ""
+        wb_txt = f", ribbed {trim_col} waistband, {trim_col} trim" if (trim_col and "waistband" not in args.skirt_prompt.lower()) else ", ribbed waistband"
         bot_txt = f"{args.skirt_prompt}, pleated skirt, skirt hem{wb_txt}"
     elif args.match_outfit:
-        bot_txt = f"{shorts_col} boxing shorts with {trim_col or 'white'} trim"
+        bot_txt = f"{shorts_col} boxing shorts with {trim_col or 'white'} trim, ribbed waistband"
     else:
         bot_txt = "cyan shorts"
     outfit_txt = f"{top_txt}, {bot_txt}, {boot_txt}, {glove_txt}"
@@ -738,7 +850,11 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         f"{hair_pos}, {outfit_txt}, vibrant colors, crisp dark outline, simple background, white background"
     )
     if args.skirt:
-        neg += ", boxing shorts, shorts, dolphin shorts, gym shorts, split hem, belt buckle, metal buckle, suspenders"
+        neg += (
+            ", boxing shorts, shorts, dolphin shorts, gym shorts, split hem, belt buckle, metal buckle, buckle, "
+            "waistband emblem, belt emblem, belt logo, waistband logo, waist patch, center patch, belt ornament, "
+            "waistband pattern, belt crest, white patch, decorative belt, insignia, emblem, belt flower, suspenders"
+        )
         sp_low = args.skirt_prompt.lower()
         for stray in ("red", "pink", "gray", "grey", "beige", "blue", "navy", "purple"):
             if stray not in sp_low and stray != accent_col:
