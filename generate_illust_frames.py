@@ -17,8 +17,27 @@ from PIL import Image
 
 import generate_motion_frames as gmf
 
+FIGHT_POSE_PRESETS = {
+    "high_guard": {
+        "pos": "upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest",
+        "neg": "crouching, squatting, hunched, forward lean, bent knees, gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff pose",
+    },
+    "compact_guard": {
+        "pos": "forward athletic boxing stance, knees slightly bent, weight shifted forward, tight peek-a-boo boxing guard, both gloves held close to cheeks and chin, tucked elbows",
+        "neg": "gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff upright pose",
+    },
+    "lead_guard": {
+        "pos": "(extending left arm forward, outstretched arm, check jab toward right:1.32), rear glove guarding chin, wide athletic boxing stance, torso turned three-quarters",
+        "neg": "crouching, squatting, hunched, stiff pose, arm extended backward, both elbows tucked in, closed tight guard",
+    },
+    "low_guard": {
+        "pos": "(one arm lowered down at side near hip:1.35), asymmetrical arms, other glove raised guarding chin, relaxed counter-puncher boxing stance, wide stance",
+        "neg": "crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, punching, throwing punch",
+    },
+}
+
 DERIVED_SLOTS = [
-    ("fighting_pose", "파이팅 스탠딩", "fighting", "fighting_pose, upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest, facing right, looking ahead, focused gaze"),
+    ("fighting_pose", "파이팅 스탠딩", "fighting", FIGHT_POSE_PRESETS["high_guard"]["pos"]),
     ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
     ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
     ("03_angry", "03 진지(분노)", "expr", "serious intense expression, (furrowed brows, sharp glare:1.15), focused narrowed eyes, firm closed mouth, slight frown"),
@@ -1054,15 +1073,22 @@ def run_derived(
             ", nippleless, censored, barbie doll anatomy" if add_nipples else ""
         )
         if kind == "fighting":
+            preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
+            preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
+            pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
+            pl_low = pose_only.lower()
+            pose_parts = [] if "fighting_pose" in pl_low else ["fighting_pose"]
+            pose_parts.append(pose_only)
+            if "facing " not in pl_low:
+                pose_parts.append("facing right, looking ahead, focused gaze")
+            pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
-            pos = f"{common_pre}, full body, upright athletic boxing stance, standing tall, {tag}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, full body, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            preset_neg = preset_cfg.get("neg", "gloves covering face, stiff mannequin pose, arm extended backward")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "looking at viewer, eye contact, cropped, out of frame, "
-                "crouching, squatting, hunched, forward lean, bent knees, gloves covering face, "
-                "extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff pose, "
-                "washed out, pale colors, desaturated",
+                f"looking at viewer, eye contact, cropped, out of frame, {preset_neg}, washed out, pale colors, desaturated",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
             ]))
             if no_bra:
@@ -1071,7 +1097,7 @@ def run_derived(
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
             use_ref = ref_fn
-            use_lora = max(1.00, min(1.08, lora_str * 1.22))
+            use_lora = max(0.86, min(0.95, lora_str * 1.06)) if preset_id in ("lead_guard", "low_guard") else max(1.00, min(1.08, lora_str * 1.22))
             use_ip = round(min(0.48, ip_weight * 0.75), 2)
             use_end = 0.65
             use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0

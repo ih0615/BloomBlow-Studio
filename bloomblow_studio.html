@@ -561,12 +561,23 @@
           <label>기준 스탠딩 Ref (2단계에서 선택)</label>
           <input id="standRef" placeholder="스탠딩 목록에서 Ref 채택 또는 경로 입력" />
         </div>
-        <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
-          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">파이팅 포즈 기본 구도 · 시선 (파이팅 전용 기본값 — 필요 시 펼쳐 수정)</summary>
+        <div class="field">
+          <label>파이팅 포즈 스타일 프리셋 (본체 193종 기반)</label>
+          <select id="fightPosePreset" onchange="onFightPosePresetChange()">
+            <option value="high_guard" selected>하이 가드 — 직립 표준 (양손 가슴·턱 앞)</option>
+            <option value="compact_guard">전진 가드 — 낮은 중심 · 인파이터</option>
+            <option value="lead_guard">리드 가드 — 앞손 견제 · 아웃복서</option>
+            <option value="low_guard">로우 가드 — 한 손 내림 · 카운터</option>
+            <option value="custom">직접 입력</option>
+          </select>
+        </div>
+        <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · 우측 시선 자동 결합)</summary>
           <div class="field" style="margin-top:8px;">
-            <label>파이팅 포즈 전용 구도 태그</label>
-            <input id="fightPosePre" value="fighting_pose, upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest, facing right, looking ahead, focused gaze" />
+            <label>자세 전용 태그 (포즈 묘사만 입력)</label>
+            <input id="fightPosePre" value="upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest" oninput="onFightPoseTagInput()" />
           </div>
+          <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
         <div class="row">
           <div class="field" style="width:145px;">
@@ -1278,9 +1289,28 @@ document.addEventListener('keydown', (e) => {
   stepMove(e.key === 'ArrowRight' ? 1 : -1);
 });
 
+const FIGHT_POSE_PRESETS = {
+  high_guard: {
+    pos: 'upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest',
+    neg: 'crouching, squatting, hunched, forward lean, bent knees, gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff pose',
+  },
+  compact_guard: {
+    pos: 'forward athletic boxing stance, knees slightly bent, weight shifted forward, tight peek-a-boo boxing guard, both gloves held close to cheeks and chin, tucked elbows',
+    neg: 'gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff upright pose',
+  },
+  lead_guard: {
+    pos: '(extending left arm forward, outstretched arm, check jab toward right:1.32), rear glove guarding chin, wide athletic boxing stance, torso turned three-quarters',
+    neg: 'crouching, squatting, hunched, stiff pose, arm extended backward, both elbows tucked in, closed tight guard',
+  },
+  low_guard: {
+    pos: '(one arm lowered down at side near hip:1.35), asymmetrical arms, other glove raised guarding chin, relaxed counter-puncher boxing stance, wide stance',
+    neg: 'crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, punching, throwing punch',
+  },
+};
+
 const PROJECT_FIELD_IDS = [
   'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
-  'standLora', 'standPosePre', 'exprPosePre', 'motStyle', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
+  'standLora', 'standPosePre', 'fightPosePreset', 'fightPosePre', 'exprPosePre', 'motStyle', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
   'motMatchOutfit', 'bbFamily', 'bbGiven', 'bbNameOrder', 'bbAge', 'bbCountry', 'bbClass', 'bbArch', 'bbGrowth',
   'bbRange', 'bbOffense', 'bbDefense', 'bbMotif', 'bbCatch', 'bbProfile', 'bbSns', 'bbHashJp', 'bbHashEn',
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
@@ -1744,10 +1774,17 @@ function buildDerivedPromptText(slot, tagOverride='') {
     ? (', sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top' + (addNipples ? ', nippleless, censored, barbie doll anatomy' : ''))
     : '';
   if (slot === 'fighting_pose') {
-    const ftag = tagOverride || document.getElementById('fightPosePre').value.trim() || tag;
+    const presetId = document.getElementById('fightPosePreset')?.value || 'high_guard';
+    const presetCfg = FIGHT_POSE_PRESETS[presetId];
+    const poseOnly = (tagOverride || document.getElementById('fightPosePre').value.trim() || presetCfg?.pos || tag).trim();
+    const plLow = poseOnly.toLowerCase();
+    const pParts = plLow.includes('fighting_pose') ? [] : ['fighting_pose'];
+    pParts.push(poseOnly);
+    if (!plLow.includes('facing ')) pParts.push('facing right, looking ahead, focused gaze');
+    const pNeg = presetCfg ? presetCfg.neg : 'gloves covering face, stiff mannequin pose, arm extended backward';
     return {
-      pos: `${pre}, full body, ${ftag}, ${custom}${bareExtra}, ${suf}`,
-      neg: `${neg}, looking at viewer, eye contact, cropped, out of frame${bareNeg}`,
+      pos: `${pre}, full body, ${pParts.join(', ')}, ${custom}${bareExtra}, vibrant colors, rich shading, ${suf}`,
+      neg: `${neg}, looking at viewer, eye contact, cropped, out of frame, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);
@@ -1826,12 +1863,34 @@ function updateFrameModalPromptPreview() {
   el.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}`;
 }
 
+function onFightPosePresetChange() {
+  const pid = document.getElementById('fightPosePreset').value;
+  if (FIGHT_POSE_PRESETS[pid]) {
+    document.getElementById('fightPosePre').value = FIGHT_POSE_PRESETS[pid].pos;
+  }
+  updatePromptPreviews();
+  scheduleSaveProjectState();
+}
+
+function onFightPoseTagInput() {
+  const txt = document.getElementById('fightPosePre').value.trim();
+  const sel = document.getElementById('fightPosePreset');
+  const match = Object.keys(FIGHT_POSE_PRESETS).find(k => FIGHT_POSE_PRESETS[k].pos === txt);
+  sel.value = match || 'custom';
+  updatePromptPreviews();
+}
+
 function updatePromptPreviews() {
   const sEl = document.getElementById('standingFullPromptPreview');
   if (sEl) {
     const basePre = [document.getElementById('illBasePre').value.trim(), document.getElementById('standPosePre').value.trim()].filter(Boolean).join(', ');
     const suf = document.getElementById('illBasePost').value.trim() || 'simple background, white background';
     sEl.textContent = [basePre, joinCustomParts(readCustomParts(), true), suf].filter(Boolean).join(', ');
+  }
+  const fEl = document.getElementById('fightPromptPreview');
+  if (fEl) {
+    const r = buildDerivedPromptText('fighting_pose');
+    fEl.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}`;
   }
   const eEl = document.getElementById('exprPromptPreview');
   if (eEl) {
@@ -2438,6 +2497,7 @@ function derivedPayload(slotsList, overrides={}) {
     base_suffix: document.getElementById('illBasePost').value.trim(),
     negative: document.getElementById('illNeg').value.trim(),
     expr_pose_prefix: document.getElementById('exprPosePre')?.value.trim() || '',
+    fight_pose_preset: document.getElementById('fightPosePreset')?.value || 'high_guard',
     slots: slotsList,
     seed: Number(overrides.seed ?? document.getElementById('derSeed').value),
     steps: Number(document.getElementById('illSteps').value),
