@@ -1667,28 +1667,34 @@ def import_bbpack(bbpack_bytes: bytes, base_dir: str, motions_dir: str, log=None
             mdef = json.loads(zf.read(mset_arc).decode("utf-8"))
             canvas_sz = int(mdef.get("canvasSize") or 1254)
             style_dir = os.path.join(gmf.SEED_ROOT, style)
-            valid_map = {}
+            valid_by_motion = {}
             if os.path.isdir(style_dir):
                 for fr in gmf.list_all_frames(style):
                     mot_k, ord_k = fr.rsplit("-", 1)
                     if ord_k.isdigit():
-                        valid_map[(mot_k, int(ord_k))] = fr
+                        valid_by_motion.setdefault(mot_k, []).append((int(ord_k), fr))
+                for mot_k in valid_by_motion:
+                    valid_by_motion[mot_k] = [x[1] for x in sorted(valid_by_motion[mot_k], key=lambda t: t[0])]
             mbase = os.path.dirname(mset_arc)
             for mot, minfo in (mdef.get("motions") or {}).items():
                 sheet_rel = minfo.get("sheet") or f"{mot}.png"
                 sheet_p = f"{mbase}/{sheet_rel}".lstrip("/") if mbase else sheet_rel
                 if sheet_p not in names:
                     continue
+                pack_frames = sorted(minfo.get("frames") or [], key=lambda x: int(x.get("order") or 0))
+                if valid_by_motion:
+                    targets = valid_by_motion.get(mot) or []
+                    if not targets:
+                        continue
+                    # Drop prepended shared frames (e.g. hit_small-1 on hit_hook_small/big) when matching style frames
+                    if len(pack_frames) > len(targets):
+                        pack_frames = pack_frames[-len(targets):]
+                    pairs = list(zip(targets, pack_frames))
+                else:
+                    pairs = [(f"{mot}-{int(fm.get('order') or 0)}", fm) for fm in pack_frames]
                 with Image.open(io.BytesIO(zf.read(sheet_p))) as ms_im:
                     ms_rgba = ms_im.convert("RGBA")
-                    for fm in minfo.get("frames") or []:
-                        ord_i = int(fm.get("order") or 0)
-                        if valid_map:
-                            if (mot, ord_i) not in valid_map:
-                                continue
-                            fr_name = valid_map[(mot, ord_i)]
-                        else:
-                            fr_name = f"{mot}-{ord_i}"
+                    for fr_name, fm in pairs:
                         c, tr = fm["cell"], fm["trim"]
                         patch = ms_rgba.crop((c["x"], c["y"], c["x"] + c["width"], c["y"] + c["height"]))
                         full = Image.new("RGBA", (canvas_sz, canvas_sz), (0, 0, 0, 0))
