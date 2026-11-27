@@ -27,12 +27,12 @@ FIGHT_POSE_PRESETS = {
         "neg": "gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff upright pose",
     },
     "lead_guard": {
-        "pos": "(extending left arm forward, outstretched arm, check jab toward right:1.32), rear glove guarding chin, wide athletic boxing stance, torso turned three-quarters",
-        "neg": "crouching, squatting, hunched, stiff pose, arm extended backward, both elbows tucked in, closed tight guard",
+        "pos": "(punching forward, outstretched straight arm reaching toward right:1.40), rear glove tucked guarding chin, wide athletic boxing stance, torso angled right",
+        "neg": "crouching, squatting, hunched, stiff pose, arm extended backward, punching left, reaching left, looking away from fist, both elbows bent, hands together",
     },
     "low_guard": {
-        "pos": "(one arm lowered down at side near hip:1.35), asymmetrical arms, other glove raised guarding chin, relaxed counter-puncher boxing stance, wide stance",
-        "neg": "crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, punching, throwing punch",
+        "pos": "(one arm lowered down at side past hip:1.42), asymmetrical arms, other arm raised guarding chin, relaxed counter-puncher boxing stance, wide stance, torso angled right",
+        "neg": "crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, punching, throwing punch, extra arms, extra hands, glove on waist",
     },
 }
 
@@ -934,6 +934,7 @@ def run_derived(
     # Crop head & chest via foreground bbox so sports bra/topless upper chest transfers without waist/shorts
     face_ref_fn = "bbstudio_derived_face_ref.png"
     expr_face_ref_fn = "bbstudio_derived_bust_ref.png"
+    fight_ref_fn = ref_fn
     with Image.open(ref_image) as im_r:
         cut_r = cutout_solid_bg(im_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
         bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, im_r.width, im_r.height)
@@ -954,6 +955,8 @@ def run_derived(
         bust_cut = cut_r.crop(bust_box)
         if _head_facing_delta(np.asarray(bust_cut.convert("RGB")), np.asarray(bust_cut.getchannel("A")) > 25) < -0.01:
             bust_img = bust_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            fight_ref_fn = "bbstudio_derived_fight_ref_r.png"
+            im_r.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(os.path.join(gmf.COMFY_INPUT, fight_ref_fn))
         bust_img.save(os.path.join(gmf.COMFY_INPUT, expr_face_ref_fn))
 
     raw_parts = params.get("custom_parts")
@@ -1080,7 +1083,7 @@ def run_derived(
             pose_parts = [] if "fighting_pose" in pl_low else ["fighting_pose"]
             pose_parts.append(pose_only)
             if "facing " not in pl_low:
-                pose_parts.append("facing right, looking ahead, focused gaze")
+                pose_parts.append("body facing right, shoulders angled right, looking right, focused gaze")
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
@@ -1088,7 +1091,7 @@ def run_derived(
             preset_neg = preset_cfg.get("neg", "gloves covering face, stiff mannequin pose, arm extended backward")
             use_neg = ", ".join(filter(None, [
                 neg,
-                f"looking at viewer, eye contact, cropped, out of frame, {preset_neg}, washed out, pale colors, desaturated",
+                f"looking at viewer, eye contact, facing left, looking left, cropped, out of frame, {preset_neg}, washed out, pale colors, desaturated",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
             ]))
             if no_bra:
@@ -1096,7 +1099,7 @@ def run_derived(
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            use_ref = ref_fn
+            use_ref = fight_ref_fn
             use_lora = max(0.86, min(0.95, lora_str * 1.06)) if preset_id in ("lead_guard", "low_guard") else max(1.00, min(1.08, lora_str * 1.22))
             use_ip = round(min(0.48, ip_weight * 0.75), 2)
             use_end = 0.65
