@@ -19,12 +19,12 @@ import generate_motion_frames as gmf
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest",
-        "neg": "crouching, squatting, hunched, forward lean, bent knees, gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff pose",
+        "pos": "standing, hands up, legs apart",
+        "neg": "punching, outstretched arm, crouching, squatting, hunched, stiff pose",
     },
     "compact_guard": {
-        "pos": "forward athletic boxing stance, knees slightly bent, weight shifted forward, tight peek-a-boo boxing guard, both gloves held close to cheeks and chin, tucked elbows",
-        "neg": "gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff upright pose",
+        "pos": "hands up, looking to the side, legs apart",
+        "neg": "punching, outstretched arm, stiff upright pose",
     },
     "lead_guard": {
         "pos": "(punching forward, outstretched straight arm reaching toward right:1.40), rear glove tucked guarding chin, wide athletic boxing stance, torso angled right",
@@ -32,7 +32,7 @@ FIGHT_POSE_PRESETS = {
     },
     "low_guard": {
         "pos": "(one arm lowered down at side past hip:1.42), asymmetrical arms, other arm raised guarding chin, relaxed counter-puncher boxing stance, wide stance, torso angled right",
-        "neg": "crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, punching, throwing punch, extra arms, extra hands, glove on waist",
+        "neg": "crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, both hands on hips, hands on hips, punching, throwing punch, extra arms, extra hands, glove on waist, jacket, cape, bolero",
     },
 }
 
@@ -1080,15 +1080,13 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            pose_parts = [] if "fighting_pose" in pl_low else ["fighting_pose"]
+            pose_parts = [] if "fighting_pose" in pl_low else ["fighting_pose", "fighting stance"]
             pose_parts.append(pose_only)
-            if "facing " not in pl_low:
-                pose_parts.append("body facing right, shoulders angled right, looking right, focused gaze")
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
             pos = f"{common_pre}, full body, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
-            preset_neg = preset_cfg.get("neg", "gloves covering face, stiff mannequin pose, arm extended backward")
+            preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
                 f"looking at viewer, eye contact, facing left, looking left, cropped, out of frame, {preset_neg}, washed out, pale colors, desaturated",

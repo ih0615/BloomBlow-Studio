@@ -572,10 +572,10 @@
           </select>
         </div>
         <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
-          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · 우측 시선 자동 결합)</summary>
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
           <div class="field" style="margin-top:8px;">
             <label>자세 전용 태그 (포즈 묘사만 입력)</label>
-            <input id="fightPosePre" value="upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest" oninput="onFightPoseTagInput()" />
+            <input id="fightPosePre" value="standing, hands up, legs apart" oninput="onFightPoseTagInput()" />
           </div>
           <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
@@ -1291,12 +1291,12 @@ document.addEventListener('keydown', (e) => {
 
 const FIGHT_POSE_PRESETS = {
   high_guard: {
-    pos: 'upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest',
-    neg: 'crouching, squatting, hunched, forward lean, bent knees, gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff pose',
+    pos: 'standing, hands up, legs apart',
+    neg: 'punching, outstretched arm, crouching, squatting, hunched, stiff pose',
   },
   compact_guard: {
-    pos: 'forward athletic boxing stance, knees slightly bent, weight shifted forward, tight peek-a-boo boxing guard, both gloves held close to cheeks and chin, tucked elbows',
-    neg: 'gloves covering face, extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff upright pose',
+    pos: 'hands up, looking to the side, legs apart',
+    neg: 'punching, outstretched arm, stiff upright pose',
   },
   lead_guard: {
     pos: '(punching forward, outstretched straight arm reaching toward right:1.40), rear glove tucked guarding chin, wide athletic boxing stance, torso angled right',
@@ -1304,7 +1304,7 @@ const FIGHT_POSE_PRESETS = {
   },
   low_guard: {
     pos: '(one arm lowered down at side past hip:1.42), asymmetrical arms, other arm raised guarding chin, relaxed counter-puncher boxing stance, wide stance, torso angled right',
-    neg: 'crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, punching, throwing punch, extra arms, extra hands, glove on waist',
+    neg: 'crouching, squatting, hunched, gloves covering face, both hands raised near face, symmetrical guard, both hands on hips, hands on hips, punching, throwing punch, extra arms, extra hands, glove on waist, jacket, cape, bolero',
   },
 };
 
@@ -1778,10 +1778,9 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const presetCfg = FIGHT_POSE_PRESETS[presetId];
     const poseOnly = (tagOverride || document.getElementById('fightPosePre').value.trim() || presetCfg?.pos || tag).trim();
     const plLow = poseOnly.toLowerCase();
-    const pParts = plLow.includes('fighting_pose') ? [] : ['fighting_pose'];
+    const pParts = plLow.includes('fighting_pose') ? [] : ['fighting_pose', 'fighting stance'];
     pParts.push(poseOnly);
-    if (!plLow.includes('facing ')) pParts.push('body facing right, shoulders angled right, looking right, focused gaze');
-    const pNeg = presetCfg ? presetCfg.neg : 'gloves covering face, stiff mannequin pose, arm extended backward';
+    const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
       pos: `${pre}, full body, ${pParts.join(', ')}, ${custom}${bareExtra}, vibrant colors, rich shading, ${suf}`,
       neg: `${neg}, looking at viewer, eye contact, facing left, looking left, cropped, out of frame, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
