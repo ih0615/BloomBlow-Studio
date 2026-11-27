@@ -18,7 +18,7 @@ from PIL import Image
 import generate_motion_frames as gmf
 
 DERIVED_SLOTS = [
-    ("fighting_pose", "파이팅 스탠딩", "fighting", "fighting_pose, upright stance, standing tall, chest out, boxing stance, raised boxing gloves, facing right, looking ahead, focused gaze"),
+    ("fighting_pose", "파이팅 스탠딩", "fighting", "fighting_pose, upright boxing stance, standing tall, slight three-quarter turn, both hands up in tight boxing guard, bent elbows tucked in, fists near chin and chest, facing right, looking ahead, focused gaze"),
     ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
     ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
     ("03_angry", "03 진지(분노)", "expr", "serious intense expression, (furrowed brows, sharp glare:1.15), focused narrowed eyes, firm closed mouth, slight frown"),
@@ -1056,11 +1056,13 @@ def run_derived(
         if kind == "fighting":
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
-            pos = f"{common_pre}, full body, upright stance, standing tall, {tag}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, full body, upright athletic boxing stance, standing tall, {tag}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             use_neg = ", ".join(filter(None, [
                 neg,
                 "looking at viewer, eye contact, cropped, out of frame, "
-                "crouching, squatting, hunched, forward lean, bent knees, gloves covering face, washed out, pale colors, desaturated",
+                "crouching, squatting, hunched, forward lean, bent knees, gloves covering face, "
+                "extended arm, outstretched arm, straight arm, punching, throwing punch, wide open arms, stiff pose, "
+                "washed out, pale colors, desaturated",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
             ]))
             if no_bra:
