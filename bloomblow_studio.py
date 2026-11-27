@@ -884,7 +884,7 @@ def _run_motion_job(params: dict):
 
         style = params.get("style", "medium")
         req_frames = params.get("frames") or ["all"]
-        frames = gmf.list_all_frames(style) if req_frames == ["all"] else list(req_frames)
+        frames = gmf.order_frames_anchor_first(gmf.list_all_frames(style) if req_frames == ["all"] else list(req_frames))
         skip_existing = bool(params.get("skip_existing", False))
 
         args = argparse.Namespace(
@@ -916,8 +916,8 @@ def _run_motion_job(params: dict):
         ref_fn = ""
         if args.ref_image:
             assert os.path.exists(args.ref_image), f"참조 일러스트가 없습니다: {args.ref_image}"
-            ref_fn = f"{work_prefix}_ref{os.path.splitext(args.ref_image)[1]}"
-            shutil.copy2(args.ref_image, os.path.join(gmf.COMFY_INPUT, ref_fn))
+            ref_fn = gmf.stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
+        anchor_fn = ""
 
         with _LOCK:
             _JOB["total"] = len(frames)
@@ -937,6 +937,10 @@ def _run_motion_job(params: dict):
                     _JOB["progress"] = idx
                 _log(f"[{idx}/{len(frames)}] 스킵: {fr}")
                 continue
+            idle_p = gmf.motion_frame_path(out_dir, "idle-1")
+            if not anchor_fn and fr != "idle-1" and os.path.isfile(idle_p):
+                anchor_fn = gmf.stage_ip_ref_square(idle_p, f"{work_prefix}_anchor.png")
+            cur_anchor = "" if fr == "idle-1" else anchor_fn
             _log(f"[{idx}/{len(frames)}] 워크플로우 2 실행 중: {fr} (seed={args.seed})")
             base_fn, mask_fn, canny_fn, ctx = gmf.prepare_inputs(
                 style,
@@ -957,10 +961,10 @@ def _run_motion_job(params: dict):
                 sole_rgb=colors["sole_rgb"],
             )
             try:
-                gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
+                gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
             except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
                 if _ensure_comfy_recovery(exc):
-                    gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
+                    gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
                 else:
                     raise
             gmf.composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)

@@ -118,6 +118,10 @@ def parse_args():
     p.add_argument("--canny-strength", type=float, default=0.55)
     p.add_argument("--denoise", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--sampler", default="euler")
+    p.add_argument("--scheduler", default="normal")
+    p.add_argument("--anchor-ref", default="", help="Optional motion anchor frame PNG (e.g. idle-1)")
+    p.add_argument("--ip-combine", default="concat", choices=("concat", "norm average", "average"))
     p.add_argument("--out-dir", default=os.path.join(COMFY_OUTPUT, "BloomBlowAuto"))
     p.add_argument("--skip-existing", action="store_true", help="Skip frames whose output PNG already exists")
     p.add_argument("--no-gif", action="store_true", help="Skip writing per-motion animated GIFs into _motion_gifs")
@@ -396,6 +400,15 @@ def build_face_hair_masks(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.n
     return hair_raw, hair_zone, eye_protect, bool(np.any(eye_raw))
 
 
+def _extract_tie_color(hair_prompt: str) -> str:
+    """Return explicit ribbon/tie color name from hair prompt (e.g. 'white' from 'white ribbon')."""
+    hp = (hair_prompt or "").lower()
+    m = re.search(r"\b([a-z]+)\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie|tie)\b", hp)
+    if m and m.group(1) in CLOTH_COLOR_ALIASES:
+        return m.group(1)
+    return ""
+
+
 def _infer_hair_rgb(hair_prompt: str) -> tuple[int, int, int] | None:
     hp = (hair_prompt or "").lower()
     if any(k in hp for k in ("multicolor", "rainbow", "two-tone", "two tone", "gradient", "ombre")):
@@ -655,14 +668,18 @@ def prepare_inputs(
         silv = np.clip(gray_work.astype(np.float32) * 0.72 + (80.0 if bright_hair else 25.0), 20, 248).astype(np.uint8)
         base_for_inpaint = rgb_work.copy()
         base_for_inpaint[hair_tint] = np.stack([silv] * 3, axis=-1)[hair_tint]
+    tie_col_name = _extract_tie_color(hair_prompt)
+    tie_rgb = CLOTH_COLOR_ALIASES.get(tie_col_name) if tie_col_name else None
+    if has_seed_ties and tie_rgb is not None:
+        base_for_inpaint = recolor_part(base_for_inpaint, match_colors(mat_work, [HAIR_TIE_RGB]), tie_rgb)
     if np.any(twin_tuft_mask):
         # Seed shaded hair color & ribbon ties inside fixed-height tuft guides to stabilize crown height
         tuft_col = np.array(hair_rgb, dtype=np.uint8) if hair_rgb is not None else np.median(base_for_inpaint[hair_raw], axis=0).astype(np.uint8)
         fill_t = twin_tuft_mask & (~hair_raw) & (~skin_raw) & (~gloves_raw)
         base_for_inpaint[fill_t] = tuft_col
         if np.any(twin_tie_mask):
-            tie_col = _infer_secondary_color(hp_low, tuple(int(v) for v in tuft_col)) or (238, 238, 240)
-            base_for_inpaint[twin_tie_mask] = np.array(tie_col, dtype=np.uint8)
+            eff_tie = tie_rgb or _infer_secondary_color(hp_low, tuple(int(v) for v in tuft_col)) or (238, 238, 240)
+            base_for_inpaint[twin_tie_mask] = np.array(eff_tie, dtype=np.uint8)
 
     # Preserve interior bang strand Canny near face skin unless prompt asks for a different bang/silhouette style
     canny_edges = cv2.Canny(gray_work, 80, 180)
@@ -784,7 +801,25 @@ def _rgb_to_label(rgb: tuple[int, int, int] | None) -> str:
     return min(SKIRT_COLORS.items(), key=lambda kv: sum((a - b) ** 2 for a, b in zip(rgb, kv[1])))[0]
 
 
-def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str, args, has_eyes: bool = True) -> str:
+def stage_ip_ref_square(src_path: str, dst_fn: str, size: int = 1024) -> str:
+    """Letterbox reference PNG onto a white square so CLIP-ViT-H never crops ribbons or boots."""
+    with Image.open(src_path) as im:
+        rgba = im.convert("RGBA")
+        scale = min(size / rgba.width, size / rgba.height)
+        nw, nh = max(1, int(round(rgba.width * scale))), max(1, int(round(rgba.height * scale)))
+        resized = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+        canvas.paste(resized, ((size - nw) // 2, (size - nh) // 2), resized)
+        canvas.convert("RGB").save(os.path.join(COMFY_INPUT, dst_fn))
+    return dst_fn
+
+
+def order_frames_anchor_first(frames: list[str]) -> list[str]:
+    """Ensure 'idle-1' runs first when present so it can anchor subsequent frames."""
+    return ["idle-1", *[f for f in frames if f != "idle-1"]] if "idle-1" in frames else list(frames)
+
+
+def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str, args, has_eyes: bool = True, anchor_fn: str = "") -> str:
     motion_name, order_str = frame.rsplit("-", 1)
     motion_tag = f"motion_{motion_name}, frame_{int(order_str):02d}"
     accent_col = _color_label(getattr(args, "accent_color", "")) or (first_color_name(getattr(args, "skirt_prompt", "")) if args.skirt else "")
@@ -826,10 +861,25 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         hair_pos += ", hair down, loose hair"
         neg += ", ponytail, high ponytail, side ponytail, twin tails, tied hair, hair tie, hairband, hair ribbon, red ribbon"
     else:
-        if "ribbon" not in hp_low and "bow" not in hp_low:
+        has_rib = any(k in hp_low for k in ("ribbon", "bow", "hairband", "hair tie"))
+        if not has_rib:
             neg += ", hair ribbon, hair bow, ribbon, bow"
-        if not any(k in hp_low for k in ("white", "silver", "white tie", "white ribbon", "hairband")):
-            neg += ", white hairband, white hair tie, white ribbon"
+        else:
+            tie_col = _extract_tie_color(hair_pos)
+            if tie_col:
+                hair_pos = re.sub(
+                    rf"\b{re.escape(tie_col)}\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)\b",
+                    r"(\g<0>:1.25)",
+                    hair_pos,
+                    flags=re.IGNORECASE,
+                )
+                white_fam = {"white", "silver", "grey", "gray"}
+                skip_rib = white_fam if tie_col in white_fam else {tie_col}
+                for stray in ("red", "white", "black", "pink", "blue", "navy", "purple", "green", "yellow", "teal", "brown", "orange"):
+                    if stray not in skip_rib:
+                        neg += f", {stray} ribbon, {stray} bow, {stray} hairband, {stray} hair tie"
+            elif not any(k in hp_low for k in ("white", "silver", "white tie", "white ribbon", "hairband")):
+                neg += ", white hairband, white hair tie, white ribbon"
     if not has_eyes:
         hair_pos += ", hair over eyes, bangs covering eyes"
         neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
@@ -882,26 +932,35 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         "13": {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "control_net": ["12", 0], "image": ["7", 0], "strength": args.canny_strength, "start_percent": 0.0, "end_percent": 0.85}},
         "14": {"class_type": "KSampler", "inputs": {
             "model": ["2", 0], "seed": args.seed, "steps": 28, "cfg": 6.5,
-            "sampler_name": "euler_ancestral", "scheduler": "normal",
+            "sampler_name": getattr(args, "sampler", "euler"),
+            "scheduler": getattr(args, "scheduler", "normal"),
             "positive": ["13", 0], "negative": ["13", 1],
             "latent_image": ["10", 0], "denoise": denoise_val
         }},
         "15": {"class_type": "VAEDecode", "inputs": {"samples": ["14", 0], "vae": ["1", 2]}},
         "16": {"class_type": "SaveImage", "inputs": {"images": ["15", 0], "filename_prefix": prefix}}
     }
-    if ref_fn:
+    primary_ip = ref_fn or anchor_fn
+    secondary_ip = anchor_fn if (ref_fn and anchor_fn and anchor_fn != ref_fn) else ""
+    if primary_ip:
         if topless and not ref_is_topless:
             ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.35), 0.62
         elif topless:
             ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.36), 0.62
         else:
             ip_wt_type, ip_w, ip_end_at = "linear", args.ip_weight, 0.85
+        ip_combine = getattr(args, "ip_combine", "concat")
         wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"}}
         wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
-        wf["22"] = {"class_type": "LoadImage", "inputs": {"image": ref_fn}}
+        wf["22"] = {"class_type": "LoadImage", "inputs": {"image": primary_ip}}
+        ip_img_ref = ["22", 0]
+        if secondary_ip:
+            wf["24"] = {"class_type": "LoadImage", "inputs": {"image": secondary_ip}}
+            wf["25"] = {"class_type": "ImageBatch", "inputs": {"image1": ["22", 0], "image2": ["24", 0]}}
+            ip_img_ref = ["25", 0]
         wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
-            "model": ["2", 0], "ipadapter": ["20", 0], "image": ["22", 0], "clip_vision": ["21", 0],
-            "weight": ip_w, "weight_type": ip_wt_type, "combine_embeds": "concat",
+            "model": ["2", 0], "ipadapter": ["20", 0], "image": ip_img_ref, "clip_vision": ["21", 0],
+            "weight": ip_w, "weight_type": ip_wt_type, "combine_embeds": ip_combine if secondary_ip else "concat",
             "start_at": 0.0, "end_at": ip_end_at, "embeds_scaling": "V only"
         }}
         wf["14"]["inputs"]["model"] = ["23", 0]
@@ -1473,7 +1532,7 @@ def list_all_frames(style: str) -> list[str]:
 def main():
     args = parse_args()
     sync_program_loras()
-    frames = list_all_frames(args.style) if args.frames == ["all"] else args.frames
+    frames = order_frames_anchor_first(list_all_frames(args.style) if args.frames == ["all"] else args.frames)
     os.makedirs(args.out_dir, exist_ok=True)
     prev_dir = os.path.join(args.out_dir, "_dark_preview")
     os.makedirs(prev_dir, exist_ok=True)
@@ -1482,8 +1541,12 @@ def main():
     ref_fn = ""
     if args.ref_image:
         assert os.path.exists(args.ref_image), f"Missing --ref-image: {args.ref_image}"
-        ref_fn = f"{work_prefix}_ref{os.path.splitext(args.ref_image)[1]}"
-        shutil.copy2(args.ref_image, os.path.join(COMFY_INPUT, ref_fn))
+        ref_fn = stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
+    anchor_arg = getattr(args, "anchor_ref", "")
+    anchor_fn = ""
+    if anchor_arg and anchor_arg.lower() != "none":
+        assert os.path.exists(anchor_arg), f"Missing --anchor-ref: {anchor_arg}"
+        anchor_fn = stage_ip_ref_square(anchor_arg, f"{work_prefix}_anchor.png")
 
     colors = resolve_outfit_colors(args)
     for i, fr in enumerate(frames, 1):
@@ -1492,6 +1555,9 @@ def main():
         if args.skip_existing and os.path.exists(out_png):
             print(f"[{i}/{len(frames)}] Skip existing {fr}", flush=True)
             continue
+        idle_p = motion_frame_path(args.out_dir, "idle-1")
+        if anchor_arg.lower() != "none" and not anchor_fn and fr != "idle-1" and os.path.isfile(idle_p):
+            anchor_fn = stage_ip_ref_square(idle_p, f"{work_prefix}_anchor.png")
         base_fn, mask_fn, canny_fn, ctx = prepare_inputs(
             args.style,
             fr,
@@ -1510,7 +1576,8 @@ def main():
             trim_rgb=colors["trim_rgb"],
             sole_rgb=colors["sole_rgb"],
         )
-        gen_path = run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"])
+        cur_anchor = "" if fr == "idle-1" else anchor_fn
+        gen_path = run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
         composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)
         print(f"[{i}/{len(frames)}] Saved {out_png}", flush=True)
 
