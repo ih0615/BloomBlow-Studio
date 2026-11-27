@@ -151,7 +151,7 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
         glv = parts.get("gloves", "")
         bts = parts.get("boots", "")
         if emphasize_parts:
-            bot = _emph_color_part(bot, 1.25, 1.10)
+            bot = _emph_color_part(bot, 1.35, 1.10)
             glv = _emph_color_part(glv, 1.35, 1.20)
             bts = _emph_color_part(bts, 1.25, 1.15)
         seq.extend([bot, glv, bts])
@@ -165,6 +165,26 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
         if filtered:
             seq.append(filtered)
     return ", ".join(s.strip() for s in seq if s and s.strip())
+
+
+def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bool = True) -> str:
+    """Return consistent negative guards (suppress unrequested choker and stray skirt color bleed)."""
+    cust_low = custom_str.lower()
+    negs = []
+    if "choker" not in cust_low and "collar" not in cust_low:
+        negs.append("choker, neck ribbon, collar")
+    bot_txt = (parts_obj.get("bottom") or "").strip().lower()
+    if include_lower and "skirt" in bot_txt:
+        negs.append("boxing shorts, belt buckle, metal buckle, waistband emblem, belt emblem")
+        main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
+        bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
+        if bot_col:
+            blue_fam = {"blue", "navy", "cyan", "teal", "aqua"}
+            skip = blue_fam if bot_col in blue_fam else {bot_col}
+            for stray in ("red", "white", "black", "pink", "gray", "blue", "navy", "purple", "green", "yellow", "teal"):
+                if stray not in skip:
+                    negs.append(f"{stray} skirt, {stray} pleated skirt")
+    return ", ".join(negs)
 
 SEED_MOTION_IDS = (
     "idle", "step", "back", "sway", "ducking", "guard_low", "guard_high",
@@ -787,6 +807,7 @@ def run_standing(
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
         "punching, throwing punch, extended arm, lunging, crouching, hunched, washed out, pale colors, desaturated, faded colors",
+        _illust_consistency_negs(parts_obj, custom_str, include_lower=True),
     ]))
     if no_bra:
         neg = ", ".join(filter(None, [
@@ -1036,10 +1057,12 @@ def run_derived(
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
             pos = f"{common_pre}, full body, upright stance, standing tall, {tag}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
-            use_neg = (
-                f"{neg}, looking at viewer, eye contact, cropped, out of frame, "
-                f"crouching, squatting, hunched, forward lean, bent knees, gloves covering face, washed out, pale colors, desaturated"
-            )
+            use_neg = ", ".join(filter(None, [
+                neg,
+                "looking at viewer, eye contact, cropped, out of frame, "
+                "crouching, squatting, hunched, forward lean, bent knees, gloves covering face, washed out, pale colors, desaturated",
+                _illust_consistency_negs(parts_obj, custom, include_lower=True),
+            ]))
             if no_bra:
                 use_neg += (
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"

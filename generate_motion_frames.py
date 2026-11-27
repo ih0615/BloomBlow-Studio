@@ -798,11 +798,14 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     topless = bool(getattr(args, "topless", False))
     top_txt = "topless, bare chest, breasts, nipples, nsfw" if topless else f"{bra_col} sports bra"
     trim_col = _rgb_to_label(_infer_secondary_color(getattr(args, "skirt_prompt", ""), parse_color(shorts_col or bra_col)))
+    sp_txt = (getattr(args, "skirt_prompt", "") or "").strip()
+    sp_main_col = first_color_name(re.split(r"\bwith\b", sp_txt.lower(), maxsplit=1)[0], CLOTH_COLOR_ALIASES) or shorts_col
     if args.skirt:
-        wb_txt = f", ribbed {trim_col} waistband, {trim_col} trim" if (trim_col and "waistband" not in args.skirt_prompt.lower()) else ", ribbed waistband"
-        bot_txt = f"{args.skirt_prompt}, pleated skirt, skirt hem{wb_txt}"
+        wb_txt = f", ribbed {trim_col} waistband, {trim_col} trim" if (trim_col and "waistband" not in sp_txt.lower()) else ", ribbed waistband"
+        sk_emph = f"({sp_main_col} pleated skirt, {sp_txt}:1.30)" if sp_main_col else f"{sp_txt}, pleated skirt"
+        bot_txt = f"{sk_emph}, skirt hem{wb_txt}"
     elif args.match_outfit:
-        bot_txt = f"{shorts_col} boxing shorts with {trim_col or 'white'} trim, ribbed waistband"
+        bot_txt = f"({shorts_col} boxing shorts:1.25) with {trim_col or 'white'} trim, ribbed waistband"
     else:
         bot_txt = "cyan shorts"
     outfit_txt = f"{top_txt}, {bot_txt}, {boot_txt}, {glove_txt}"
@@ -855,10 +858,13 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
             "waistband emblem, belt emblem, belt logo, waistband logo, waist patch, center patch, belt ornament, "
             "waistband pattern, belt crest, white patch, decorative belt, insignia, emblem, belt flower, suspenders"
         )
-        sp_low = args.skirt_prompt.lower()
-        for stray in ("red", "pink", "gray", "grey", "beige", "blue", "navy", "purple"):
-            if stray not in sp_low and stray != accent_col:
-                neg += f", {stray} skirt, {stray} waistband"
+        blue_fam = {"blue", "navy", "cyan", "teal", "aqua"}
+        skip_sk = blue_fam if sp_main_col in blue_fam else ({sp_main_col} if sp_main_col else set())
+        for stray in ("red", "white", "black", "pink", "gray", "grey", "beige", "blue", "navy", "purple", "green", "yellow", "teal"):
+            if stray not in skip_sk:
+                neg += f", {stray} skirt, {stray} pleated skirt"
+            if stray != trim_col and stray != sp_main_col and stray not in sp_txt.lower():
+                neg += f", {stray} waistband"
 
     prefix = f"BloomBlowAutoTmp/{frame}"
     wf = {
