@@ -164,7 +164,7 @@ def _emph_color_part(text: str, main_w: float, trim_w: float) -> str:
     return f"({t}:{main_w:.2f})"
 
 
-def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: bool = False) -> str:
+def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: bool = False, garments_first: bool = False) -> str:
     """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
     hair = parts.get("hair", "")
@@ -177,30 +177,25 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
                 hair,
                 flags=re.IGNORECASE,
             )
-    seq = [hair, parts.get("eyes", ""), body_tag]
-    if parts.get("topless"):
-        seq.append("topless")
-    elif parts.get("top"):
-        top = parts.get("top", "")
-        seq.append(_emph_color_part(top, 1.30, 1.05) if emphasize_parts else top)
+    top_str = "topless" if parts.get("topless") else (
+        _emph_color_part(parts.get("top", ""), 1.30, 1.05) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
+    )
+    bot_str, glv_str, bts_str = "", "", ""
     if include_lower:
-        bot = parts.get("bottom", "")
-        glv = parts.get("gloves", "")
-        bts = parts.get("boots", "")
+        bot_str, glv_str, bts_str = parts.get("bottom", ""), parts.get("gloves", ""), parts.get("boots", "")
         if emphasize_parts:
-            bot = _emph_color_part(bot, 1.45, 1.05)
-            glv = _emph_color_part(glv, 1.35, 1.15)
-            bts = _emph_color_part(bts, 1.25, 1.10)
-        seq.extend([bot, glv, bts])
-        if parts.get("extra"):
-            seq.append(parts.get("extra", ""))
-    elif parts.get("extra"):
-        filtered = ", ".join(
-            p.strip() for p in parts["extra"].split(",")
-            if p.strip() and not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS)
-        )
-        if filtered:
-            seq.append(filtered)
+            bot_str = _emph_color_part(bot_str, 1.50, 1.05)
+            glv_str = _emph_color_part(glv_str, 1.35, 1.15)
+            bts_str = _emph_color_part(bts_str, 1.25, 1.10)
+    seq = [body_tag, top_str, bot_str, glv_str, hair, parts.get("eyes", ""), bts_str] if garments_first else [
+        hair, parts.get("eyes", ""), body_tag, top_str, bot_str, glv_str, bts_str
+    ]
+    if parts.get("extra"):
+        ext = parts.get("extra", "")
+        if not include_lower:
+            ext = ", ".join(p.strip() for p in ext.split(",") if p.strip() and not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
+        if ext:
+            seq.append(ext)
     return ", ".join(s.strip() for s in seq if s and s.strip())
 
 
@@ -212,14 +207,24 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
         negs.append("choker, neck ribbon, collar")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
-        negs.append("boxing shorts, belt buckle, waistband emblem, overskirt")
+        negs.append("(shorts:1.25), boxing shorts, boxing trunks, trunks, spats, multicolored skirt, two-tone skirt, belt buckle, waistband emblem, overskirt")
         main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
         bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
         if bot_col:
             skip = {"navy"} if bot_col == "navy" else ({"blue", "cyan", "teal", "aqua"} if bot_col in ("blue", "cyan", "teal", "aqua") else {bot_col})
-            for stray in ("white", "red", "black", "light blue", "pink", "gray", "blue", "navy", "green", "yellow", "teal", "purple"):
+            # Put colors already used by top/gloves/boots first so CLIP Chunk 1 blocks garment-to-skirt color bleed
+            other_cols = [
+                gmf.first_color_name((parts_obj.get(k) or "").lower(), gmf.CLOTH_COLOR_ALIASES)
+                for k in ("top", "gloves", "boots")
+            ]
+            ordered_strays = list(dict.fromkeys([
+                *(c for c in other_cols if c and c not in skip),
+                "white", "red", "black", "light blue", "pink", "gray", "blue", "navy", "green", "yellow", "teal", "cyan", "purple",
+            ]))
+            for stray in ordered_strays:
                 if stray not in skip:
-                    negs.append(f"{stray} skirt")
+                    # Strongly suppress garment-to-skirt bleed when top/gloves/boots use a different bright hue
+                    negs.append(f"({stray} skirt:1.30)" if stray in other_cols else f"{stray} skirt")
             if "red" not in bot_txt:
                 negs.append("red waistband")
     hair_txt = (parts_obj.get("hair") or "").strip().lower()
@@ -540,11 +545,14 @@ def assemble_expressions_sheet(derived_dir: str) -> str | None:
         bbox = cut.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox()
         if bbox:
             cut = cut.crop(bbox)
-        scale = (cell_h * 0.94) / float(max(1, cut.height))
+        scale = min(
+            (cell_w * 0.90) / float(max(1, cut.width)),
+            (cell_h * 0.94) / float(max(1, cut.height)),
+        )
         tw, th = max(1, int(round(cut.width * scale))), max(1, int(round(cut.height * scale)))
         resized = cut.resize((tw, th), Image.Resampling.LANCZOS)
         cell = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
-        cell.paste(resized, ((cell_w - tw) // 2, 10), resized)
+        cell.paste(resized, ((cell_w - tw) // 2, max(8, cell_h - th)), resized)
         sheet.paste(cell, ((i % 4) * cell_w, (i // 4) * cell_h), cell)
     out_sheet = os.path.join(derived_dir, "expressions_sheet.png")
     sheet.save(out_sheet, "PNG")
@@ -555,8 +563,8 @@ def _detect_face_box(rgb_np: np.ndarray) -> tuple[int, int, int, int] | None:
     """Locate upper-portrait core face skin bounding box (x0, y0, x1, y1), excluding blonde/pink hair."""
     h, w = rgb_np.shape[:2]
     rn, gn, bn = rgb_np[:, :, 0].astype(np.int16), rgb_np[:, :, 1].astype(np.int16), rgb_np[:, :, 2].astype(np.int16)
-    skin = (rn >= 190) & ((rn - gn) >= 4) & ((rn - gn) <= 40) & ((gn - bn) >= 2) & ((gn - bn) <= 36) & ((rn - bn) <= 68)
-    y_lo, y_hi = int(h * 0.20), int(h * 0.54)
+    skin = (rn >= 165) & ((rn - gn) >= 6) & ((rn - gn) <= 75) & ((rn - bn) >= 10) & ((rn - bn) <= 95) & (gn >= bn - 4)
+    y_lo, y_hi = int(h * 0.18), int(h * 0.60)
     n_c, _, stats, centroids = cv2.connectedComponentsWithStats(skin[y_lo:y_hi, :].astype(np.uint8))
     best_box = None
     best_area = 0
@@ -818,6 +826,14 @@ def exec_illust_comfy(
     raise TimeoutError("일러스트 생성 시간 초과")
 
 
+def _clean_bg_suffix(suffix: str) -> str:
+    """Emphasize plain white background so SDXL avoids geometric shapes or colored backdrops."""
+    s = (suffix or "").strip()
+    if "white background" in s.lower() and "(plain white background" not in s.lower():
+        return re.sub(r"\bwhite background\b", "(plain white background:1.28)", s, flags=re.IGNORECASE)
+    return s
+
+
 def run_standing(
     project_dir: str,
     params: dict,
@@ -842,18 +858,19 @@ def run_standing(
     add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
     stand_topless = "(topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
     bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
+    base_pre = re.sub(r"\bfull body\b", "(full body:1.25)", params.get("base_prefix", "").strip(), flags=re.IGNORECASE)
     parts = [
-        params.get("base_prefix", "").strip(),
+        base_pre,
         stand_topless,
         stand_body_str + bare_extra if stand_body_str else "",
         "vibrant colors, rich shading",
-        params.get("base_suffix", "").strip(),
+        _clean_bg_suffix(params.get("base_suffix", "")),
     ]
     pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
-        "punching, throwing punch, extended arm, lunging, crouching, hunched, washed out, pale colors, desaturated, faded colors",
+        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, geometric background, patterned background, gradient background, colored background, drop shadow, washed out, pale colors, desaturated",
         _illust_consistency_negs(parts_obj, custom_str, include_lower=True),
     ]))
     if no_bra:
@@ -1001,7 +1018,7 @@ def run_derived(
     body_type = normalize_body_type(params.get("body_type") or parts_obj.get("body"))
     parts_obj["body"] = body_type
     custom = join_custom_parts(parts_obj, include_lower=True) or custom
-    suffix = params.get("base_suffix", "simple background, white background").strip()
+    suffix = _clean_bg_suffix(params.get("base_suffix", "simple background, white background"))
     neg = params.get("negative", "").strip()
     seed_base = int(params.get("seed", 1000))
     steps = int(params.get("steps", 26))
@@ -1108,17 +1125,17 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            pose_parts = [] if "fighting_pose" in pl_low else ["fighting_pose", "fighting stance"]
+            pose_parts = [] if "fighting_pose" in pl_low else ["fighting_pose"]
             pose_parts.append(pose_only)
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
-            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom
-            pos = f"{common_pre}, full body, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=True) or custom
+            pos = f"{common_pre}, (full body:1.25), long legs, normal proportions, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
-                f"looking at viewer, eye contact, facing left, looking left, cropped, out of frame, {preset_neg}, washed out, pale colors, desaturated",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
+                f"looking at viewer, eye contact, facing left, looking left, cropped, out of frame, chibi, big head, short legs, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
             ]))
             if no_bra:
                 use_neg += (
@@ -1126,10 +1143,10 @@ def run_derived(
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
             use_ref = fight_ref_fn
-            use_lora = max(0.86, min(0.95, lora_str * 1.06)) if preset_id in ("lead_guard", "low_guard") else max(1.00, min(1.08, lora_str * 1.22))
-            use_ip = round(min(0.48, ip_weight * 0.75), 2)
-            use_end = 0.65
-            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
+            use_lora = max(0.86, min(0.95, lora_str * 1.06)) if preset_id in ("lead_guard", "low_guard") else max(0.92, min(0.98, lora_str * 1.12))
+            use_ip = round(min(0.28, ip_weight * 0.45), 2)
+            use_end = 0.45
+            use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
             # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
             canny_fn = ""
             use_canny_str, use_canny_end = 0.0, 0.0
@@ -1137,12 +1154,12 @@ def run_derived(
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             expr_pose = (
                 params.get("expr_pose_prefix")
-                or "solo, (upper body:1.15), bust shot, portrait, (facing right:1.45), three-quarter view, looking ahead"
+                or "solo, center composition, (upper body:1.12), bust shot, portrait, (facing right:1.15), three-quarter view, looking ahead"
             ).strip()
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, vibrant colors, rich shading, {suffix}"
             use_neg = (
                 f"{neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, "
-                f"boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.45), looking left, "
+                f"boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.35), looking left, cropped chest, edge of frame, "
                 f"multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated"
             )
             if no_bra:
