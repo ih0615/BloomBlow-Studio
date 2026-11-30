@@ -19,8 +19,8 @@ import generate_motion_frames as gmf
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "athletic boxing stance, wide stance, body angled three-quarter right, fists raised guarding chin, boots on ground",
-        "neg": "punching, outstretched arm, crouching, squatting, kneeling, hunched, stiff pose, straight legs, standing straight, facing viewer, cropped legs",
+        "pos": "athletic boxing stance, angled three-quarter right, fists guarding chin",
+        "neg": "punching, outstretched arm, crouching, squatting, kneeling, hunched, stiff pose, straight legs, standing straight, facing viewer",
     },
     "compact_guard": {
         "pos": "hands up, looking to the side, legs apart",
@@ -207,7 +207,7 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
         negs.append("choker, neck ribbon, collar")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
-        negs.append("(shorts:1.25), boxing shorts, boxing trunks, trunks, spats, multicolored skirt, two-tone skirt, belt buckle, waistband emblem, overskirt")
+        negs.append("(shorts:1.25), boxing trunks, trunks, multicolored skirt, belt buckle, overskirt")
         main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
         bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
         if bot_col:
@@ -219,7 +219,7 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
             ]
             ordered_strays = list(dict.fromkeys([
                 *(c for c in other_cols if c and c not in skip),
-                "white", "red", "black", "light blue", "pink", "gray", "blue", "navy", "green", "yellow", "teal", "cyan", "purple",
+                "white", "red", "black", "pink", "blue", "navy", "teal", "cyan",
             ]))
             for stray in ordered_strays:
                 if stray not in skip:
@@ -1170,11 +1170,11 @@ def run_derived(
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=True) or custom
-            pos = f"{common_pre}, (full body:1.25), dynamic boxing pose, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, (full body:1.25), eye-level, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "(extra arms, extra hands, extra gloves:1.20)",
+                "(from above, high angle, looking down:1.30), extra arms, extra hands, extra gloves",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
                 f"looking at viewer, facing left, looking left, cropped, chibi, big head, short legs, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
             ]))
