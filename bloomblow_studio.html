@@ -1782,7 +1782,7 @@ function buildDerivedPromptText(slot, tagOverride='') {
     pParts.push(poseOnly);
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
-      pos: `${pre}, (full body:1.25), long torso, long legs, ${pParts.join(', ')}, ${custom}${bareExtra}, shiny skin, vibrant colors, ${suf}`,
+      pos: `${pre}, (full body:1.25), long torso, long legs, ${pParts.join(', ')}, ${custom}${bareExtra}, shiny skin, vibrant colors, rich shading, ${suf}`,
       neg: `${neg}, (big head, short torso, chibi, from above, high angle:1.30), extra gloves, looking at viewer, facing left, looking left, cropped, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
     };
   }

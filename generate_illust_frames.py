@@ -1170,7 +1170,7 @@ def run_derived(
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=True) or custom
-            pos = f"{common_pre}, (full body:1.25), long torso, long legs, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, shiny skin, vibrant colors, {suffix}"
+            pos = f"{common_pre}, (full body:1.25), long torso, long legs, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, shiny skin, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
@@ -1183,11 +1183,11 @@ def run_derived(
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            # Keep upper-bust IP pull ultra-light (<=0.12, 0..25%) so 7-head fullbody_standing torso proportions hold and lowered gloves never tint the skirt
+            # Match standing LoRA strength (~1.00-1.05) with fullbody_standing so rendering/shading matches standing ref while bust IP keeps face & clean skirt
             use_ref = expr_face_ref_fn
-            use_lora = max(0.76, min(0.88, lora_str * 0.96))
-            use_ip = round(min(0.12, ip_weight * 0.20), 2)
-            use_end = 0.25
+            use_lora = max(0.95, min(1.05, lora_str * 1.18))
+            use_ip = round(min(0.16, ip_weight * 0.26), 2)
+            use_end = 0.28
             use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
             # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
             canny_fn = ""
