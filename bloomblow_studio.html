@@ -1778,12 +1778,12 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const presetCfg = FIGHT_POSE_PRESETS[presetId];
     const poseOnly = (tagOverride || document.getElementById('fightPosePre').value.trim() || presetCfg?.pos || tag).trim();
     const plLow = poseOnly.toLowerCase();
-    const pParts = plLow.includes('fullbody_standing') ? [] : ['fullbody_standing'];
+    const pParts = plLow.includes('fullbody_standing') ? [] : ['fullbody_standing', 'standing'];
     pParts.push(poseOnly);
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
-      pos: `${pre}, (full body:1.25), long torso, long legs, ${pParts.join(', ')}, ${custom}${bareExtra}, shiny skin, vibrant colors, rich shading, ${suf}`,
-      neg: `${neg}, (big head, short torso, chibi, from above, high angle:1.30), extra gloves, looking at viewer, facing left, looking left, cropped, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
+      pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), shiny skin, ${custom}${bareExtra}, vibrant colors, rich shading, ${suf}`,
+      neg: `${neg}, big head, short torso, chibi, from above, high angle, extra gloves, facing left, looking left, cropped, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);

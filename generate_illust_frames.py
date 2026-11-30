@@ -17,6 +17,11 @@ from PIL import Image
 
 import generate_motion_frames as gmf
 
+DEFAULT_ILL_NEG = (
+    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, text, watermark, signature, "
+    "multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker"
+)
+
 FIGHT_POSE_PRESETS = {
     "high_guard": {
         "pos": "boxing stance, fists up, torso angled right",
@@ -178,13 +183,13 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
                 flags=re.IGNORECASE,
             )
     top_str = "topless" if parts.get("topless") else (
-        _emph_color_part(parts.get("top", ""), 1.30, 1.05) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
+        _emph_color_part(parts.get("top", ""), 1.42, 1.05) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
     )
     bot_str, glv_str, bts_str = "", "", ""
     if include_lower:
         bot_str, glv_str, bts_str = parts.get("bottom", ""), parts.get("gloves", ""), parts.get("boots", "")
         if emphasize_parts:
-            bot_str = _emph_color_part(bot_str, 1.50, 1.05)
+            bot_str = _emph_color_part(bot_str, 1.48, 1.05)
             glv_str = _emph_color_part(glv_str, 1.35, 1.15)
             bts_str = _emph_color_part(bts_str, 1.25, 1.10)
     seq = [body_tag, top_str, bot_str, hair, parts.get("eyes", ""), glv_str, bts_str] if garments_first else [
@@ -207,7 +212,7 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
         negs.append("choker, neck ribbon, collar")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
-        negs.append("(shorts:1.25), boxing trunks, trunks, multicolored skirt, belt buckle, (overskirt, apron:1.30)")
+        negs.append("(shorts:1.35), (boxing trunks, trunks:1.25), multicolored skirt, belt buckle, (overskirt, apron:1.30)")
         main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
         bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
         if bot_col:
@@ -1059,7 +1064,7 @@ def run_derived(
     parts_obj["body"] = body_type
     custom = join_custom_parts(parts_obj, include_lower=True) or custom
     suffix = _clean_bg_suffix(params.get("base_suffix", "simple background, white background"))
-    neg = params.get("negative", "").strip()
+    neg = params.get("negative", "").strip() or DEFAULT_ILL_NEG
     seed_base = int(params.get("seed", 1000))
     steps = int(params.get("steps", 26))
     cfg = float(params.get("cfg", 6.5))
@@ -1165,30 +1170,29 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            pose_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing"]
+            pose_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
             pose_parts.append(pose_only)
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=True) or custom
-            pos = f"{common_pre}, (full body:1.25), long torso, long legs, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, shiny skin, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, {pose_full}, (full body:1.25), shiny skin{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
-                neg,
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                "(big head, short torso, chibi, from above, high angle:1.30)",
-                f"extra gloves, looking at viewer, facing left, looking left, cropped, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
+                neg,
+                f"big head, short torso, chibi, from above, high angle, extra gloves, facing left, looking left, cropped, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
             ]))
             if no_bra:
                 use_neg += (
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            # Match standing LoRA strength (~1.00-1.05) with fullbody_standing so rendering/shading matches standing ref while bust IP keeps face & clean skirt
+            # Match standing LoRA (1.05) + light bust style-transfer IP (<=0.14, 0..22%) so line-art/shading match standing ref seamlessly
             use_ref = expr_face_ref_fn
-            use_lora = max(0.95, min(1.05, lora_str * 1.18))
-            use_ip = round(min(0.16, ip_weight * 0.26), 2)
-            use_end = 0.28
-            use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
+            use_lora = max(1.02, min(1.08, lora_str * 1.24))
+            use_ip = round(min(0.20, ip_weight * 0.34), 2)
+            use_end = 0.24
+            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
             # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
             canny_fn = ""
             use_canny_str, use_canny_end = 0.0, 0.0
