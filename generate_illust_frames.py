@@ -149,30 +149,48 @@ def _emph_color_part(text: str, main_w: float, trim_w: float) -> str:
         return t
     if " with " in t.lower():
         main_p, rest_p = re.split(r"\bwith\b", t, maxsplit=1, flags=re.IGNORECASE)
-        return f"({main_p.strip()}:{main_w:.2f}), ({rest_p.strip()}:{trim_w:.2f})"
+        mp = main_p.strip()
+        if mp.lower().startswith("navy "):
+            mp = f"dark blue, {mp}"
+        return f"({mp}:{main_w:.2f}), ({rest_p.strip()}:{trim_w:.2f})"
     if "," in t and any(w in t.lower() for w in ("waistband", "trim", "laces")):
         head_p, tail_p = t.split(",", 1)
-        return f"({head_p.strip()}:{main_w:.2f}), ({tail_p.strip()}:{trim_w:.2f})"
+        hp = head_p.strip()
+        if hp.lower().startswith("navy "):
+            hp = f"dark blue, {hp}"
+        return f"({hp}:{main_w:.2f}), ({tail_p.strip()}:{trim_w:.2f})"
+    if t.lower().startswith("navy "):
+        t = f"dark blue, {t}"
     return f"({t}:{main_w:.2f})"
 
 
 def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: bool = False) -> str:
     """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
-    seq = [parts.get("hair", ""), parts.get("eyes", ""), body_tag]
+    hair = parts.get("hair", "")
+    if emphasize_parts and hair:
+        tie_col = gmf._extract_tie_color(hair)
+        if tie_col:
+            hair = re.sub(
+                rf"\b{re.escape(tie_col)}\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)\b",
+                r"(\g<0>:1.28)",
+                hair,
+                flags=re.IGNORECASE,
+            )
+    seq = [hair, parts.get("eyes", ""), body_tag]
     if parts.get("topless"):
         seq.append("topless")
     elif parts.get("top"):
         top = parts.get("top", "")
-        seq.append(_emph_color_part(top, 1.30, 1.10) if emphasize_parts else top)
+        seq.append(_emph_color_part(top, 1.30, 1.05) if emphasize_parts else top)
     if include_lower:
         bot = parts.get("bottom", "")
         glv = parts.get("gloves", "")
         bts = parts.get("boots", "")
         if emphasize_parts:
-            bot = _emph_color_part(bot, 1.35, 1.10)
-            glv = _emph_color_part(glv, 1.35, 1.20)
-            bts = _emph_color_part(bts, 1.25, 1.15)
+            bot = _emph_color_part(bot, 1.45, 1.05)
+            glv = _emph_color_part(glv, 1.35, 1.15)
+            bts = _emph_color_part(bts, 1.25, 1.10)
         seq.extend([bot, glv, bts])
         if parts.get("extra"):
             seq.append(parts.get("extra", ""))
@@ -187,22 +205,32 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
 
 
 def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bool = True) -> str:
-    """Return consistent negative guards (suppress unrequested choker and stray skirt color bleed)."""
+    """Return compact consistency negative guards kept within CLIP's high-weight chunk."""
     cust_low = custom_str.lower()
     negs = []
     if "choker" not in cust_low and "collar" not in cust_low:
         negs.append("choker, neck ribbon, collar")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
-        negs.append("boxing shorts, belt buckle, metal buckle, waistband emblem, belt emblem")
+        negs.append("boxing shorts, belt buckle, waistband emblem, overskirt")
         main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
         bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
         if bot_col:
-            blue_fam = {"blue", "navy", "cyan", "teal", "aqua"}
-            skip = blue_fam if bot_col in blue_fam else {bot_col}
-            for stray in ("red", "white", "black", "pink", "gray", "blue", "navy", "purple", "green", "yellow", "teal"):
+            skip = {"navy"} if bot_col == "navy" else ({"blue", "cyan", "teal", "aqua"} if bot_col in ("blue", "cyan", "teal", "aqua") else {bot_col})
+            for stray in ("white", "red", "black", "light blue", "pink", "gray", "blue", "navy", "green", "yellow", "teal", "purple"):
                 if stray not in skip:
-                    negs.append(f"{stray} skirt, {stray} pleated skirt")
+                    negs.append(f"{stray} skirt")
+            if "red" not in bot_txt:
+                negs.append("red waistband")
+    hair_txt = (parts_obj.get("hair") or "").strip().lower()
+    if any(k in hair_txt for k in ("ribbon", "bow", "hairband", "hair tie")):
+        tie_col = gmf._extract_tie_color(hair_txt)
+        if tie_col:
+            white_fam = {"white", "silver", "grey", "gray"}
+            skip_rib = white_fam if tie_col in white_fam else {tie_col}
+            for stray in ("red", "white", "black", "blue", "pink", "yellow", "green", "purple"):
+                if stray not in skip_rib:
+                    negs.append(f"{stray} ribbon")
     return ", ".join(negs)
 
 SEED_MOTION_IDS = (
