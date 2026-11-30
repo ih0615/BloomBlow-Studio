@@ -19,7 +19,7 @@ import generate_motion_frames as gmf
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "athletic boxing stance, angled three-quarter right, fists guarding chin",
+        "pos": "boxing stance, guard up, torso angled right",
         "neg": "punching, outstretched arm, crouching, squatting, kneeling, hunched, stiff pose, straight legs, standing straight, facing viewer",
     },
     "compact_guard": {
@@ -187,7 +187,7 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
             bot_str = _emph_color_part(bot_str, 1.50, 1.05)
             glv_str = _emph_color_part(glv_str, 1.35, 1.15)
             bts_str = _emph_color_part(bts_str, 1.25, 1.10)
-    seq = [body_tag, top_str, bot_str, glv_str, hair, parts.get("eyes", ""), bts_str] if garments_first else [
+    seq = [body_tag, top_str, bot_str, hair, parts.get("eyes", ""), glv_str, bts_str] if garments_first else [
         hair, parts.get("eyes", ""), body_tag, top_str, bot_str, glv_str, bts_str
     ]
     if parts.get("extra"):
@@ -207,7 +207,7 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
         negs.append("choker, neck ribbon, collar")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
-        negs.append("(shorts:1.25), boxing trunks, trunks, multicolored skirt, belt buckle, overskirt")
+        negs.append("(shorts:1.25), boxing trunks, trunks, multicolored skirt, belt buckle, overskirt, apron")
         main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
         bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
         if bot_col:
@@ -1170,11 +1170,11 @@ def run_derived(
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=True) or custom
-            pos = f"{common_pre}, (full body:1.25), eye-level, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, (full body:1.25), long legs, eye-level, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "(from above, high angle, looking down:1.30), extra arms, extra hands, extra gloves",
+                "(from above, high angle, looking down:1.25), extra gloves",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
                 f"looking at viewer, facing left, looking left, cropped, chibi, big head, short legs, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
             ]))
@@ -1183,11 +1183,11 @@ def run_derived(
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            # Apply full-body ref only for early global framing/identity (0..32%) so standing-arm/waist hues never imprint onto the skirt
+            # Apply full-body ref only for early global framing/identity (0..32%) and keep LoRA moderate (0.72~0.80) so 6.5-head proportions hold
             use_ref = fight_ref_fn
-            use_lora = max(0.86, min(0.95, lora_str * 1.06)) if preset_id in ("lead_guard", "low_guard") else max(0.92, min(0.98, lora_str * 1.12))
-            use_ip = round(min(0.20, ip_weight * 0.35), 2)
-            use_end = 0.32
+            use_lora = max(0.70, min(0.82, lora_str * 0.88)) if preset_id in ("lead_guard", "low_guard") else max(0.68, min(0.78, lora_str * 0.85))
+            use_ip = round(min(0.16, ip_weight * 0.26), 2)
+            use_end = 0.28
             use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
             # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
             canny_fn = ""
