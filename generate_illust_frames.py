@@ -1187,12 +1187,12 @@ def run_derived(
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            # Match standing LoRA (1.05) + light bust style-transfer IP (<=0.14, 0..22%) so line-art/shading match standing ref seamlessly
-            use_ref = expr_face_ref_fn
+            # Match standing pipeline cleanly (LoRA ~1.05, no IP-Adapter) so line-art and shading stay identical to standing_ref
+            use_ref = ""
             use_lora = max(1.02, min(1.08, lora_str * 1.24))
-            use_ip = round(min(0.20, ip_weight * 0.34), 2)
-            use_end = 0.24
-            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
+            use_ip = 0.0
+            use_end = 0.0
+            use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
             # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
             canny_fn = ""
             use_canny_str, use_canny_end = 0.0, 0.0
