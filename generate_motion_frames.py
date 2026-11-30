@@ -522,6 +522,109 @@ def _ellipse_mask(shape: tuple[int, int], center: np.ndarray, u_axis: np.ndarray
     return ((pu / max(1.0, r_u)) ** 2 + (pv / max(1.0, r_v)) ** 2) <= 1.0
 
 
+def _compute_waistband_mask(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return (trim_waistband_mask, full_waistband_halfplane) oriented along the shorts->bra torso axis."""
+    sm = match_colors(mat, [SHORTS_MAIN_RGB])
+    st = match_colors(mat, [SHORTS_TRIM_RGB])
+    if not np.any(sm) or not np.any(st):
+        z = np.zeros(mat.shape[:2], dtype=bool)
+        return z, z
+    sh = sm | st
+    br = match_colors(mat, [BRA_MAIN_RGB, BRA_TRIM_RGB])
+    ys_sh, xs_sh = np.where(sh)
+    c_sh = np.array([float(xs_sh.mean()), float(ys_sh.mean())], dtype=np.float32)
+    if np.any(br):
+        ys_br, xs_br = np.where(br)
+        u = np.array([float(xs_br.mean()) - c_sh[0], float(ys_br.mean()) - c_sh[1]], dtype=np.float32)
+        n = float(np.linalg.norm(u))
+        u = (u / n) if n > 1e-3 else np.array([0.0, -1.0], dtype=np.float32)
+    else:
+        u = np.array([0.0, -1.0], dtype=np.float32)
+    ys_m, xs_m = np.where(sm)
+    cut = float(np.percentile((xs_m - c_sh[0]) * u[0] + (ys_m - c_sh[1]) * u[1], 97))
+    h, w = mat.shape[:2]
+    ys_g, xs_g = np.mgrid[0:h, 0:w].astype(np.float32)
+    proj = (xs_g - c_sh[0]) * u[0] + (ys_g - c_sh[1]) * u[1]
+    return (st & (proj >= cut - 2.0)), (proj >= cut - 5.0)
+
+
+def _recolor_generated_skirt(
+    rgba: np.ndarray,
+    orig_rgba: np.ndarray,
+    mat: np.ndarray,
+    ctx: dict,
+) -> np.ndarray:
+    """Split generated skirt cloth from bare thighs below the hem and apply exact target skirt/waistband colors."""
+    skirt_m = np.asarray(
+        Image.fromarray(np.where(ctx["skirt_mask_768"], 255, 0).astype(np.uint8), mode="L").resize(
+            (rgba.shape[1], rgba.shape[0]), Image.Resampling.NEAREST
+        )
+    ) > 127
+    if not np.any(skirt_m):
+        return rgba
+
+    _, wb_plane = _compute_waistband_mask(mat)
+    skin_raw = match_colors(mat, [SKIN_RGB])
+    shorts_raw = match_colors(mat, [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB])
+    fg_shield = match_colors(mat, [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB, BRA_MAIN_RGB, BRA_TRIM_RGB])
+    hair_hz = ctx.get("hair_zone_768")
+    hair_excl = (
+        np.asarray(
+            Image.fromarray(np.where(hair_hz, 255, 0).astype(np.uint8), mode="L").resize(
+                (rgba.shape[1], rgba.shape[0]), Image.Resampling.NEAREST
+            )
+        ) > 127
+        if hair_hz is not None
+        else np.zeros_like(skirt_m)
+    )
+
+    # Flood-fill bare thigh skin from legs outside skirt_m upward until stopped by dark hem outlines or non-skin chroma
+    legs_seed = skin_raw & (~skirt_m) & (~wb_plane)
+    gen_thigh = np.zeros_like(skirt_m)
+    if np.any(legs_seed) and np.any(skin_raw):
+        orig_ycrcb = cv2.cvtColor(orig_rgba[:, :, :3], cv2.COLOR_RGB2YCrCb)
+        skin_cr, skin_cb = np.median(orig_ycrcb[skin_raw][:, 1:3], axis=0).astype(np.float32)
+        gen_ycrcb = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2YCrCb).astype(np.float32)
+        rgb_f = rgba[:, :, :3].astype(np.float32) / 255.0
+        lum = 0.299 * rgb_f[:, :, 0] + 0.587 * rgb_f[:, :, 1] + 0.114 * rgb_f[:, :, 2]
+        chroma_dist = np.hypot(gen_ycrcb[:, :, 1] - skin_cr, gen_ycrcb[:, :, 2] - skin_cb)
+        is_skin_tone = (rgba[:, :, 3] > 20) & (chroma_dist <= 26.0) & (lum >= 0.20)
+        wb_keep_raw, _ = _compute_waistband_mask(mat)
+        cand = legs_seed | (skirt_m & is_skin_tone & (~wb_keep_raw))
+        _, lbl = cv2.connectedComponents(cand.astype(np.uint8))
+        leg_ids = set(np.unique(lbl[legs_seed])) - {0}
+        if leg_ids:
+            gen_thigh = np.isin(lbl, list(leg_ids)) & skirt_m
+
+    cloth_raw = skirt_m & (rgba[:, :, 3] > 128) & (~gen_thigh) & (~fg_shield) & (~hair_excl)
+    if not np.any(cloth_raw):
+        return rgba
+    closed = cv2.morphologyEx(cloth_raw.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) > 0
+    _, c_lbl = cv2.connectedComponents(closed.astype(np.uint8))
+    seed_area = cv2.dilate(shorts_raw.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    keep_ids = set(np.unique(c_lbl[seed_area & closed])) - {0}
+    skirt_fg = (np.isin(c_lbl, list(keep_ids)) & cloth_raw) if keep_ids else cloth_raw
+
+    wb_fg = skirt_fg & wb_plane
+    body_fg = skirt_fg & (~wb_fg)
+    if np.any(body_fg):
+        # Flatten broad two-tone bands while keeping sharp pleat folds and black ink outlines intact
+        rgb_b = rgba[:, :, :3].astype(np.float32) / 255.0
+        lum_b = 0.299 * rgb_b[:, :, 0] + 0.587 * rgb_b[:, :, 1] + 0.114 * rgb_b[:, :, 2]
+        fab = body_fg & (lum_b > 0.12)
+        if np.any(fab):
+            num = cv2.GaussianBlur(np.where(fab, lum_b, 0.0), (0, 0), 12.0)
+            den = cv2.GaussianBlur(fab.astype(np.float32), (0, 0), 12.0)
+            loc = np.where(den > 1e-3, num / np.maximum(den, 1e-3), lum_b)
+            eq_u8 = np.clip(0.68 * (lum_b / np.maximum(loc, 0.10)) * 255.0, 108, 240).astype(np.uint8)
+            rgba = rgba.copy()
+            rgba[fab, :3] = eq_u8[fab, None]
+    out = recolor_part(rgba, body_fg, ctx["skirt_rgb_target"])
+    if ctx.get("waistband_rgb_target") is not None:
+        out = recolor_part(out, wb_fg, ctx["waistband_rgb_target"])
+    return out
+
+
 def prepare_inputs(
     style: str,
     frame: str,
@@ -712,6 +815,8 @@ def prepare_inputs(
         canny_erase |= cv2.dilate(bra_full.astype(np.uint8), np.ones((17, 17), np.uint8)) > 0
 
     skirt_mask = np.zeros_like(hair_raw)
+    fill_col = shorts_rgb if shorts_rgb is not None else skirt_rgb
+    wb_target = trim_rgb if trim_rgb is not None else _pick_contrast_trim(fill_col, accent_rgb=None)
     if skirt:
         k_sk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (49, 49))
         shorts_exp = cv2.dilate(shorts_raw.astype(np.uint8), k_sk, iterations=1) > 0
@@ -719,34 +824,21 @@ def prepare_inputs(
         k_down[32:, :] = 1
         shorts_exp |= cv2.dilate(shorts_raw.astype(np.uint8), k_down, iterations=1) > 0
 
-        upper_protect = match_colors(mat_work, [BRA_MAIN_RGB, BRA_TRIM_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB]) | gloves_raw
+        waistband_keep, wb_plane = _compute_waistband_mask(mat_work)
+        upper_protect = match_colors(mat_work, [BRA_MAIN_RGB, BRA_TRIM_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB]) | gloves_raw | (skin_raw & wb_plane)
         upper_protect = cv2.dilate(upper_protect.astype(np.uint8), np.ones((7, 7), np.uint8), iterations=1) > 0
         skirt_mask = (shorts_raw | shorts_exp) & (~upper_protect)
         inpaint_mask |= skirt_mask
-        sy_all = np.where(shorts_raw)[0]
-        waist_cut_y = (int(sy_all.min()) + int((int(sy_all.max()) - int(sy_all.min())) * 0.22)) if len(sy_all) else 0
-        waistband_keep = np.zeros_like(shorts_raw)
-        if len(sy_all):
-            waistband_keep[:waist_cut_y, :] = shorts_raw[:waist_cut_y, :]
         lower_main = match_colors(mat_work, [SHORTS_MAIN_RGB]) & (~waistband_keep)
         lower_trim = match_colors(mat_work, [SHORTS_TRIM_RGB]) & (~waistband_keep)
         lower_shorts = shorts_raw & (~waistband_keep)
-        fill_col = shorts_rgb if shorts_rgb is not None else skirt_rgb
-        # Recolor lower trim and main separately so dark side-panels lift to shaded base without blotches
-        base_for_inpaint = recolor_part(base_for_inpaint, lower_trim, fill_col)
-        base_for_inpaint = recolor_part(base_for_inpaint, lower_main, fill_col)
-        # Bridge only the leg-split air gap while preserving recolored waistband & pleated fold base
+        # Seed neutral shaded gray cloth so AI focuses on pleats without color bleed; final RGB is applied post-gen
+        base_for_inpaint = recolor_part(base_for_inpaint, waistband_keep, (230, 232, 236))
+        base_for_inpaint = recolor_part(base_for_inpaint, lower_trim, (190, 194, 200))
+        base_for_inpaint = recolor_part(base_for_inpaint, lower_main, (190, 194, 200))
         shorts_bridge = cv2.morphologyEx(shorts_raw.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((25, 65), np.uint8)) > 0
         skirt_fill = shorts_bridge & (~opaque) & (~upper_protect)
-        base_for_inpaint[skirt_fill] = fill_col
-        if trim_rgb is not None:
-            # Tint only bottom border of bridged leg-split gaps to hint consistent hem trim
-            eroded_fill = cv2.erode(skirt_fill.astype(np.uint8), np.ones((7, 1), np.uint8)) > 0
-            hem_edge = skirt_fill & (~eroded_fill)
-            if len(sy_all):
-                mid_y = int(sy_all.min()) + int((int(sy_all.max()) - int(sy_all.min())) * 0.65)
-                hem_edge[:mid_y, :] = False
-            base_for_inpaint[hem_edge] = trim_rgb
+        base_for_inpaint[skirt_fill] = (190, 194, 200)
         # Keep waistband Canny structure intact; erase only lower inseam/leg-split Canny
         canny_erase |= (cv2.dilate(lower_shorts.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0)
 
@@ -777,6 +869,10 @@ def prepare_inputs(
         "mat_1254": mat_1254,
         "inpaint_mask_768": inpaint_mask,
         "has_eyes": has_open_eye,
+        "skirt_mask_768": skirt_mask if skirt else None,
+        "hair_zone_768": hair_region & (~(cv2.dilate(shorts_raw.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0)),
+        "skirt_rgb_target": fill_col,
+        "waistband_rgb_target": wb_target,
     }
     return base_fn, mask_fn, canny_fn, ctx
 
@@ -836,9 +932,8 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     sp_txt = (getattr(args, "skirt_prompt", "") or "").strip()
     sp_main_col = first_color_name(re.split(r"\bwith\b", sp_txt.lower(), maxsplit=1)[0], CLOTH_COLOR_ALIASES) or shorts_col
     if args.skirt:
-        wb_txt = f", ribbed {trim_col} waistband, {trim_col} trim" if (trim_col and "waistband" not in sp_txt.lower()) else ", ribbed waistband"
-        sk_emph = f"({sp_main_col} pleated skirt, {sp_txt}:1.30)" if sp_main_col else f"{sp_txt}, pleated skirt"
-        bot_txt = f"{sk_emph}, skirt hem{wb_txt}"
+        # Ask AI only for neutral pleated geometry; post-gen recolor_part locks exact skirt & waistband RGBs
+        bot_txt = "(light gray pleated miniskirt:1.25), pleated skirt, skirt hem, white ribbed waistband"
     elif args.match_outfit:
         bot_txt = f"({shorts_col} boxing shorts:1.25) with {trim_col or 'white'} trim, ribbed waistband"
     else:
@@ -875,9 +970,9 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
                 )
                 white_fam = {"white", "silver", "grey", "gray"}
                 skip_rib = white_fam if tie_col in white_fam else {tie_col}
-                for stray in ("red", "white", "black", "pink", "blue", "navy", "purple", "green", "yellow", "teal", "brown", "orange"):
+                for stray in ("red", "white", "black", "pink", "blue", "yellow", "green", "purple"):
                     if stray not in skip_rib:
-                        neg += f", {stray} ribbon, {stray} bow, {stray} hairband, {stray} hair tie"
+                        neg += f", {stray} ribbon"
             elif not any(k in hp_low for k in ("white", "silver", "white tie", "white ribbon", "hairband")):
                 neg += ", white hairband, white hair tie, white ribbon"
     if not has_eyes:
@@ -903,18 +998,7 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         f"{hair_pos}, {outfit_txt}, vibrant colors, crisp dark outline, simple background, white background"
     )
     if args.skirt:
-        neg += (
-            ", boxing shorts, shorts, dolphin shorts, gym shorts, split hem, belt buckle, metal buckle, buckle, "
-            "waistband emblem, belt emblem, belt logo, waistband logo, waist patch, center patch, belt ornament, "
-            "waistband pattern, belt crest, white patch, decorative belt, insignia, emblem, belt flower, suspenders"
-        )
-        blue_fam = {"blue", "navy", "cyan", "teal", "aqua"}
-        skip_sk = blue_fam if sp_main_col in blue_fam else ({sp_main_col} if sp_main_col else set())
-        for stray in ("red", "white", "black", "pink", "gray", "grey", "beige", "blue", "navy", "purple", "green", "yellow", "teal"):
-            if stray not in skip_sk:
-                neg += f", {stray} skirt, {stray} pleated skirt"
-            if stray != trim_col and stray != sp_main_col and stray not in sp_txt.lower():
-                neg += f", {stray} waistband"
+        neg += ", boxing shorts, dolphin shorts, split hem, belt buckle, emblem, logo"
 
     prefix = f"BloomBlowAutoTmp/{frame}"
     wf = {
@@ -1183,14 +1267,14 @@ def composite_output(
     fg_layer[:, :, 3] = np.clip(fg_alpha, 0, 255).astype(np.uint8)
     canvas.alpha_composite(Image.fromarray(fg_layer, mode="RGBA"))
 
-    cleaned = Image.fromarray(
-        clean_trapped_hair_white(
-            np.asarray(canvas), orig_rgba, mat,
-            erase_mask=erase_mask, inpaint_mask=inpaint_1254,
-            topless=topless,
-        ),
-        mode="RGBA",
+    cleaned_arr = clean_trapped_hair_white(
+        np.asarray(canvas), orig_rgba, mat,
+        erase_mask=erase_mask, inpaint_mask=inpaint_1254,
+        topless=topless,
     )
+    if skirt and ctx.get("skirt_mask_768") is not None:
+        cleaned_arr = _recolor_generated_skirt(cleaned_arr, orig_rgba, mat, ctx)
+    cleaned = Image.fromarray(cleaned_arr, mode="RGBA")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     cleaned.save(out_path)
     if preview_path:
