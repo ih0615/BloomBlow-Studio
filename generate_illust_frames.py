@@ -1196,7 +1196,7 @@ def run_derived(
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             expr_pose = (
                 params.get("expr_pose_prefix")
-                or "solo, center composition, (upper body:1.12), bust shot, portrait, (three-quarter view:1.25), head angled slightly right, facing slightly right"
+                or "solo, center composition, (upper body:1.12), bust shot, portrait, front view, slight three-quarter view, looking slightly right"
             ).strip()
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, vibrant colors, rich shading, {suffix}"
             slot_negs = []
@@ -1213,7 +1213,7 @@ def run_derived(
             use_neg = ", ".join(filter(None, [
                 neg,
                 *slot_negs,
-                "(profile:1.30), (side profile:1.30), (facing left:1.35), looking left, cropped chest, edge of frame",
+                "(profile:1.35), (side profile:1.35), facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame",
                 "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
@@ -1221,11 +1221,11 @@ def run_derived(
             ]))
             use_lora = max(0.62, lora_str * 0.78)
             if sid != "01_neutral" and neutral_init_fn:
-                init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, 0.88
-                use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.30), 0.55
+                init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, (0.90 if sid == "02_talk" else 0.88)
+                use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.22 if sid == "02_talk" else 0.30), 0.55
             else:
-                # Classic anime 3/4 bust portrait framing down to chest; soften ref pull so 90-deg side profiles turn toward 3/4 view
-                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.45), "style transfer", 0.48
+                # Near-front slight 3/4 right framing; keep ref pull moderate so angled standing busts don't turn overly sideways
+                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.40), "style transfer", 0.42
 
         slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
         if log:
@@ -1257,13 +1257,13 @@ def run_derived(
                 cleaned_im = cutout_expr_clean(im_e, expr_model, anchor_alpha=anc_a)
             if sid == "01_neutral" and "right" in expr_pose.lower():
                 d0 = _head_facing_delta(np.asarray(cleaned_im.convert("RGB")), np.asarray(cleaned_im.getchannel("A")) > 128)
-                if d0 < 0.0 or d0 > 0.24:
+                if d0 < 0.0 or d0 > 0.165:
                     if log:
-                        reason = "과도한 측면(옆모습)" if d0 > 0.24 else "좌측 시선"
-                        log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 3/4 우측 시선 재시도 (seed={slot_seed + 31})...")
+                        reason = "과도한 우측 측면" if d0 > 0.165 else "좌측 시선"
+                        log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 자연스러운 약 3/4 각도 재시도 (seed={slot_seed + 31})...")
                     src2 = _exec_slot(
                         pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
-                        ref_fn=expr_face_ref_fn, ip_weight=min(ip_weight, 0.38), ip_end=0.35, ip_weight_type=use_wt,
+                        ref_fn=expr_face_ref_fn, ip_weight=min(ip_weight, 0.32), ip_end=0.35, ip_weight_type="linear",
                         face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
                         init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
                         canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
@@ -1273,7 +1273,7 @@ def run_derived(
                         with Image.open(src2) as im_e2:
                             cleaned2 = cutout_expr_clean(im_e2, expr_model, anchor_alpha=None)
                         d1 = _head_facing_delta(np.asarray(cleaned2.convert("RGB")), np.asarray(cleaned2.getchannel("A")) > 128)
-                        if (d1 >= 0.0 and d1 <= 0.24) or (d0 > 0.24 and 0.0 <= d1 < d0) or (d0 < 0.0 and d1 >= 0.0):
+                        if (0.0 <= d1 <= 0.165) or (d0 > 0.165 and 0.0 <= d1 < d0) or (d0 < 0.0 and d1 >= 0.0):
                             cleaned_im = cleaned2
                         elif d0 < 0.0:
                             cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
