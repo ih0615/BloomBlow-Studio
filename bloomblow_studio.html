@@ -575,7 +575,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
           <div class="field" style="margin-top:8px;">
             <label>자세 전용 태그 (포즈 묘사만 입력)</label>
-            <input id="fightPosePre" value="standing, hands up, legs apart" oninput="onFightPoseTagInput()" />
+            <input id="fightPosePre" value="athletic boxing stance, wide stance, body angled three-quarter right, fists raised guarding chin, boots on ground" oninput="onFightPoseTagInput()" />
           </div>
           <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
@@ -641,7 +641,7 @@
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">표정 기본 구도 · 프롬프트 보기 (우측 시선 · 상반신 고정 — 필요 시 펼쳐 수정)</summary>
         <div class="field" style="margin-top:8px;">
           <label>표정 전용 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
-          <input id="exprPosePre" value="solo, center composition, (upper body:1.12), bust shot, portrait, (facing right:1.15), three-quarter view, looking ahead" oninput="updatePromptPreviews()" />
+          <input id="exprPosePre" value="solo, center composition, (upper body:1.12), bust shot, portrait, (three-quarter view:1.25), head angled slightly right, facing slightly right" oninput="updatePromptPreviews()" />
         </div>
         <pre id="exprPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
       </details>
@@ -1291,8 +1291,8 @@ document.addEventListener('keydown', (e) => {
 
 const FIGHT_POSE_PRESETS = {
   high_guard: {
-    pos: 'standing, hands up, legs apart',
-    neg: 'punching, outstretched arm, crouching, squatting, hunched, stiff pose',
+    pos: 'athletic boxing stance, wide stance, body angled three-quarter right, fists raised guarding chin, boots on ground',
+    neg: 'punching, outstretched arm, crouching, squatting, kneeling, hunched, stiff pose, straight legs, standing straight, facing viewer, cropped legs',
   },
   compact_guard: {
     pos: 'hands up, looking to the side, legs apart',
@@ -1787,8 +1787,8 @@ function buildDerivedPromptText(slot, tagOverride='') {
     };
   }
   const upperCustom = joinCustomParts(parts, false);
-  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, center composition, (upper body:1.12), bust shot, portrait, (facing right:1.15), three-quarter view, looking ahead');
-  let useNeg = `${neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.35), looking left, cropped chest, edge of frame, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi${bareNeg}`;
+  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, center composition, (upper body:1.12), bust shot, portrait, (three-quarter view:1.25), head angled slightly right, facing slightly right');
+  let useNeg = `${neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist, drop shadow, background shadow, (profile:1.30), (side profile:1.30), (facing left:1.35), looking left, cropped chest, edge of frame, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi${bareNeg}`;
   if (slot === '07_hit' || slot === '08_joy') useNeg += ', open eyes, wide-eyed, pupils, iris';
   return {
     pos: `${pre}, ${exprPose}, ${upperCustom}${bareExtra}, ${tag}, ${suf}`,

@@ -19,8 +19,8 @@ import generate_motion_frames as gmf
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "standing, hands up, legs apart",
-        "neg": "punching, outstretched arm, crouching, squatting, hunched, stiff pose",
+        "pos": "athletic boxing stance, wide stance, body angled three-quarter right, fists raised guarding chin, boots on ground",
+        "neg": "punching, outstretched arm, crouching, squatting, kneeling, hunched, stiff pose, straight legs, standing straight, facing viewer, cropped legs",
     },
     "compact_guard": {
         "pos": "hands up, looking to the side, legs apart",
@@ -279,14 +279,53 @@ SEED_DEFAULT_COLORS = {
 }
 
 
+def _skin_pixel_mask(rgb: np.ndarray, fg_mask: np.ndarray | None = None) -> np.ndarray:
+    """Return boolean mask of anime peach/fair/warm skin pixels while excluding yellow ribbons, pink skirts, and red gloves."""
+    r, g, b = rgb[:, :, 0].astype(np.int16), rgb[:, :, 1].astype(np.int16), rgb[:, :, 2].astype(np.int16)
+    fg = fg_mask if fg_mask is not None else np.any(rgb < 248, axis=-1)
+    return fg & (r >= 165) & ((r - g) >= 6) & ((r - g) <= 85) & ((r - b) >= 14) & ((r - b) <= 140) & ((g - b) >= 4) & ((g - b) <= 65)
+
+
+def _measure_skin_lab(im: Image.Image) -> np.ndarray | None:
+    """Measure median CIE Lab skin color `(L, a, b)` from a standing/reference illustration."""
+    rgba = np.asarray(im.convert("RGBA"))
+    skin = _skin_pixel_mask(rgba[:, :, :3], (rgba[:, :, 3] > 128) & np.any(rgba[:, :, :3] < 248, axis=-1))
+    if int(skin.sum()) < 200:
+        return None
+    lab = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2LAB).astype(np.float32)
+    return np.median(lab[skin], axis=0)
+
+
+def _align_skin_tone(im: Image.Image, target_lab: np.ndarray | None, strength: float = 0.95) -> Image.Image:
+    """Align generated image skin Lab median toward the character's standing reference skin tone without touching hair."""
+    if target_lab is None:
+        return im
+    rgba = np.asarray(im.convert("RGBA")).copy()
+    rgb = rgba[:, :, :3]
+    fg = (rgba[:, :, 3] > 128) & np.any(rgb < 248, axis=-1)
+    skin = _skin_pixel_mask(rgb, fg)
+    if int(skin.sum()) < 200:
+        return im
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    delta = (target_lab - np.median(lab[skin], axis=0)) * float(strength)
+    delta[0] = float(np.clip(delta[0], -30.0, 32.0))
+    delta[1] = float(np.clip(delta[1], -16.0, 16.0))
+    delta[2] = float(np.clip(delta[2], -16.0, 16.0))
+    # Keep tone shift strictly inside skin pixels so adjacent silver/dark hair stays untouched
+    soft = cv2.GaussianBlur(skin.astype(np.uint8) * 255, (5, 5), 0).astype(np.float32) / 255.0
+    soft = np.where(skin, soft, 0.0)[:, :, None]
+    lab_new = np.clip(lab + delta.reshape(1, 1, 3) * soft, 0.0, 255.0).astype(np.uint8)
+    rgba[:, :, :3] = cv2.cvtColor(lab_new, cv2.COLOR_LAB2RGB)
+    return Image.fromarray(rgba, mode="RGBA") if im.mode == "RGBA" else Image.fromarray(rgba[:, :, :3], mode="RGB")
+
+
 def _head_facing_delta(rgb: np.ndarray, fg_mask: np.ndarray | None = None) -> float:
     """Return normalized `(skin_cx - hair_cx) / w` in the upper head band; positive means facing right."""
     h, w = rgb.shape[:2]
     y0, y1 = int(h * 0.12), max(int(h * 0.12) + 1, int(h * 0.48))
     top_rgb = rgb[y0:y1]
     fg = fg_mask[y0:y1] if fg_mask is not None else np.any(top_rgb < 245, axis=-1)
-    r, g, b = top_rgb[:, :, 0].astype(np.int16), top_rgb[:, :, 1].astype(np.int16), top_rgb[:, :, 2].astype(np.int16)
-    skin = fg & (r >= 185) & ((r - g) >= 4) & ((r - g) <= 40) & ((g - b) >= 2) & ((g - b) <= 36) & ((r - b) <= 68)
+    skin = _skin_pixel_mask(top_rgb, fg)
     hair = fg & (~skin)
     if not np.any(skin) or not np.any(hair):
         return 0.0
@@ -470,7 +509,7 @@ def cutout_portrait_clean(im: Image.Image, comfy_dir: str = "") -> Image.Image:
         alpha[bg_ai] = 0.0
 
     rgba = np.dstack([rgb, np.clip(alpha * 255.0, 0, 255).astype(np.uint8)])
-    return Image.fromarray(_calibrate_game_vibrancy(_defringe_white_rgba(rgba)), mode="RGBA")
+    return Image.fromarray(_defringe_white_rgba(rgba), mode="RGBA")
 
 
 def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True) -> Image.Image:
@@ -715,7 +754,7 @@ def cutout_expr_clean(
         alpha[(fmask > 0) & (~(is_neutral_white | is_cream_bg))] = 1.0
 
     rgba = np.dstack([rgb, np.clip(alpha * 255.0, 0, 255).astype(np.uint8)])
-    return Image.fromarray(_calibrate_game_vibrancy(_defringe_white_rgba(rgba)), mode="RGBA")
+    return Image.fromarray(_defringe_white_rgba(rgba), mode="RGBA")
 
 
 def ai_clean_expr_file(
@@ -982,6 +1021,7 @@ def run_derived(
     fight_ref_fn = ref_fn
     with Image.open(ref_image) as im_r:
         cut_r = cutout_solid_bg(im_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
+        ref_skin_lab = _measure_skin_lab(cut_r)
         bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, im_r.width, im_r.height)
         crop_box = (
             max(0, bx0 - 24),
@@ -1130,22 +1170,24 @@ def run_derived(
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=True) or custom
-            pos = f"{common_pre}, (full body:1.25), long legs, normal proportions, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, (full body:1.25), dynamic boxing pose, {pose_full}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
+                "(extra arms, extra hands, extra gloves:1.20)",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                f"looking at viewer, eye contact, facing left, looking left, cropped, out of frame, chibi, big head, short legs, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
+                f"looking at viewer, facing left, looking left, cropped, chibi, big head, short legs, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
             ]))
             if no_bra:
                 use_neg += (
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
+            # Apply full-body ref only for early global framing/identity (0..32%) so standing-arm/waist hues never imprint onto the skirt
             use_ref = fight_ref_fn
             use_lora = max(0.86, min(0.95, lora_str * 1.06)) if preset_id in ("lead_guard", "low_guard") else max(0.92, min(0.98, lora_str * 1.12))
-            use_ip = round(min(0.28, ip_weight * 0.45), 2)
-            use_end = 0.45
+            use_ip = round(min(0.20, ip_weight * 0.35), 2)
+            use_end = 0.32
             use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
             # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
             canny_fn = ""
@@ -1154,33 +1196,36 @@ def run_derived(
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             expr_pose = (
                 params.get("expr_pose_prefix")
-                or "solo, center composition, (upper body:1.12), bust shot, portrait, (facing right:1.15), three-quarter view, looking ahead"
+                or "solo, center composition, (upper body:1.12), bust shot, portrait, (three-quarter view:1.25), head angled slightly right, facing slightly right"
             ).strip()
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, vibrant colors, rich shading, {suffix}"
-            use_neg = (
-                f"{neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, "
-                f"boxing gloves, gloves, raised fist, drop shadow, background shadow, (facing left:1.35), looking left, cropped chest, edge of frame, "
-                f"multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated"
-            )
-            if no_bra:
-                use_neg += bare_neg_tags
-            if "choker" not in custom.lower():
-                use_neg += ", choker"
+            slot_negs = []
             if sid in ("07_hit", "08_joy"):
-                use_neg += ", open eyes, wide-eyed, pupils, iris"
-            if sid == "07_hit":
-                use_neg += ", smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up"
+                slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
+            if sid == "02_talk":
+                slot_negs.append("(closed mouth:1.35), sealed lips, silent")
+            elif sid == "07_hit":
+                slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
             elif sid == "03_angry":
-                use_neg += ", smile, happy, gentle smile, relaxed face, calm expression, emotionless"
+                slot_negs.append("smile, happy, gentle smile, relaxed face, calm expression, emotionless")
             elif sid == "05_flat":
-                use_neg += ", smile, happy, angry, glaring, furrowed brows, scowl, frown, blush, sweat, half-closed eyes, sleepy"
+                slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, blush, sweat, half-closed eyes, sleepy")
+            use_neg = ", ".join(filter(None, [
+                neg,
+                *slot_negs,
+                "(profile:1.30), (side profile:1.30), (facing left:1.35), looking left, cropped chest, edge of frame",
+                "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
+                "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated",
+                bare_neg_tags.lstrip(", ") if no_bra else "",
+                "choker" if "choker" not in custom.lower() else "",
+            ]))
             use_lora = max(0.62, lora_str * 0.78)
             if sid != "01_neutral" and neutral_init_fn:
                 init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, 0.88
                 use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.30), 0.55
             else:
-                # Classic anime 3/4 bust portrait framing down to chest; only fallback-mirror if output turns left
-                use_ref, use_wt, use_end = expr_face_ref_fn, "style transfer", 0.58
+                # Classic anime 3/4 bust portrait framing down to chest; soften ref pull so 90-deg side profiles turn toward 3/4 view
+                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.45), "style transfer", 0.48
 
         slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
         if log:
@@ -1210,14 +1255,15 @@ def run_derived(
             with Image.open(src) as im_e:
                 anc_a = None if sid == "01_neutral" else neutral_alpha
                 cleaned_im = cutout_expr_clean(im_e, expr_model, anchor_alpha=anc_a)
-            if sid == "01_neutral" and "facing right" in expr_pose.lower():
+            if sid == "01_neutral" and "right" in expr_pose.lower():
                 d0 = _head_facing_delta(np.asarray(cleaned_im.convert("RGB")), np.asarray(cleaned_im.getchannel("A")) > 128)
-                if d0 < 0.0:
+                if d0 < 0.0 or d0 > 0.24:
                     if log:
-                        log(f"[01_neutral] 좌측 시선 감지({d0:+.3f}) → 우측 시선 재시도 (seed={slot_seed + 31})...")
+                        reason = "과도한 측면(옆모습)" if d0 > 0.24 else "좌측 시선"
+                        log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 3/4 우측 시선 재시도 (seed={slot_seed + 31})...")
                     src2 = _exec_slot(
                         pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
-                        ref_fn=expr_face_ref_fn, ip_weight=use_ip, ip_end=0.45, ip_weight_type=use_wt,
+                        ref_fn=expr_face_ref_fn, ip_weight=min(ip_weight, 0.38), ip_end=0.35, ip_weight_type=use_wt,
                         face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
                         init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
                         canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
@@ -1227,17 +1273,19 @@ def run_derived(
                         with Image.open(src2) as im_e2:
                             cleaned2 = cutout_expr_clean(im_e2, expr_model, anchor_alpha=None)
                         d1 = _head_facing_delta(np.asarray(cleaned2.convert("RGB")), np.asarray(cleaned2.getchannel("A")) > 128)
-                        if d1 >= 0.0:
+                        if (d1 >= 0.0 and d1 <= 0.24) or (d0 > 0.24 and 0.0 <= d1 < d0) or (d0 < 0.0 and d1 >= 0.0):
                             cleaned_im = cleaned2
-                        else:
+                        elif d0 < 0.0:
                             cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-                    else:
+                    elif d0 < 0.0:
                         cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            cleaned_im = _align_skin_tone(cleaned_im, ref_skin_lab)
             cleaned_im.save(dst, "PNG")
             if sid == "01_neutral":
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
         else:
-            shutil.copy2(src, dst)
+            with Image.open(src) as im_f:
+                _align_skin_tone(im_f, ref_skin_lab).save(dst, "PNG")
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
             os.remove(bak_expr)
@@ -1246,7 +1294,7 @@ def run_derived(
             with open(dst + ".json", "w", encoding="utf-8") as mf:
                 json.dump({"custom_prompt": custom, "custom_parts": parts_obj, "body_type": body_type, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
             cand_p = os.path.join(fight_dir, f"fighting_pose_seed{slot_seed}.png")
-            shutil.copy2(src, cand_p)
+            shutil.copy2(dst, cand_p)
             with open(cand_p + ".json", "w", encoding="utf-8") as mf:
                 json.dump({"custom_prompt": custom, "custom_parts": parts_obj, "body_type": body_type, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
             last_out = cand_p
