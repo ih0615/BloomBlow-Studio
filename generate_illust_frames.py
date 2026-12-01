@@ -80,14 +80,14 @@ FLUX2_FIGHT_PRESETS = {
 }
 
 FLUX2_EXPR_NOTES = {
-    "01_neutral": "gentle confident slight smile, calm gaze, closed mouth",
-    "02_talk": "open mouth speaking energetically, determined intense eyes",
-    "03_angry": "serious angry intense glare, sharply furrowed eyebrows, focused narrowed eyes, firm closed mouth",
-    "04_cheer": "cheerful bright smile, confident happy eyes, slightly open smile",
-    "05_flat": "calm neutral expression, natural open relaxed eyes, composed gaze, straight closed neutral mouth",
-    "06_pinch": "worried strained expression, slightly furrowed brows, sweat drop on cheek, slightly parted tense lips",
-    "07_hit": "BOTH eyes tightly squeezed shut (neither eye open), clenched teeth pained grimace, furrowed knit eyebrows, blush, sweat drop, hit reaction",
-    "08_joy": "BOTH eyes gently closed in relief (neither eye open), soft happy joyful smile, light blush, relieved expression",
+    "01_neutral": "relaxed upright posture, gentle confident slight smile, bright calm eyes, closed mouth",
+    "02_talk": "animated lively speaking expression, mouth wide open talking enthusiastically, friendly confident raised eyebrows (NOT angry or scowling), sparkling determined eyes, subtle energetic head angle",
+    "03_angry": "fierce intense angry glare, sharply lowered furrowed eyebrows, piercing narrowed eyes, tight stern scowling frown, chin tucked slightly looking up menacingly",
+    "04_cheer": "radiant ecstatic cheerful open-mouthed broad smile, bright sparkling joyful eyes, rosy cheeks, upbeat slight head tilt, celebratory happy energy",
+    "05_flat": "completely deadpan stoic unimpressed stare, flat horizontal eyebrows, slightly half-lidded cool aloof eyes, straight flat closed mouth, zero blush, composed stillness",
+    "06_pinch": "nervous flustered anxious pinch expression, upturned worried eyebrows, slightly wide wavering eyes, parted tense mouth with gritted corners, sweat drops on temple and cheek",
+    "07_hit": "flinching sideways slightly from impact, BOTH eyes tightly squeezed shut (neither eye open), clenched gritted teeth pained grimace, heavy red blush across cheeks, sweat drops",
+    "08_joy": "blissful relieved radiant smile, BOTH eyes curved happily shut in smiling arcs (neither eye open), warm rosy blush, cheerful open-smiling mouth, relaxed happy tilt",
 }
 
 _BOILERPLATE_TAGS = {
@@ -611,12 +611,9 @@ def find_derived_file(base_dir: str, sid: str, filename: str = "") -> str:
 
 
 def assemble_expressions_sheet(derived_dir: str) -> str | None:
-    """Pack up to 8 bust expression PNGs into a 1536x1024 (4x2) transparent RGBA sheet."""
+    """Pack up to 8 bust expression PNGs into a 1536x1024 (4x2) transparent RGBA sheet with uniform scale."""
     expr_slots = [s for s in DERIVED_SLOTS if s[2] == "expr"]
-    if not any(os.path.exists(os.path.join(derived_dir, f"{sid}.png")) for sid, _, _, _ in expr_slots):
-        return None
-    sheet = Image.new("RGBA", (1536, 1024), (0, 0, 0, 0))
-    cell_w, cell_h = 384, 512
+    cuts: list[tuple[int, Image.Image]] = []
     for i, (sid, _, _, _) in enumerate(expr_slots):
         p = os.path.join(derived_dir, f"{sid}.png")
         if not os.path.exists(p):
@@ -626,10 +623,18 @@ def assemble_expressions_sheet(derived_dir: str) -> str | None:
         bbox = cut.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox()
         if bbox:
             cut = cut.crop(bbox)
-        scale = min(
-            (cell_w * 0.90) / float(max(1, cut.width)),
-            (cell_h * 0.94) / float(max(1, cut.height)),
-        )
+        cuts.append((i, cut))
+    if not cuts:
+        return None
+    sheet = Image.new("RGBA", (1536, 1024), (0, 0, 0, 0))
+    cell_w, cell_h = 384, 512
+    # Equalize cropped heights to the shortest cut (clamped at 90% max) so crowns and bottom edges align uniformly
+    max_h_raw = max(c.height for _, c in cuts)
+    target_h = max(int(max_h_raw * 0.88), min(c.height for _, c in cuts))
+    cuts = [(i, c.crop((0, 0, c.width, min(c.height, target_h)))) for i, c in cuts]
+    max_w = max(c.width for _, c in cuts)
+    scale = min((cell_w * 0.92) / float(max(1, max_w)), (cell_h * 0.94) / float(max(1, target_h)))
+    for i, cut in cuts:
         tw, th = max(1, int(round(cut.width * scale))), max(1, int(round(cut.height * scale)))
         resized = cut.resize((tw, th), Image.Resampling.LANCZOS)
         cell = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
@@ -1273,7 +1278,7 @@ def run_derived(
             or "solo, center composition, (upper body:1.12), bust shot, portrait, front view, slight three-quarter view, looking slightly right"
         ).strip()
         if use_flux2:
-            slot_seed = seed_base
+            slot_seed = seed_base if (len(targets) == 1 or kind == "fighting") else seed_base + (idx - 1) * 11
             if log:
                 log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중 (Flux2): {label} (seed={slot_seed})")
             if kind == "fighting":
@@ -1298,12 +1303,15 @@ def run_derived(
                     if no_bra
                     else "upper outfit and sports bra"
                 )
+                eye_desc = "eyes completely closed" if sid in ("07_hit", "08_joy") else (f"exact {(parts_obj.get('eyes') or '').strip()}" if (parts_obj.get("eyes") or "").strip() else "matching original eye color")
                 expr_note = FLUX2_EXPR_NOTES.get(sid, tag)
                 flux_prompt = (
-                    f"Bust portrait from chest up, centered composition, front-facing slight three-quarter view facing slightly right, "
+                    f"Tight bust portrait from mid-chest up (head, neck, shoulders and chest ONLY — NO skirt, NO waistband, NO hips), "
+                    f"centered composition, front-facing slight three-quarter view facing slightly right, "
                     f"of the exact same anime character from the reference image, maintaining exact art style, line weight, shading, "
-                    f"hair, hair accessories, eyes style, and {upper_desc}, with NO boxing gloves visible and arms relaxed down out of frame, "
-                    f"pure plain white background. Expression: {expr_note}."
+                    f"hair, hair accessories, {eye_desc}, and {upper_desc}, "
+                    f"with NO boxing gloves visible and arms relaxed down out of frame, pure plain white background. "
+                    f"Expression and acting: {expr_note}."
                 )
                 fw, fh = 768, 768
             src = _exec_slot(
