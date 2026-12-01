@@ -1194,7 +1194,7 @@ def run_derived(
 
         expr_pose = (
             params.get("expr_pose_prefix")
-            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right"
+            or "solo, center composition, (upper body:1.12), bust shot, portrait, (upright posture, standing straight, level shoulders:1.25), slight three-quarter view, looking slightly right"
         ).strip()
         if kind == "fighting":
             preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
@@ -1245,6 +1245,7 @@ def run_derived(
                 neg,
                 *slot_negs,
                 "(profile:1.35), (side profile:1.35), facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame",
+                "leaning forward, leaning back, leaning, tilted body, tilted torso, tilted head, dutch angle, diagonal, hunched, slouching",
                 "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
