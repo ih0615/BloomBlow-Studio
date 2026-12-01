@@ -2028,6 +2028,9 @@ async function extractFromRef(pathArg='', syncShared=false) {
     applyExtractedColor('motBoot', 'motBootHex', res.boot_color, true);
     applyExtractedColor('motEye', 'motEyeHex', res.eye_color, true);
     applyExtractedColor('motCuff', 'motCuffHex', res.cuff_color, true);
+    if (res.seed != null && document.getElementById('standRef').value.trim() === p) {
+      document.getElementById('derSeed').value = res.seed;
+    }
     const loadedParts = res.custom_parts || (res.custom_prompt ? parsePromptToParts(res.custom_prompt) : null);
     if (loadedParts && (syncShared || !state.promptDirty)) {
       writeCustomParts(loadedParts);

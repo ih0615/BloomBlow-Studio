@@ -1055,21 +1055,26 @@ def run_derived(
 
     raw_parts = params.get("custom_parts")
     custom = params.get("custom_prompt", "").strip()
-    if not raw_parts and not custom and os.path.isfile(ref_image + ".json"):
+    rj = {}
+    if os.path.isfile(ref_image + ".json"):
         try:
             with open(ref_image + ".json", "r", encoding="utf-8") as rjf:
                 rj = json.load(rjf)
-                raw_parts = rj.get("custom_parts")
-                custom = (rj.get("custom_prompt") or "").strip()
         except Exception:
             pass
+    if not raw_parts and not custom and rj:
+        raw_parts = rj.get("custom_parts")
+        custom = (rj.get("custom_prompt") or "").strip()
     parts_obj = parse_custom_parts(custom, raw_parts)
     body_type = normalize_body_type(params.get("body_type") or parts_obj.get("body"))
     parts_obj["body"] = body_type
     custom = join_custom_parts(parts_obj, include_lower=True) or custom
     suffix = _clean_bg_suffix(params.get("base_suffix", "simple background, white background"))
     neg = params.get("negative", "").strip() or DEFAULT_ILL_NEG
-    seed_base = int(params.get("seed", 1000))
+    raw_seed = params.get("seed")
+    if raw_seed in (None, ""):
+        raw_seed = _read_ref_seed(ref_image, rj)
+    seed_base = int(raw_seed if raw_seed not in (None, "") else 1000)
     steps = int(params.get("steps", 26))
     cfg = float(params.get("cfg", 6.5))
     lora_str = float(params.get("lora_strength", 0.85))
@@ -1349,29 +1354,62 @@ def infer_style_from_text(text: str, hair_text: str = "") -> str:
     return "medium"
 
 
-def extract_png_custom_prompt(im: Image.Image) -> str:
+def _extract_png_wf_info(im: Image.Image) -> tuple[str, int | None]:
     raw = im.info.get("prompt")
     if not raw:
-        return ""
+        return "", None
     try:
         wf = json.loads(raw) if isinstance(raw, str) else raw
     except Exception:
-        return ""
+        return "", None
     if not isinstance(wf, dict):
-        return ""
-    pos_text = ""
+        return "", None
+    pos_text, wf_seed = "", None
     for node in wf.values():
         if isinstance(node, dict) and "KSampler" in str(node.get("class_type", "")):
-            pos_ref = (node.get("inputs") or {}).get("positive")
-            if isinstance(pos_ref, list) and pos_ref:
+            inp = node.get("inputs") or {}
+            if wf_seed is None and inp.get("seed") is not None:
+                try:
+                    wf_seed = int(inp["seed"])
+                except Exception:
+                    pass
+            pos_ref = inp.get("positive")
+            if not pos_text and isinstance(pos_ref, list) and pos_ref:
                 target = wf.get(str(pos_ref[0])) or {}
                 pos_text = str((target.get("inputs") or {}).get("text", ""))
-                if pos_text:
-                    break
+            if pos_text and wf_seed is not None:
+                break
     if not pos_text:
-        return ""
+        return "", wf_seed
     parts = [p.strip() for p in pos_text.split(",") if p.strip() and p.strip().lower() not in _BOILERPLATE_TAGS]
-    return ", ".join(parts)
+    return ", ".join(parts), wf_seed
+
+
+def extract_png_custom_prompt(im: Image.Image) -> str:
+    return _extract_png_wf_info(im)[0]
+
+
+def _read_ref_seed(ref_path: str, meta: dict | None = None) -> int | None:
+    if isinstance(meta, dict) and meta.get("seed") is not None:
+        try:
+            return int(meta["seed"])
+        except Exception:
+            pass
+    if ref_path and os.path.isfile(ref_path):
+        if meta is None and os.path.isfile(ref_path + ".json"):
+            try:
+                with open(ref_path + ".json", "r", encoding="utf-8") as mf:
+                    rj = json.load(mf)
+                if rj.get("seed") is not None:
+                    return int(rj["seed"])
+            except Exception:
+                pass
+        try:
+            with Image.open(ref_path) as im:
+                return _extract_png_wf_info(im)[1]
+        except Exception:
+            pass
+    return None
 
 
 def sample_part_hex(
@@ -1450,7 +1488,7 @@ def _extract_part_color(cl: str, part_re: str) -> str:
 def extract_from_ref(ref_path: str) -> dict:
     """Extract style, hair prompt, and outfit/glove/eye colors from standing/fighting image (+ sidecar or PNG prompt)."""
     with Image.open(ref_path) as im:
-        png_cp = extract_png_custom_prompt(im)
+        png_cp, png_seed = _extract_png_wf_info(im)
         cut = cutout_solid_bg(im) if im.mode != "RGBA" else im.convert("RGBA")
         arr = np.asarray(cut)
     rgb, alpha = arr[:, :, :3], arr[:, :, 3]
@@ -1476,6 +1514,7 @@ def extract_from_ref(ref_path: str) -> dict:
     cp = ""
     raw_parts = None
     body_type = "standard"
+    meta_seed = None
     meta_path = ref_path + ".json"
     if os.path.isfile(meta_path):
         with open(meta_path, encoding="utf-8") as mf:
@@ -1483,6 +1522,11 @@ def extract_from_ref(ref_path: str) -> dict:
         cp = meta.get("custom_prompt", "")
         raw_parts = meta.get("custom_parts")
         body_type = normalize_body_type(meta.get("body_type") or (raw_parts.get("body") if isinstance(raw_parts, dict) else ""))
+        if meta.get("seed") is not None:
+            try:
+                meta_seed = int(meta["seed"])
+            except Exception:
+                pass
     if not cp and png_cp:
         cp = png_cp
 
@@ -1535,6 +1579,7 @@ def extract_from_ref(ref_path: str) -> dict:
         "topless": parts_obj["topless"] if parts_obj else gmf.detect_topless(cp),
         "custom_prompt": cp,
         "custom_parts": parts_obj,
+        "seed": meta_seed if meta_seed is not None else png_seed,
         "source": source,
     }
 
