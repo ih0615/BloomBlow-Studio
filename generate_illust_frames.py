@@ -24,8 +24,8 @@ DEFAULT_ILL_NEG = (
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "boxing stance, fists up, torso angled right",
-        "neg": "punching, outstretched arm, crouching, squatting, kneeling, hunched, stiff pose, straight legs, standing straight, facing viewer",
+        "pos": "upright boxing stance, straight back, fists up",
+        "neg": "hunched, slouching, stooping, bent back, punching, outstretched arm, crouching, squatting, kneeling, stiff pose, straight legs, facing viewer",
     },
     "compact_guard": {
         "pos": "hands up, looking to the side, legs apart",
@@ -192,7 +192,7 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
             bot_str = _emph_color_part(bot_str, 1.48, 1.05)
             glv_str = _emph_color_part(glv_str, 1.35, 1.15)
             bts_str = _emph_color_part(bts_str, 1.25, 1.10)
-    seq = [body_tag, top_str, bot_str, hair, parts.get("eyes", ""), glv_str, bts_str] if garments_first else [
+    seq = [body_tag, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
         hair, parts.get("eyes", ""), body_tag, top_str, bot_str, glv_str, bts_str
     ]
     if parts.get("extra"):
@@ -829,16 +829,18 @@ def exec_illust_comfy(
         wf["14"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "control_net": ["12", 0], "image": ["13", 0], "strength": canny_strength, "start_percent": 0.0, "end_percent": canny_end}}
         wf["6"]["inputs"]["positive"] = ["14", 0]
         wf["6"]["inputs"]["negative"] = ["14", 1]
-    if ref_fn:
+    if (ref_fn and ip_weight > 0) or (face_ref_fn and face_ip_weight > 0):
         wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"}}
         wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
-        wf["22"] = {"class_type": "LoadImage", "inputs": {"image": ref_fn}}
-        wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
-            "model": ["2", 0], "ipadapter": ["20", 0], "image": ["22", 0], "clip_vision": ["21", 0],
-            "weight": ip_weight, "weight_type": ip_weight_type, "combine_embeds": "concat",
-            "start_at": 0.0, "end_at": ip_end, "embeds_scaling": "V only",
-        }}
-        ip_out = "23"
+        ip_out = "2"
+        if ref_fn and ip_weight > 0:
+            wf["22"] = {"class_type": "LoadImage", "inputs": {"image": ref_fn}}
+            wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
+                "model": [ip_out, 0], "ipadapter": ["20", 0], "image": ["22", 0], "clip_vision": ["21", 0],
+                "weight": ip_weight, "weight_type": ip_weight_type, "combine_embeds": "concat",
+                "start_at": 0.0, "end_at": ip_end, "embeds_scaling": "V only",
+            }}
+            ip_out = "23"
         if face_ref_fn and face_ip_weight > 0:
             wf["24"] = {"class_type": "LoadImage", "inputs": {"image": face_ref_fn}}
             wf["25"] = {"class_type": "IPAdapterAdvanced", "inputs": {
@@ -1032,9 +1034,9 @@ def run_derived(
             max(0, bx0 - 24),
             max(0, by0 - 20),
             min(im_r.width, bx1 + 24),
-            min(im_r.height, by0 + int((by1 - by0) * 0.24)),
+            min(im_r.height, by0 + int((by1 - by0) * 0.21)),
         )
-        im_r.crop(crop_box).save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
+        face_img = im_r.crop(crop_box)
         bust_box = (
             max(0, bx0 - 24),
             max(0, by0 - 20),
@@ -1044,9 +1046,11 @@ def run_derived(
         bust_img = im_r.crop(bust_box)
         bust_cut = cut_r.crop(bust_box)
         if _head_facing_delta(np.asarray(bust_cut.convert("RGB")), np.asarray(bust_cut.getchannel("A")) > 25) < -0.01:
+            face_img = face_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             bust_img = bust_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             fight_ref_fn = "bbstudio_derived_fight_ref_r.png"
             im_r.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(os.path.join(gmf.COMFY_INPUT, fight_ref_fn))
+        face_img.save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
         bust_img.save(os.path.join(gmf.COMFY_INPUT, expr_face_ref_fn))
 
     raw_parts = params.get("custom_parts")
@@ -1170,7 +1174,7 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            pose_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
+            pose_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing"]
             pose_parts.append(pose_only)
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
@@ -1179,6 +1183,7 @@ def run_derived(
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
+                "(hunched:1.30), drop shadow",
                 neg,
                 f"big head, short torso, chibi, from above, high angle, extra gloves, facing left, looking left, cropped, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
             ]))
@@ -1187,7 +1192,7 @@ def run_derived(
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            # Match standing pipeline cleanly (LoRA ~1.05, no IP-Adapter) so line-art and shading stay identical to standing_ref
+            # Match standing pipeline cleanly (LoRA ~1.05, no IP-Adapter) so line-art, head ratio, and eyes match standing_ref
             use_ref = ""
             use_lora = max(1.02, min(1.08, lora_str * 1.24))
             use_ip = 0.0
@@ -1246,7 +1251,7 @@ def run_derived(
         src = _exec_slot(
             pos=pos, neg=use_neg, seed=slot_seed, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
             ref_fn=use_ref, ip_weight=use_ip, ip_end=use_end, ip_weight_type=use_wt,
-            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
+            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=(0.38 if kind == "fighting" else 0.72),
             init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
             canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
             prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
@@ -1268,7 +1273,7 @@ def run_derived(
                     src2 = _exec_slot(
                         pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
                         ref_fn=expr_face_ref_fn, ip_weight=min(ip_weight, 0.32), ip_end=0.35, ip_weight_type="linear",
-                        face_ref_fn=use_face_ref, face_ip_weight=use_face_ip,
+                        face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=(0.38 if kind == "fighting" else 0.72),
                         init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
                         canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
                         prefix=f"BloomBlowAutoTmp/{sid}_r", is_cancelled=is_cancelled,
