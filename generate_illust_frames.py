@@ -45,7 +45,7 @@ DERIVED_SLOTS = [
     ("fighting_pose", "파이팅 스탠딩", "fighting", FIGHT_POSE_PRESETS["high_guard"]["pos"]),
     ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
     ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
-    ("03_angry", "03 진지(분노)", "expr", "(angry expression, furrowed brows, sharp glare:1.25), focused narrowed eyes, stern frown"),
+    ("03_angry", "03 진지(분노)", "expr", "serious annoyed expression, furrowed brows, sharp focused gaze, slight frown, closed mouth"),
     ("04_cheer", "04 쾌활(우세)", "expr", "(cheerful bright smile, open mouth happy smile:1.22), sparkling confident gaze"),
     ("05_flat", "05 무표정(중립)", "expr", "calm neutral expression, natural open eyes, relaxed eyebrows, composed gaze, straight neutral closed mouth"),
     ("06_pinch", "06 위기(핀치)", "expr", "worried strained expression, slightly furrowed brows, sweat drop, parted lips"),
@@ -1239,9 +1239,9 @@ def run_derived(
             elif sid == "07_hit":
                 slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
             elif sid == "03_angry":
-                slot_negs.append("smile, happy, gentle smile, relaxed face, calm expression, emotionless")
+                slot_negs.append("smile, happy, gentle smile, open mouth, shadow over eyes, gloomy")
             elif sid == "05_flat":
-                slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, blush, sweat, half-closed eyes, sleepy")
+                slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
             use_neg = ", ".join(filter(None, [
                 neg,
                 *slot_negs,
@@ -1253,8 +1253,9 @@ def run_derived(
             ]))
             use_lora = max(0.45, lora_str * 0.65)
             if sid != "01_neutral" and neutral_init_fn:
-                init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, (0.90 if sid == "02_talk" else 0.88)
-                use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.22 if sid == "02_talk" else 0.30), 0.55
+                denoise = 0.90 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.88)
+                use_ip = min(ip_weight, 0.22 if sid == "02_talk" else (0.38 if sid == "05_flat" else 0.30))
+                init_fn, mask_fn, canny_fn, use_ref, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, 0.55
             else:
                 use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.36), "style transfer", 0.38
 
