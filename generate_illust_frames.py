@@ -24,8 +24,8 @@ DEFAULT_ILL_NEG = (
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "upright boxing stance, straight back, fists up",
-        "neg": "hunched, slouching, stooping, bent back, punching, outstretched arm, crouching, squatting, kneeling, stiff pose, straight legs, facing viewer",
+        "pos": "guard up, hands raised near chin, slight side turn",
+        "neg": "one arm down, arm lowered, punching, outstretched arm, crouching, crouched, hunched, stiff pose",
     },
     "compact_guard": {
         "pos": "hands up, looking to the side, legs apart",
@@ -1174,25 +1174,24 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            pose_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing"]
+            pose_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
             pose_parts.append(pose_only)
             pose_full = ", ".join(pose_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
-            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=True) or custom
-            pos = f"{common_pre}, {pose_full}, (full body:1.25), shiny skin{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
+            pos = f"{common_pre}, {pose_full}, (full body:1.25), looking at viewer, shiny skin{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
-                _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                "(hunched:1.30), drop shadow",
                 neg,
-                f"big head, short torso, chibi, from above, high angle, extra gloves, facing left, looking left, cropped, patterned background, gradient background, {preset_neg}, washed out, pale colors, desaturated",
+                _illust_consistency_negs(parts_obj, custom, include_lower=True),
+                f"cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, {preset_neg}, washed out, pale colors, desaturated",
             ]))
             if no_bra:
                 use_neg += (
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            # Match standing pipeline cleanly (LoRA ~1.05, no IP-Adapter) so line-art, head ratio, and eyes match standing_ref
+            # Match standing pipeline cleanly (DEFAULT_ILL_NEG first, hair-first, LoRA ~1.05, no IP-Adapter) for 100% art-style parity
             use_ref = ""
             use_lora = max(1.02, min(1.08, lora_str * 1.24))
             use_ip = 0.0

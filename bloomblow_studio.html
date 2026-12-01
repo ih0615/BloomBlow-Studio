@@ -575,7 +575,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
           <div class="field" style="margin-top:8px;">
             <label>자세 전용 태그 (포즈 묘사만 입력)</label>
-            <input id="fightPosePre" value="upright boxing stance, straight back, fists up" oninput="onFightPoseTagInput()" />
+            <input id="fightPosePre" value="guard up, hands raised near chin, slight side turn" oninput="onFightPoseTagInput()" />
           </div>
           <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
@@ -1291,8 +1291,8 @@ document.addEventListener('keydown', (e) => {
 
 const FIGHT_POSE_PRESETS = {
   high_guard: {
-    pos: 'upright boxing stance, straight back, fists up',
-    neg: 'hunched, slouching, stooping, bent back, punching, outstretched arm, crouching, squatting, kneeling, stiff pose, straight legs, facing viewer',
+    pos: 'guard up, hands raised near chin, slight side turn',
+    neg: 'one arm down, arm lowered, punching, outstretched arm, crouching, crouched, hunched, stiff pose',
   },
   compact_guard: {
     pos: 'hands up, looking to the side, legs apart',
@@ -1778,12 +1778,12 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const presetCfg = FIGHT_POSE_PRESETS[presetId];
     const poseOnly = (tagOverride || document.getElementById('fightPosePre').value.trim() || presetCfg?.pos || tag).trim();
     const plLow = poseOnly.toLowerCase();
-    const pParts = plLow.includes('fullbody_standing') ? [] : ['fullbody_standing'];
+    const pParts = plLow.includes('fullbody_standing') ? [] : ['fullbody_standing', 'standing'];
     pParts.push(poseOnly);
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
-      pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), shiny skin, ${custom}${bareExtra}, vibrant colors, rich shading, ${suf}`,
-      neg: `(hunched:1.30), drop shadow, ${neg}, big head, short torso, chibi, from above, high angle, extra gloves, facing left, looking left, cropped, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
+      pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), looking at viewer, shiny skin, ${custom}${bareExtra}, vibrant colors, rich shading, ${suf}`,
+      neg: `${neg}, cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);
