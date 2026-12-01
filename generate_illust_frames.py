@@ -1292,8 +1292,8 @@ def run_derived(
             if sid == "01_neutral":
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
         else:
-            with Image.open(src) as im_f:
-                _align_skin_tone(im_f, ref_skin_lab).save(dst, "PNG")
+            # fighting_pose uses the same no-IP standing checkpoint/LoRA, so keep raw smooth skin shading untouched
+            shutil.copy2(src, dst)
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
             os.remove(bak_expr)
