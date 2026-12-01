@@ -1080,9 +1080,10 @@ def run_derived(
     custom = join_custom_parts(parts_obj, include_lower=True) or custom
     suffix = _clean_bg_suffix(params.get("base_suffix", "simple background, white background"))
     neg = params.get("negative", "").strip() or DEFAULT_ILL_NEG
+    ref_seed = _read_ref_seed(ref_image, rj)
     raw_seed = params.get("seed")
     if raw_seed in (None, ""):
-        raw_seed = _read_ref_seed(ref_image, rj)
+        raw_seed = ref_seed
     seed_base = int(raw_seed if raw_seed not in (None, "") else 1000)
     steps = int(params.get("steps", 26))
     cfg = float(params.get("cfg", 6.5))
@@ -1194,7 +1195,7 @@ def run_derived(
 
         expr_pose = (
             params.get("expr_pose_prefix")
-            or "solo, center composition, (upper body:1.12), bust shot, portrait, (upright posture, standing straight, level shoulders:1.25), slight three-quarter view, looking slightly right"
+            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right"
         ).strip()
         if kind == "fighting":
             preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
@@ -1245,20 +1246,21 @@ def run_derived(
                 neg,
                 *slot_negs,
                 "(profile:1.35), (side profile:1.35), facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame",
-                "leaning forward, leaning back, leaning, tilted body, tilted torso, tilted head, dutch angle, diagonal, hunched, slouching",
                 "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
             ]))
-            use_lora = max(0.55, lora_str * 0.74)
+            use_lora = max(0.45, lora_str * 0.65)
             if sid != "01_neutral" and neutral_init_fn:
                 init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, (0.90 if sid == "02_talk" else 0.88)
                 use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.22 if sid == "02_talk" else 0.30), 0.55
             else:
-                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.38), "style transfer", 0.40
+                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.36), "style transfer", 0.38
 
-        slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
+        # Decouple expr from standing's fighting-stance seed so 01_neutral keeps an upright 3/4 bust layout while keeping custom user seeds.
+        eff_seed_base = 1000 if (kind == "expr" and ref_seed is not None and seed_base == int(ref_seed)) else seed_base
+        slot_seed = eff_seed_base if len(targets) == 1 else eff_seed_base + (idx - 1) * 7
         if log:
             log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중: {label} (seed={slot_seed})")
         src = _exec_slot(
