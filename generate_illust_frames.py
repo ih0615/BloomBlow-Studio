@@ -183,13 +183,13 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
                 flags=re.IGNORECASE,
             )
     top_str = "topless" if parts.get("topless") else (
-        _emph_color_part(parts.get("top", ""), 1.42, 1.05) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
+        _emph_color_part(parts.get("top", ""), 1.30, 1.05) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
     )
     bot_str, glv_str, bts_str = "", "", ""
     if include_lower:
         bot_str, glv_str, bts_str = parts.get("bottom", ""), parts.get("gloves", ""), parts.get("boots", "")
         if emphasize_parts:
-            bot_str = _emph_color_part(bot_str, 1.48, 1.05)
+            bot_str = _emph_color_part(bot_str, 1.45, 1.05)
             glv_str = _emph_color_part(glv_str, 1.35, 1.15)
             bts_str = _emph_color_part(bts_str, 1.25, 1.10)
     seq = [body_tag, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
@@ -1179,12 +1179,14 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            pose_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
-            pose_parts.append(pose_only)
-            pose_full = ", ".join(pose_parts)
+            lead_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
+            if "full body" not in pl_low and "fullbody" not in pl_low:
+                lead_parts.append("(full body:1.25)")
+            lead_parts.append("looking at viewer, shiny skin")
+            lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
-            pos = f"{common_pre}, {pose_full}, (full body:1.25), looking at viewer, shiny skin{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, {lead_str}, {pose_only}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
@@ -1196,12 +1198,12 @@ def run_derived(
                     ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
-            # Match standing pipeline cleanly (DEFAULT_ILL_NEG first, hair-first, LoRA ~1.05, no IP-Adapter) for 100% art-style parity
-            use_ref = ""
+            # Match standing line-art, eyes, and shading via moderate style-transfer IP-Adapter without cropped face lock
+            use_ref = fight_ref_fn
             use_lora = max(1.02, min(1.08, lora_str * 1.24))
-            use_ip = 0.0
-            use_end = 0.0
-            use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
+            use_ip = min(ip_weight, 0.36)
+            use_end = 0.55
+            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
             # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
             canny_fn = ""
             use_canny_str, use_canny_end = 0.0, 0.0
