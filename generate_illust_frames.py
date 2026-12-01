@@ -80,11 +80,11 @@ FLUX2_FIGHT_PRESETS = {
 }
 
 FLUX2_EXPR_NOTES = {
-    "01_neutral": "relaxed upright posture, gentle confident slight smile, bright calm eyes, closed mouth",
+    "01_neutral": "relaxed dynamic three-quarter posture, gentle confident slight smile, bright calm eyes, closed mouth",
     "02_talk": "animated lively speaking expression, mouth wide open talking enthusiastically, friendly confident raised eyebrows (NOT angry or scowling), sparkling determined eyes, subtle energetic head angle",
     "03_angry": "fierce intense angry glare, sharply lowered furrowed eyebrows, piercing narrowed eyes, tight stern scowling frown, chin tucked slightly looking up menacingly",
     "04_cheer": "radiant ecstatic cheerful open-mouthed broad smile, bright sparkling joyful eyes, rosy cheeks, upbeat slight head tilt, celebratory happy energy",
-    "05_flat": "completely deadpan stoic unimpressed stare, flat horizontal eyebrows, slightly half-lidded cool aloof eyes, straight flat closed mouth, zero blush, composed stillness",
+    "05_flat": "completely deadpan stoic unimpressed stare, flat horizontal eyebrows, slightly half-lidded cool aloof eyes, straight flat closed mouth, pale calm cheeks, composed stillness",
     "06_pinch": "nervous flustered anxious pinch expression, upturned worried eyebrows, slightly wide wavering eyes, parted tense mouth with gritted corners, sweat drops on temple and cheek",
     "07_hit": "flinching sideways slightly from impact, BOTH eyes tightly squeezed shut (neither eye open), clenched gritted teeth pained grimace, heavy red blush across cheeks, sweat drops",
     "08_joy": "blissful relieved radiant smile, BOTH eyes curved happily shut in smiling arcs (neither eye open), warm rosy blush, cheerful open-smiling mouth, relaxed happy tilt",
@@ -1235,6 +1235,22 @@ def run_derived(
     if expr_model:
         gmf.ensure_isnet_anime_model(comfy_dir, log=log, is_cancelled=is_cancelled)
     neutral_alpha = load_expr_alpha(neutral_path)
+    flux2_expr_ref_fn = "bbstudio_flux2_expr_anchor.png"
+    has_flux2_anchor = False
+
+    def _stage_flux2_expr_anchor(im_src: Image.Image):
+        nonlocal has_flux2_anchor
+        rgba_a = im_src.convert("RGBA")
+        white_bg = Image.new("RGBA", rgba_a.size, (255, 255, 255, 255))
+        Image.alpha_composite(white_bg, rgba_a).convert("RGB").save(os.path.join(gmf.COMFY_INPUT, flux2_expr_ref_fn))
+        has_flux2_anchor = True
+
+    if use_flux2 and os.path.isfile(neutral_path) and any(s[0] != "01_neutral" and s[2] == "expr" for s in targets):
+        try:
+            with Image.open(neutral_path) as nim:
+                _stage_flux2_expr_anchor(nim)
+        except Exception:
+            has_flux2_anchor = False
     last_out = None
     if log and use_flux2:
         log("파생 일러스트 엔진: Flux-2-Klein-4b (기준 스탠딩 일관성 편집)")
@@ -1296,7 +1312,7 @@ def run_derived(
                     f"{outfit_desc}, and pure plain white background from the reference image. "
                     f"Change her pose to {pose_desc}, cleanly centered on plain white background."
                 )
-                fw, fh = 768, 1024
+                fw, fh, use_edit_ref = 768, 1024, ref_fn
             else:
                 upper_desc = (
                     "bare chest, topless upper body" + (", nipples" if add_nipples else "") + ", keep her topless exactly as in the reference without adding any top or bra"
@@ -1305,18 +1321,24 @@ def run_derived(
                 )
                 eye_desc = "eyes completely closed" if sid in ("07_hit", "08_joy") else (f"exact {(parts_obj.get('eyes') or '').strip()}" if (parts_obj.get("eyes") or "").strip() else "matching original eye color")
                 expr_note = FLUX2_EXPR_NOTES.get(sid, tag)
-                flux_prompt = (
-                    f"Tight bust portrait from mid-chest up (head, neck, shoulders and chest ONLY — NO skirt, NO waistband, NO hips), "
-                    f"centered composition, front-facing slight three-quarter view facing slightly right, "
-                    f"of the exact same anime character from the reference image, maintaining exact art style, line weight, shading, "
-                    f"hair, hair accessories, {eye_desc}, and {upper_desc}, "
-                    f"with NO boxing gloves visible and arms relaxed down out of frame, pure plain white background. "
-                    f"Expression and acting: {expr_note}."
-                )
+                use_edit_ref = flux2_expr_ref_fn if (sid != "01_neutral" and has_flux2_anchor) else ref_fn
+                if use_edit_ref == flux2_expr_ref_fn:
+                    flux_prompt = (
+                        f"Maintain the EXACT same camera framing, zoom scale, mid-chest crop, head size, angled three-quarter shoulder poise, hair, hair accessories, "
+                        f"{upper_desc}, art style, line weight, shading, and pure plain white background from the reference bust portrait. "
+                        f"Change the facial expression, eyebrows, {eye_desc}, mouth, and subtle natural head/shoulder tilt to act out: {expr_note}."
+                    )
+                else:
+                    flux_prompt = (
+                        f"Dynamic anime character portrait bust cropped cleanly at mid-chest level (head, neck, angled shoulders, upper chest and {upper_desc} ONLY — "
+                        f"NO abdomen, NO stomach, NO hanging vertical arms, NO skirt). Three-quarter torso turn angled slightly right with relaxed confident poise "
+                        f"(not stiff or rigid straight-on), matching the exact anime character, art style, line weight, shading, hair, hair ribbons, and {eye_desc} "
+                        f"from the reference image, NO boxing gloves visible, pure plain white background. Expression and acting: {expr_note}."
+                    )
                 fw, fh = 768, 768
             src = _exec_slot(
                 exec_flux2_edit_comfy, prompt=flux_prompt, seed=slot_seed, comfy_dir=comfy_dir,
-                ref_fn=ref_fn, width=fw, height=fh, prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
+                ref_fn=use_edit_ref, width=fw, height=fh, prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
             )
         else:
             if kind == "fighting":
@@ -1433,6 +1455,8 @@ def run_derived(
             cleaned_im.save(dst, "PNG")
             if sid == "01_neutral":
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
+                if use_flux2:
+                    _stage_flux2_expr_anchor(cleaned_im)
         else:
             # fighting_pose uses the same no-IP standing checkpoint/LoRA, so keep raw smooth skin shading untouched
             shutil.copy2(src, dst)
