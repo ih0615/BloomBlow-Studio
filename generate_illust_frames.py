@@ -53,6 +53,43 @@ DERIVED_SLOTS = [
     ("08_joy", "08 환희(KO승)", "expr", "closed eyes, soft happy smile, relieved confident expression, light blush"),
 ]
 
+FLUX2_MODEL_SPECS = (
+    ("diffusion_models", "flux-2-klein-4b.safetensors"),
+    ("text_encoders", "qwen_3_4b.safetensors"),
+    ("vae", "flux2-vae.safetensors"),
+)
+
+FLUX2_FIGHT_PRESETS = {
+    "high_guard": (
+        "an upright orthodox boxing high guard stance angled slightly, both boxing gloves raised clearly apart "
+        "near her chin defending her face, knees slightly bent, full body standing head to toe cleanly centered"
+    ),
+    "compact_guard": (
+        "a compact boxing guard stance with slight side turn looking toward the side, lead boxing glove raised "
+        "in front of her cheek and rear glove tucked separately guarding her chin, legs apart with knees slightly bent, "
+        "full body standing head to toe cleanly centered"
+    ),
+    "lead_guard": (
+        "a wide athletic boxing punching stance angled right, throwing a straight forward punch extending her "
+        "lead boxing glove cleanly toward the right while her rear glove guards her chin, full body head to toe cleanly centered"
+    ),
+    "low_guard": (
+        "an angled counter-puncher boxing stance with torso turned slightly right, one boxing glove raised "
+        "guarding her chin and the other arm lowered down past her hip, wide athletic stance, full body head to toe cleanly centered"
+    ),
+}
+
+FLUX2_EXPR_NOTES = {
+    "01_neutral": "gentle confident slight smile, calm gaze, closed mouth",
+    "02_talk": "open mouth speaking energetically, determined intense eyes",
+    "03_angry": "serious angry intense glare, sharply furrowed eyebrows, focused narrowed eyes, firm closed mouth",
+    "04_cheer": "cheerful bright smile, confident happy eyes, slightly open smile",
+    "05_flat": "calm neutral expression, natural open relaxed eyes, composed gaze, straight closed neutral mouth",
+    "06_pinch": "worried strained expression, slightly furrowed brows, sweat drop on cheek, slightly parted tense lips",
+    "07_hit": "BOTH eyes tightly squeezed shut (neither eye open), clenched teeth pained grimace, furrowed knit eyebrows, blush, sweat drop, hit reaction",
+    "08_joy": "BOTH eyes gently closed in relief (neither eye open), soft happy joyful smile, light blush, relieved expression",
+}
+
 _BOILERPLATE_TAGS = {
     "bloomblow_illust", "bloomblow_motion", "1girl", "solo", "female boxer",
     "fullbody_standing", "full body", "standing", "fighting_pose", "fighting stance",
@@ -851,6 +888,10 @@ def exec_illust_comfy(
             ip_out = "25"
         wf["6"]["inputs"]["model"] = [ip_out, 0]
 
+    return _submit_comfy_and_wait(wf, "8", "일러스트 생성 시간 초과", is_cancelled=is_cancelled)
+
+
+def _submit_comfy_and_wait(wf: dict, output_key: str, timeout_msg: str, is_cancelled=None) -> str | None:
     payload = json.dumps({"prompt": wf, "client_id": str(uuid.uuid4())}).encode("utf-8")
     pid = json.loads(
         urllib.request.urlopen(
@@ -867,9 +908,50 @@ def exec_illust_comfy(
             item = h[pid]
             if item["status"]["status_str"] != "success":
                 raise RuntimeError(f"ComfyUI 오류: {item['status']}")
-            img = item["outputs"]["8"]["images"][0]
+            img = item["outputs"][output_key]["images"][0]
             return os.path.join(gmf.COMFY_OUTPUT, img.get("subfolder", ""), img["filename"])
-    raise TimeoutError("일러스트 생성 시간 초과")
+    raise TimeoutError(timeout_msg)
+
+
+def _has_flux2_edit_models(comfy_dir: str) -> bool:
+    root = comfy_dir or gmf.COMFY_ROOT
+    return bool(root) and all(os.path.isfile(os.path.join(root, "models", sub, fn)) for sub, fn in FLUX2_MODEL_SPECS)
+
+
+def exec_flux2_edit_comfy(
+    prompt: str,
+    seed: int,
+    comfy_dir: str,
+    ref_fn: str,
+    width: int = 768,
+    height: int = 1024,
+    steps: int = 4,
+    cfg: float = 1.0,
+    prefix: str = "BloomBlowStudio/flux2",
+    is_cancelled=None,
+) -> str | None:
+    """Execute Flux.2 Klein 4B reference-edit workflow preserving standing style and identity."""
+    del comfy_dir
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": FLUX2_MODEL_SPECS[0][1], "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": FLUX2_MODEL_SPECS[1][1], "type": "flux2"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": FLUX2_MODEL_SPECS[2][1]}},
+        "4": {"class_type": "LoadImage", "inputs": {"image": ref_fn}},
+        "5": {"class_type": "VAEEncode", "inputs": {"pixels": ["4", 0], "vae": ["3", 0]}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": ""}},
+        "8": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["6", 0], "latent": ["5", 0]}},
+        "9": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["7", 0], "latent": ["5", 0]}},
+        "10": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "11": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+        "13": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "14": {"class_type": "Flux2Scheduler", "inputs": {"steps": steps, "width": width, "height": height}},
+        "15": {"class_type": "CFGGuider", "inputs": {"model": ["1", 0], "positive": ["8", 0], "negative": ["9", 0], "cfg": cfg}},
+        "16": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["11", 0], "guider": ["15", 0], "sampler": ["13", 0], "sigmas": ["14", 0], "latent_image": ["10", 0]}},
+        "17": {"class_type": "VAEDecode", "inputs": {"samples": ["16", 0], "vae": ["3", 0]}},
+        "12": {"class_type": "SaveImage", "inputs": {"images": ["17", 0], "filename_prefix": f"{prefix}_{seed}"}},
+    }
+    return _submit_comfy_and_wait(wf, "12", "Flux2 편집 시간 초과", is_cancelled=is_cancelled)
 
 
 def _clean_bg_suffix(suffix: str) -> str:
@@ -1140,13 +1222,17 @@ def run_derived(
         fmask = cv2.GaussianBlur(fmask, (31, 31), 0)
         Image.fromarray(fmask, mode="L").save(os.path.join(gmf.COMFY_INPUT, neutral_mask_fn))
 
-    _prep_neutral_anchor()
+    use_flux2 = _has_flux2_edit_models(comfy_dir) and bool(params.get("use_flux2", True))
+    if not use_flux2:
+        _prep_neutral_anchor()
 
     expr_model = gmf.ensure_birefnet_lite_model(comfy_dir, log=log, is_cancelled=is_cancelled) if any(s[2] == "expr" for s in targets) else None
     if expr_model:
         gmf.ensure_isnet_anime_model(comfy_dir, log=log, is_cancelled=is_cancelled)
     neutral_alpha = load_expr_alpha(neutral_path)
     last_out = None
+    if log and use_flux2:
+        log("파생 일러스트 엔진: Flux-2-Klein-4b (기준 스탠딩 일관성 편집)")
     for idx, (sid, label, kind, default_tag) in enumerate(targets, 1):
         if is_cancelled and is_cancelled():
             if log:
@@ -1174,101 +1260,136 @@ def run_derived(
         bare_neg_tags = ", sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top" + (
             ", nippleless, censored, barbie doll anatomy" if add_nipples else ""
         )
-        if kind == "fighting":
-            preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
-            preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
-            pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
-            pl_low = pose_only.lower()
-            lead_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
-            if "full body" not in pl_low and "fullbody" not in pl_low:
-                lead_parts.append("(full body:1.25)")
-            lead_parts.append("looking at viewer, shiny skin")
-            lead_str = ", ".join(lead_parts)
-            fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
-            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
-            pos = f"{common_pre}, {lead_str}, {pose_only}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
-            preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
-            use_neg = ", ".join(filter(None, [
-                neg,
-                _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                f"cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, {preset_neg}, washed out, pale colors, desaturated",
-            ]))
-            if no_bra:
-                use_neg += (
-                    ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
-                    + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
-                )
-            # Match standing line-art, eyes, and shading via moderate style-transfer IP-Adapter without cropped face lock
-            use_ref = fight_ref_fn
-            use_lora = max(1.02, min(1.08, lora_str * 1.24))
-            use_ip = min(ip_weight, 0.36)
-            use_end = 0.55
-            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
-            # Omit crouched idle-1 Canny so fighting_pose LoRA uses tall upright guard matching native boxers
-            canny_fn = ""
-            use_canny_str, use_canny_end = 0.0, 0.0
-        else:
-            upper_custom = join_custom_parts(parts_obj, include_lower=False)
-            expr_pose = (
-                params.get("expr_pose_prefix")
-                or "solo, center composition, (upper body:1.12), bust shot, portrait, front view, slight three-quarter view, looking slightly right"
-            ).strip()
-            pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, vibrant colors, rich shading, {suffix}"
-            slot_negs = []
-            if sid in ("07_hit", "08_joy"):
-                slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
-            if sid == "02_talk":
-                slot_negs.append("(closed mouth:1.35), sealed lips, silent")
-            elif sid == "07_hit":
-                slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
-            elif sid == "03_angry":
-                slot_negs.append("smile, happy, gentle smile, relaxed face, calm expression, emotionless")
-            elif sid == "05_flat":
-                slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, blush, sweat, half-closed eyes, sleepy")
-            use_neg = ", ".join(filter(None, [
-                neg,
-                *slot_negs,
-                "(profile:1.35), (side profile:1.35), facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame",
-                "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
-                "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated",
-                bare_neg_tags.lstrip(", ") if no_bra else "",
-                "choker" if "choker" not in custom.lower() else "",
-            ]))
-            use_lora = max(0.62, lora_str * 0.78)
-            if sid != "01_neutral" and neutral_init_fn:
-                init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, (0.90 if sid == "02_talk" else 0.88)
-                use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.22 if sid == "02_talk" else 0.30), 0.55
-            else:
-                # Near-front slight 3/4 right framing; keep ref pull moderate so angled standing busts don't turn overly sideways
-                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.40), "style transfer", 0.42
-
-        slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
-        if log:
-            log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중: {label} (seed={slot_seed})")
-
-        def _exec_slot(**kw):
+        def _exec_slot(fn=exec_illust_comfy, **kw):
             try:
-                return exec_illust_comfy(**kw)
+                return fn(**kw)
             except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
                 if recover_comfy and recover_comfy(exc):
-                    return exec_illust_comfy(**kw)
+                    return fn(**kw)
                 raise
 
-        src = _exec_slot(
-            pos=pos, neg=use_neg, seed=slot_seed, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
-            ref_fn=use_ref, ip_weight=use_ip, ip_end=use_end, ip_weight_type=use_wt,
-            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=(0.38 if kind == "fighting" else 0.72),
-            init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
-            canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
-            prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
-        )
+        expr_pose = (
+            params.get("expr_pose_prefix")
+            or "solo, center composition, (upper body:1.12), bust shot, portrait, front view, slight three-quarter view, looking slightly right"
+        ).strip()
+        if use_flux2:
+            slot_seed = seed_base
+            if log:
+                log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중 (Flux2): {label} (seed={slot_seed})")
+            if kind == "fighting":
+                preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
+                preset_default = FIGHT_POSE_PRESETS.get(preset_id, {}).get("pos", "").strip()
+                custom_override = tag.strip() if (len(targets) == 1 and override_tag and tag.strip() != preset_default) else ""
+                pose_desc = custom_override or FLUX2_FIGHT_PRESETS.get(preset_id, FLUX2_FIGHT_PRESETS["high_guard"])
+                outfit_desc = (
+                    "bare chest, topless upper body" + (", nipples" if add_nipples else "") + ", keep her topless exactly as in the reference without adding any top or bra"
+                    if no_bra
+                    else "exact sports bra, bottom, boxing gloves, and boxing boots"
+                )
+                flux_prompt = (
+                    f"Keep the exact same anime character, exact art style, line weight, shading, face, eyes, hair, hair ribbons, "
+                    f"{outfit_desc}, and pure plain white background from the reference image. "
+                    f"Change her pose to {pose_desc}, cleanly centered on plain white background."
+                )
+                fw, fh = 768, 1024
+            else:
+                upper_desc = (
+                    "bare chest, topless upper body" + (", nipples" if add_nipples else "") + ", keep her topless exactly as in the reference without adding any top or bra"
+                    if no_bra
+                    else "upper outfit and sports bra"
+                )
+                expr_note = FLUX2_EXPR_NOTES.get(sid, tag)
+                flux_prompt = (
+                    f"Bust portrait from chest up, centered composition, front-facing slight three-quarter view facing slightly right, "
+                    f"of the exact same anime character from the reference image, maintaining exact art style, line weight, shading, "
+                    f"hair, hair accessories, eyes style, and {upper_desc}, with NO boxing gloves visible and arms relaxed down out of frame, "
+                    f"pure plain white background. Expression: {expr_note}."
+                )
+                fw, fh = 768, 768
+            src = _exec_slot(
+                exec_flux2_edit_comfy, prompt=flux_prompt, seed=slot_seed, comfy_dir=comfy_dir,
+                ref_fn=ref_fn, width=fw, height=fh, prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
+            )
+        else:
+            if kind == "fighting":
+                preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
+                preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
+                pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
+                pl_low = pose_only.lower()
+                lead_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
+                if "full body" not in pl_low and "fullbody" not in pl_low:
+                    lead_parts.append("(full body:1.25)")
+                lead_parts.append("looking at viewer, shiny skin")
+                lead_str = ", ".join(lead_parts)
+                fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
+                fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
+                pos = f"{common_pre}, {lead_str}, {pose_only}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+                preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
+                use_neg = ", ".join(filter(None, [
+                    neg,
+                    _illust_consistency_negs(parts_obj, custom, include_lower=True),
+                    f"cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, {preset_neg}, washed out, pale colors, desaturated",
+                ]))
+                if no_bra:
+                    use_neg += (
+                        ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
+                        + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
+                    )
+                use_ref = fight_ref_fn
+                use_lora = max(1.02, min(1.08, lora_str * 1.24))
+                use_ip = min(ip_weight, 0.36)
+                use_end = 0.55
+                use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
+                canny_fn = ""
+                use_canny_str, use_canny_end = 0.0, 0.0
+            else:
+                upper_custom = join_custom_parts(parts_obj, include_lower=False)
+                pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, vibrant colors, rich shading, {suffix}"
+                slot_negs = []
+                if sid in ("07_hit", "08_joy"):
+                    slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
+                if sid == "02_talk":
+                    slot_negs.append("(closed mouth:1.35), sealed lips, silent")
+                elif sid == "07_hit":
+                    slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
+                elif sid == "03_angry":
+                    slot_negs.append("smile, happy, gentle smile, relaxed face, calm expression, emotionless")
+                elif sid == "05_flat":
+                    slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, blush, sweat, half-closed eyes, sleepy")
+                use_neg = ", ".join(filter(None, [
+                    neg,
+                    *slot_negs,
+                    "(profile:1.35), (side profile:1.35), facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame",
+                    "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
+                    "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated",
+                    bare_neg_tags.lstrip(", ") if no_bra else "",
+                    "choker" if "choker" not in custom.lower() else "",
+                ]))
+                use_lora = max(0.62, lora_str * 0.78)
+                if sid != "01_neutral" and neutral_init_fn:
+                    init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, (0.90 if sid == "02_talk" else 0.88)
+                    use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.22 if sid == "02_talk" else 0.30), 0.55
+                else:
+                    use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.40), "style transfer", 0.42
+
+            slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
+            if log:
+                log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중: {label} (seed={slot_seed})")
+            src = _exec_slot(
+                pos=pos, neg=use_neg, seed=slot_seed, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
+                ref_fn=use_ref, ip_weight=use_ip, ip_end=use_end, ip_weight_type=use_wt,
+                face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=(0.38 if kind == "fighting" else 0.72),
+                init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
+                canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
+                prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
+            )
         if src is None:
             if log:
                 log("파생 생성 중지됨")
             break
         if kind == "expr":
             with Image.open(src) as im_e:
-                anc_a = None if sid == "01_neutral" else neutral_alpha
+                anc_a = None if (use_flux2 or sid == "01_neutral") else neutral_alpha
                 cleaned_im = cutout_expr_clean(im_e, expr_model, anchor_alpha=anc_a)
             if sid == "01_neutral" and "right" in expr_pose.lower():
                 d0 = _head_facing_delta(np.asarray(cleaned_im.convert("RGB")), np.asarray(cleaned_im.getchannel("A")) > 128)
@@ -1276,14 +1397,20 @@ def run_derived(
                     if log:
                         reason = "과도한 우측 측면" if d0 > 0.165 else "좌측 시선"
                         log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 자연스러운 약 3/4 각도 재시도 (seed={slot_seed + 31})...")
-                    src2 = _exec_slot(
-                        pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
-                        ref_fn=expr_face_ref_fn, ip_weight=min(ip_weight, 0.32), ip_end=0.35, ip_weight_type="linear",
-                        face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=(0.38 if kind == "fighting" else 0.72),
-                        init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
-                        canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
-                        prefix=f"BloomBlowAutoTmp/{sid}_r", is_cancelled=is_cancelled,
-                    )
+                    if use_flux2:
+                        src2 = _exec_slot(
+                            exec_flux2_edit_comfy, prompt=flux_prompt, seed=slot_seed + 31, comfy_dir=comfy_dir,
+                            ref_fn=ref_fn, width=768, height=768, prefix=f"BloomBlowAutoTmp/{sid}_r", is_cancelled=is_cancelled,
+                        )
+                    else:
+                        src2 = _exec_slot(
+                            pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
+                            ref_fn=expr_face_ref_fn, ip_weight=min(ip_weight, 0.32), ip_end=0.35, ip_weight_type="linear",
+                            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=0.72,
+                            init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
+                            canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
+                            prefix=f"BloomBlowAutoTmp/{sid}_r", is_cancelled=is_cancelled,
+                        )
                     if src2:
                         with Image.open(src2) as im_e2:
                             cleaned2 = cutout_expr_clean(im_e2, expr_model, anchor_alpha=None)
@@ -1313,7 +1440,7 @@ def run_derived(
             with open(cand_p + ".json", "w", encoding="utf-8") as mf:
                 json.dump({"custom_prompt": custom, "custom_parts": parts_obj, "body_type": body_type, "seed": slot_seed}, mf, ensure_ascii=False, indent=2)
             last_out = cand_p
-        if sid == "01_neutral":
+        if sid == "01_neutral" and not use_flux2:
             _prep_neutral_anchor()
         if set_progress:
             set_progress(idx)
