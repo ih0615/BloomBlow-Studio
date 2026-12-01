@@ -45,12 +45,12 @@ DERIVED_SLOTS = [
     ("fighting_pose", "파이팅 스탠딩", "fighting", FIGHT_POSE_PRESETS["high_guard"]["pos"]),
     ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
     ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
-    ("03_angry", "03 진지(분노)", "expr", "serious intense expression, (furrowed brows, sharp glare:1.15), focused narrowed eyes, firm closed mouth, slight frown"),
-    ("04_cheer", "04 쾌활(우세)", "expr", "cheerful bright smile, confident happy gaze, slightly open smile"),
+    ("03_angry", "03 진지(분노)", "expr", "(angry expression, furrowed brows, sharp glare:1.25), focused narrowed eyes, stern frown"),
+    ("04_cheer", "04 쾌활(우세)", "expr", "(cheerful bright smile, open mouth happy smile:1.22), sparkling confident gaze"),
     ("05_flat", "05 무표정(중립)", "expr", "calm neutral expression, natural open eyes, relaxed eyebrows, composed gaze, straight neutral closed mouth"),
     ("06_pinch", "06 위기(핀치)", "expr", "worried strained expression, slightly furrowed brows, sweat drop, parted lips"),
-    ("07_hit", "07 피격(다운)", "expr", "(closed eyes, squeezed shut eyes:1.25), (clenched teeth, pained grimace:1.15), furrowed knit eyebrows, tense pained expression, blush, sweat"),
-    ("08_joy", "08 환희(KO승)", "expr", "closed eyes, soft happy smile, relieved confident expression, light blush"),
+    ("07_hit", "07 피격(다운)", "expr", "(closed eyes, squeezed shut eyes:1.28), (clenched teeth, pained grimace:1.18), furrowed knit eyebrows, tense pained expression, blush, sweat"),
+    ("08_joy", "08 환희(KO승)", "expr", "(closed eyes, happy curved closed eyes:1.30), wide relieved joyful smile, light blush"),
 ]
 
 _BOILERPLATE_TAGS = {
@@ -1194,7 +1194,7 @@ def run_derived(
 
         expr_pose = (
             params.get("expr_pose_prefix")
-            or "solo, center composition, (upper body:1.12), bust shot, portrait, front view, slight three-quarter view, looking slightly right"
+            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right"
         ).strip()
         if kind == "fighting":
             preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
@@ -1229,7 +1229,7 @@ def run_derived(
             use_canny_str, use_canny_end = 0.0, 0.0
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
-            pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
             slot_negs = []
             if sid in ("07_hit", "08_joy"):
                 slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
@@ -1246,16 +1246,16 @@ def run_derived(
                 *slot_negs,
                 "(profile:1.35), (side profile:1.35), facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame",
                 "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
-                "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi, washed out, pale colors, desaturated",
+                "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
             ]))
-            use_lora = max(0.62, lora_str * 0.78)
+            use_lora = max(0.55, lora_str * 0.74)
             if sid != "01_neutral" and neutral_init_fn:
                 init_fn, mask_fn, canny_fn, denoise = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, (0.90 if sid == "02_talk" else 0.88)
                 use_ref, use_ip, use_end = neutral_init_fn, min(ip_weight, 0.22 if sid == "02_talk" else 0.30), 0.55
             else:
-                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.40), "style transfer", 0.42
+                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.38), "style transfer", 0.40
 
         slot_seed = seed_base if len(targets) == 1 else seed_base + (idx - 1) * 7
         if log:
@@ -1300,7 +1300,6 @@ def run_derived(
                             cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
                     elif d0 < 0.0:
                         cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-            cleaned_im = _align_skin_tone(cleaned_im, ref_skin_lab)
             cleaned_im.save(dst, "PNG")
             if sid == "01_neutral":
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
