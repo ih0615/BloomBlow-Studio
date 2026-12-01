@@ -45,7 +45,7 @@ DERIVED_SLOTS = [
     ("fighting_pose", "파이팅 스탠딩", "fighting", FIGHT_POSE_PRESETS["high_guard"]["pos"]),
     ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
     ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
-    ("03_angry", "03 진지(분노)", "expr", "serious annoyed expression, furrowed brows, sharp focused gaze, slight frown, closed mouth"),
+    ("03_angry", "03 진지(분노)", "expr", "angry, furrowed V-shaped eyebrows, sharp focused eyes, downturned mouth, firm frown, closed mouth"),
     ("04_cheer", "04 쾌활(우세)", "expr", "(cheerful bright smile, open mouth happy smile:1.22), sparkling confident gaze"),
     ("05_flat", "05 무표정(중립)", "expr", "calm neutral expression, natural open eyes, relaxed eyebrows, composed gaze, straight neutral closed mouth"),
     ("06_pinch", "06 위기(핀치)", "expr", "worried strained expression, slightly furrowed brows, sweat drop, parted lips"),
@@ -1239,7 +1239,7 @@ def run_derived(
             elif sid == "07_hit":
                 slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
             elif sid == "03_angry":
-                slot_negs.append("smile, happy, gentle smile, open mouth, shadow over eyes, gloomy")
+                slot_negs.append("smile, happy, gentle smile, open mouth, sad, worried, droopy eyes, half-closed eyes, shadow over eyes, gloomy, dark shadow on face")
             elif sid == "05_flat":
                 slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
             use_neg = ", ".join(filter(None, [
