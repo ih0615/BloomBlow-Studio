@@ -61,15 +61,6 @@ COMFY_MODELS = [
     ("ip-adapter-plus_sdxl_vit-h", "h94/IP-Adapter", "sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors",
      os.path.join("models", "ipadapter", "ip-adapter-plus_sdxl_vit-h.safetensors"),
      "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581"),
-    ("flux-2-klein-4b", "Comfy-Org/flux-2-klein", "split_files/diffusion_models/flux-2-klein-4b.safetensors",
-     os.path.join("models", "diffusion_models", "flux-2-klein-4b.safetensors"),
-     "ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343"),
-    ("qwen_3_4b", "Comfy-Org/flux-2-klein", "split_files/text_encoders/qwen_3_4b.safetensors",
-     os.path.join("models", "text_encoders", "qwen_3_4b.safetensors"),
-     "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"),
-    ("flux2-vae", "Comfy-Org/flux-2-klein", "split_files/vae/flux2-vae.safetensors",
-     os.path.join("models", "vae", "flux2-vae.safetensors"),
-     "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"),
 ]
 
 COMFY_DIR = gmf.COMFY_ROOT
