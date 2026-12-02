@@ -1009,12 +1009,18 @@ def _prep_fighting_pose_canny(has_skirt: bool = False, no_bra: bool = False, bod
     x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
     crop_e = edges[y0:y1 + 1, x0:x1 + 1]
     ch, cw = crop_e.shape
-    scale = min(620.0 / max(1, cw), 860.0 / max(1, ch))
-    nw, nh = max(1, int(cw * scale)), max(1, int(ch * scale))
-    res_e = cv2.resize(crop_e, (nw, nh), interpolation=cv2.INTER_AREA)
+    # Keep head 1.0x while stretching torso/legs so Canny guides ~7.5-head athletic proportions instead of ~5.5-head sprite height
+    split_y = max(1, int(ch * 0.25))
+    body_w = max(1, int(cw * 0.88))
+    head_r = cv2.resize(crop_e[:split_y], (body_w, split_y), interpolation=cv2.INTER_AREA)
+    body_r = cv2.resize(crop_e[split_y:], (body_w, max(1, int((ch - split_y) * 1.34))), interpolation=cv2.INTER_AREA)
+    tall_e = np.vstack([head_r, body_r])
+    scale = min(620.0 / max(1, tall_e.shape[1]), 915.0 / max(1, tall_e.shape[0]))
+    nw, nh = max(1, int(tall_e.shape[1] * scale)), max(1, int(tall_e.shape[0] * scale))
+    res_e = cv2.resize(tall_e, (nw, nh), interpolation=cv2.INTER_AREA)
     canvas = np.zeros((1024, 768), dtype=np.uint8)
-    ox, oy = (768 - nw) // 2 + 20, (1024 - nh) // 2 + 10
-    canvas[oy:oy + nh, ox:ox + nw] = (res_e > 40).astype(np.uint8) * 255
+    ox, oy = (768 - nw) // 2 + 16, (1024 - nh) // 2
+    canvas[oy:oy + nh, ox:ox + nw] = (res_e > 35).astype(np.uint8) * 255
     out_fn = "bbstudio_fighting_pose_canny.png"
     os.makedirs(gmf.COMFY_INPUT, exist_ok=True)
     Image.fromarray(np.stack([canvas] * 3, axis=-1)).save(os.path.join(gmf.COMFY_INPUT, out_fn))
@@ -1228,7 +1234,7 @@ def run_derived(
             preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "looking at viewer, eye contact, cropped, out of frame",
+                "looking at viewer, eye contact, cropped, out of frame, big head, short torso, chibi",
                 "choker" if "choker" not in cust_low else "",
                 preset_neg,
             ]))
@@ -1243,7 +1249,7 @@ def run_derived(
             use_end = 0.68 if no_bra else 0.80
             use_wt, use_face_ref, use_face_ip = "style transfer", face_ref_fn, round(min(0.22, ip_weight * 0.37), 2)
             canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
-            use_canny_str, use_canny_end = (0.28, 0.34) if no_bra else (0.36, 0.42)
+            use_canny_str, use_canny_end = (0.24, 0.32) if no_bra else (0.26, 0.34)
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
