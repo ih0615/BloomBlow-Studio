@@ -18,8 +18,9 @@ from PIL import Image
 import generate_motion_frames as gmf
 
 DEFAULT_ILL_NEG = (
-    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, text, watermark, signature, "
-    "multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker"
+    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, (text, english text, typography, logo, title, watermark, signature:1.20), "
+    "multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker, "
+    "color palette, palette, swatch, reference sheet"
 )
 
 FIGHT_POSE_PRESETS = {
@@ -613,13 +614,18 @@ def _detect_face_box(rgb_np: np.ndarray) -> tuple[int, int, int, int] | None:
     h, w = rgb_np.shape[:2]
     rn, gn, bn = rgb_np[:, :, 0].astype(np.int16), rgb_np[:, :, 1].astype(np.int16), rgb_np[:, :, 2].astype(np.int16)
     skin = (rn >= 165) & ((rn - gn) >= 6) & ((rn - gn) <= 75) & ((rn - bn) >= 10) & ((rn - bn) <= 95) & (gn >= bn - 4)
-    y_lo, y_hi = int(h * 0.18), int(h * 0.60)
+    y_lo, y_hi = int(h * 0.14), int(h * 0.60)
     n_c, _, stats, centroids = cv2.connectedComponentsWithStats(skin[y_lo:y_hi, :].astype(np.uint8))
     best_box = None
+    best_score = -1.0
     best_area = 0
     for ci in range(1, n_c):
         area = int(stats[ci, cv2.CC_STAT_AREA])
-        if area > best_area and 0.15 * w <= centroids[ci][0] <= 0.85 * w:
+        cy_norm = (y_lo + centroids[ci][1]) / max(1, h)
+        # Penalize lower chest/shoulder skin blobs on topless/tank-top portraits so the upper face wins.
+        score = area / (1.0 + max(0.0, cy_norm - 0.48) * 4.0)
+        if area >= 300 and score > best_score and 0.15 * w <= centroids[ci][0] <= 0.85 * w:
+            best_score = score
             best_area = area
             bx, by, bw, bh = int(stats[ci, 0]), int(stats[ci, 1]), int(stats[ci, 2]), int(stats[ci, 3])
             best_box = (bx, y_lo + by, bx + bw, y_lo + by + bh)
@@ -925,7 +931,7 @@ def run_standing(
     assert pos, "프롬프트가 비어 있습니다."
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
-        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, geometric background, patterned background, gradient background, colored background, drop shadow, washed out, pale colors, desaturated",
+        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, geometric background, patterned background, gradient background, colored background, dark background, black background, grey background, drop shadow, washed out, pale colors, desaturated",
         _illust_consistency_negs(parts_obj, custom_str, include_lower=True),
     ]))
     if no_bra:
@@ -1195,7 +1201,7 @@ def run_derived(
 
         expr_pose = (
             params.get("expr_pose_prefix")
-            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right"
+            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right, both eyes visible"
         ).strip()
         if kind == "fighting":
             preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
@@ -1214,7 +1220,7 @@ def run_derived(
             use_neg = ", ".join(filter(None, [
                 neg,
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                f"cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, {preset_neg}, washed out, pale colors, desaturated",
+                f"cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, dark background, black background, grey background, {preset_neg}, washed out, pale colors, desaturated",
             ]))
             if no_bra:
                 use_neg += (
@@ -1245,8 +1251,8 @@ def run_derived(
             use_neg = ", ".join(filter(None, [
                 neg,
                 *slot_negs,
-                "(profile:1.35), (side profile:1.35), facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame",
-                "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, boxing gloves, gloves, raised fist",
+                "(profile:1.35), (side profile:1.35), (side view:1.35), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame",
+                "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35)",
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
