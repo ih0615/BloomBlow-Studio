@@ -1251,12 +1251,13 @@ def run_derived(
                 bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
             ]))
-            use_lora = max(0.45, lora_str * 0.65)
             if sid != "01_neutral" and neutral_init_fn:
-                denoise = 0.90 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.88)
-                use_ip = min(ip_weight, 0.22 if sid == "02_talk" else (0.38 if sid == "05_flat" else 0.30))
-                init_fn, mask_fn, canny_fn, use_ref, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, 0.55
+                use_lora = max(0.65, lora_str * 0.80)
+                denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)
+                use_ip = min(ip_weight, 0.34 if sid == "02_talk" else (0.40 if sid == "05_flat" else 0.38))
+                init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "style transfer", 0.52
             else:
+                use_lora = max(0.45, lora_str * 0.65)
                 use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.36), "style transfer", 0.38
 
         # Decouple expr from standing's fighting-stance seed so 01_neutral keeps an upright 3/4 bust layout while keeping custom user seeds.
