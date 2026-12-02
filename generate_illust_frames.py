@@ -1268,8 +1268,11 @@ def run_derived(
                 use_lora = max(0.45, lora_str * 0.65)
                 use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.36), "style transfer", 0.38
 
-        # Decouple expr from standing's fighting-stance seed and index expr slots identically across `all` vs `expr_all`.
-        eff_seed_base = 1000 if (kind == "expr" and ref_seed is not None and seed_base == int(ref_seed)) else seed_base
+        # Decouple derived slots from standing's exact noise layout while keeping custom user seeds and stable all/expr_all offsets.
+        if ref_seed is not None and seed_base == int(ref_seed):
+            eff_seed_base = 1000 if kind == "expr" else (seed_base + 101)
+        else:
+            eff_seed_base = seed_base
         expr_idx = next((ei for ei, es in enumerate(s for s in DERIVED_SLOTS if s[2] == "expr") if es[0] == sid), idx - 1) if kind == "expr" else (idx - 1)
         slot_seed = eff_seed_base if len(targets) == 1 else eff_seed_base + expr_idx * 7
         if log:
@@ -1319,29 +1322,8 @@ def run_derived(
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
                 _prep_neutral_anchor()
         else:
-            # fighting_pose uses raw standing shading; only wipe detached floating margin debris on plain white backgrounds.
-            with Image.open(src) as im_f:
-                rgb_f = np.asarray(im_f.convert("RGB"))
-                corners = np.asarray([rgb_f[0, 0], rgb_f[0, -1], rgb_f[-1, 0], rgb_f[-1, -1]])
-                if int(corners.min()) >= 235:
-                    fg_f = np.any(rgb_f < 238, axis=-1).astype(np.uint8)
-                    bridged = cv2.dilate(fg_f, np.ones((15, 15), np.uint8))
-                    n_f, lbl_f, st_f, _ = cv2.connectedComponentsWithStats(bridged, connectivity=8)
-                    if n_f > 2:
-                        areas = st_f[1:, cv2.CC_STAT_AREA]
-                        keep_mask = np.isin(lbl_f, np.where(areas >= 0.25 * float(areas.max()))[0] + 1)
-                        rgb_f = np.where(keep_mask[:, :, None], rgb_f, np.uint8(255))
-                    xs_f = np.where(np.any(rgb_f < 238, axis=-1))[1]
-                    if len(xs_f):
-                        x0_f, x1_f = int(xs_f.min()), int(xs_f.max()) + 1
-                        w_f = rgb_f.shape[1]
-                        if abs(0.5 * (x0_f + x1_f) - 0.5 * w_f) > w_f * 0.04 and (x1_f - x0_f) < w_f:
-                            dx = int(round(0.5 * w_f - 0.5 * (x0_f + x1_f)))
-                            dst_x0 = max(0, min(w_f - (x1_f - x0_f), x0_f + dx))
-                            centered = np.full_like(rgb_f, 255)
-                            centered[:, dst_x0:dst_x0 + (x1_f - x0_f)] = rgb_f[:, x0_f:x1_f]
-                            rgb_f = centered
-                Image.fromarray(rgb_f, mode="RGB").save(dst, "PNG")
+            # fighting_pose matches standing style via style transfer, so keep raw output untouched
+            shutil.copy2(src, dst)
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
             os.remove(bak_expr)
