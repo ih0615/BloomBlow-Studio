@@ -374,7 +374,7 @@
       </div>
       <div class="field">
         <label>공통 네거티브 (Negative)</label>
-        <input id="illNeg" value="lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker" />
+        <input id="illNeg" value="lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, worst quality, low quality, monochrome, greyscale, text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker" />
       </div>
     </div>
 
@@ -481,7 +481,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">스탠딩 기본 구도 · 시선 (스탠딩 전용 기본값 — 필요 시 펼쳐 수정)</summary>
           <div class="field" style="margin-top:8px;">
             <label>스탠딩 전용 구도 태그</label>
-            <input id="standPosePre" value="fullbody_standing, standing, full body, eye-level, looking at viewer, shiny skin, contrapposto, confident pose, relaxed stance" />
+            <input id="standPosePre" value="fullbody_standing, standing, full body, looking at viewer, shiny skin, contrapposto, confident pose, relaxed stance" />
           </div>
         </details>
         <div class="row">
@@ -575,7 +575,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
           <div class="field" style="margin-top:8px;">
             <label>자세 전용 태그 (포즈 묘사만 입력)</label>
-            <input id="fightPosePre" value="guard up, hands raised near chin, slight side turn" oninput="onFightPoseTagInput()" />
+            <input id="fightPosePre" value="fighting_pose, fighting stance, facing right, looking ahead, focused gaze" oninput="onFightPoseTagInput()" />
           </div>
           <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
@@ -1291,8 +1291,8 @@ document.addEventListener('keydown', (e) => {
 
 const FIGHT_POSE_PRESETS = {
   high_guard: {
-    pos: 'guard up, hands raised near chin, slight side turn',
-    neg: 'one arm down, arm lowered, punching, outstretched arm, crouching, crouched, hunched, stiff pose',
+    pos: 'fighting_pose, fighting stance, facing right, looking ahead, focused gaze',
+    neg: '',
   },
   compact_guard: {
     pos: 'hands up, looking to the side, legs apart',
@@ -1778,12 +1778,14 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const presetCfg = FIGHT_POSE_PRESETS[presetId];
     const poseOnly = (tagOverride || document.getElementById('fightPosePre').value.trim() || presetCfg?.pos || tag).trim();
     const plLow = poseOnly.toLowerCase();
-    const pParts = plLow.includes('fullbody_standing') ? [] : ['fullbody_standing', 'standing'];
+    const pParts = plLow.includes('full body') ? [] : ['full body'];
+    if (!plLow.includes('fighting_pose')) pParts.push('fighting_pose', 'fighting stance');
+    if (!plLow.includes('facing') && !plLow.includes('looking')) pParts.push('facing right', 'looking ahead');
     pParts.push(poseOnly);
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
-      pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), eye-level, looking at viewer, shiny skin, ${custom}${bareExtra}, ${suf}`,
-      neg: `${neg}, (from above, high angle, looking down, dark background, black background, grey background:1.28), cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, ${pNeg}${bareNeg}`,
+      pos: `${pre}, ${pParts.join(', ')}, ${custom}${bareExtra}, ${suf}`,
+      neg: `${neg}, looking at viewer, eye contact, cropped, out of frame, dark background, black background, grey background, drop shadow${pNeg ? ', ' + pNeg : ''}${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);

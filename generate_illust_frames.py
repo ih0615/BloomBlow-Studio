@@ -18,15 +18,16 @@ from PIL import Image
 import generate_motion_frames as gmf
 
 DEFAULT_ILL_NEG = (
-    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, (text, english text, typography, logo, title, watermark, signature:1.20), "
+    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, worst quality, low quality, monochrome, greyscale, "
+    "(text, english text, typography, logo, title, watermark, signature:1.20), "
     "multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker, "
     "color palette, palette, swatch, reference sheet"
 )
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "guard up, hands raised near chin, slight side turn",
-        "neg": "one arm down, arm lowered, punching, outstretched arm, crouching, crouched, hunched, stiff pose",
+        "pos": "fighting_pose, fighting stance, facing right, looking ahead, focused gaze",
+        "neg": "",
     },
     "compact_guard": {
         "pos": "hands up, looking to the side, legs apart",
@@ -732,18 +733,22 @@ def cutout_expr_clean(
                 np.minimum(alpha, np.clip((isnet_prob - 0.06) / 0.16, 0.0, 1.0)),
                 alpha,
             )
+            # Protect confident ISNet interior foreground so bright specular skin highlights mis-dropped by BiRefNet_lite stay opaque
+            isnet_keep = (isnet_prob >= 0.75) & (~is_neutral_white | (isnet_prob >= 0.90))
+            alpha = np.where(isnet_keep, np.maximum(alpha, np.clip((isnet_prob - 0.65) / 0.25, 0.0, 1.0)), alpha)
         if prior_alpha is not None:
             alpha = np.minimum(alpha, prior_alpha.astype(np.float32) / 255.0)
 
         # Flood-fill upper/exterior studio background; extend full side height for pure neutral white so lower hair gaps never stick
-        work = (((is_studio_white | is_cream_bg) & ((fmask == 0) | (prob_full < 0.35)) & (prob_full < 0.78)) | (alpha < 0.08)).astype(np.uint8)
+        fg_guard = (isnet_prob >= 0.80) if (is_biref and isnet_path) else np.zeros_like(fmask, dtype=bool)
+        work = (((is_studio_white | is_cream_bg) & (~fg_guard) & ((fmask == 0) | (prob_full < 0.35)) & (prob_full < 0.78)) | (alpha < 0.08)).astype(np.uint8)
         ff = np.zeros((h + 2, w + 2), np.uint8)
         side_lim = int(h * 0.48)
         seeds = [(x, 0) for x in range(0, w, 2)] + [(0, y) for y in range(0, side_lim, 2)] + [(w - 1, y) for y in range(0, side_lim, 2)]
         for sx, sy in seeds:
             if work[sy, sx] == 1:
                 cv2.floodFill(work, ff, (sx, sy), 2)
-        work_neutral = ((is_neutral_white & ((mx - mn) <= 12) & ((r - b) <= 6) & (fmask == 0) & (prob_full < 0.90)) | (work == 2)).astype(np.uint8)
+        work_neutral = ((is_neutral_white & ((mx - mn) <= 12) & ((r - b) <= 6) & (fmask == 0) & (~fg_guard) & (prob_full < 0.90)) | (work == 2)).astype(np.uint8)
         ff_n = np.zeros((h + 2, w + 2), np.uint8)
         for sx, sy in [(0, y) for y in range(side_lim, h, 2)] + [(w - 1, y) for y in range(side_lim, h, 2)]:
             if work_neutral[sy, sx] == 1:
@@ -887,11 +892,8 @@ def _submit_comfy_and_wait(wf: dict, output_key: str, timeout_msg: str, is_cance
 
 
 def _clean_bg_suffix(suffix: str) -> str:
-    """Emphasize plain white background so SDXL avoids geometric shapes or colored backdrops."""
-    s = (suffix or "").strip()
-    if "white background" in s.lower() and "(plain white background" not in s.lower():
-        return re.sub(r"\bwhite background\b", "(plain white background:1.28)", s, flags=re.IGNORECASE)
-    return s
+    """Keep clean unweighted background tags; negative guards suppress dark/grey backdrops without CFG blowout."""
+    return (suffix or "").strip()
 
 
 def run_standing(
@@ -918,11 +920,8 @@ def run_standing(
     add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
     stand_topless = "(topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
     bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
-    base_pre = re.sub(r"\bfull body\b", "(full body:1.25)", params.get("base_prefix", "").strip(), flags=re.IGNORECASE)
-    if "eye-level" not in base_pre.lower() and "eye level" not in base_pre.lower():
-        base_pre = f"{base_pre}, eye-level" if base_pre else "eye-level"
     parts = [
-        base_pre,
+        params.get("base_prefix", "").strip(),
         stand_topless,
         stand_body_str + bare_extra if stand_body_str else "",
         _clean_bg_suffix(params.get("base_suffix", "")),
@@ -931,9 +930,7 @@ def run_standing(
     assert pos, "프롬프트가 비어 있습니다."
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
-        "(from above, high angle, looking down, dark background, black background, grey background:1.28)",
-        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, geometric background, patterned background, gradient background, colored background, drop shadow",
-        _illust_consistency_negs(parts_obj, custom_str, include_lower=True),
+        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, dark background, black background, grey background, drop shadow",
     ]))
     if no_bra:
         neg = ", ".join(filter(None, [
@@ -1050,7 +1047,7 @@ def run_derived(
             max(0, bx0 - 24),
             max(0, by0 - 20),
             min(im_r.width, bx1 + 24),
-            min(im_r.height, by0 + int((by1 - by0) * 0.21)),
+            min(im_r.height, by0 + int((by1 - by0) * 0.24)),
         )
         face_img = im_r.crop(crop_box)
         bust_box = (
@@ -1209,20 +1206,21 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            lead_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
-            if "full body" not in pl_low and "fullbody" not in pl_low:
-                lead_parts.append("(full body:1.25)")
-            lead_parts.extend(["eye-level", "looking at viewer", "shiny skin"])
+            lead_parts = ["full body"] if "full body" not in pl_low else []
+            if "fighting_pose" not in pl_low:
+                lead_parts.extend(["fighting_pose", "fighting stance"])
+            if "facing" not in pl_low and "looking" not in pl_low:
+                lead_parts.extend(["facing right", "looking ahead"])
+            lead_parts.append(pose_only)
             lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
-            pos = f"{common_pre}, {lead_str}, {pose_only}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
-            preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
+            pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
+            preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "(from above, high angle, looking down, dark background, black background, grey background:1.28)",
-                _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                f"cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, {preset_neg}",
+                "looking at viewer, eye contact, cropped, out of frame, dark background, black background, grey background, drop shadow",
+                preset_neg,
             ]))
             if no_bra:
                 use_neg += (
@@ -1230,12 +1228,12 @@ def run_derived(
                     + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
                 )
             use_ref = fight_ref_fn
-            use_lora = max(1.02, min(1.08, lora_str * 1.24))
-            use_ip = min(ip_weight, 0.36)
-            use_end = 0.55
-            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
-            canny_fn = ""
-            use_canny_str, use_canny_end = 0.0, 0.0
+            use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
+            use_ip = min(ip_weight, 0.55)
+            use_end = 0.68 if no_bra else 0.80
+            use_wt, use_face_ref, use_face_ip = "style transfer", face_ref_fn, round(min(0.22, ip_weight * 0.37), 2)
+            canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
+            use_canny_str, use_canny_end = (0.28, 0.34) if no_bra else (0.36, 0.42)
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
@@ -1280,7 +1278,7 @@ def run_derived(
         src = _exec_slot(
             pos=pos, neg=use_neg, seed=slot_seed, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
             ref_fn=use_ref, ip_weight=use_ip, ip_end=use_end, ip_weight_type=use_wt,
-            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=(0.38 if kind == "fighting" else 0.72),
+            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=0.72,
             init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
             canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
             prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,
