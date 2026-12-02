@@ -1783,7 +1783,7 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
       pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), eye-level, looking at viewer, shiny skin, ${custom}${bareExtra}, ${suf}`,
-      neg: `${neg}, (from above, high angle, looking down, dark background, black background, grey background:1.28), cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, floating object, detached object, punching bag, dumbbell, ${pNeg}${bareNeg}`,
+      neg: `${neg}, (from above, high angle, looking down, dark background, black background, grey background:1.28), cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, ${pNeg}${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);

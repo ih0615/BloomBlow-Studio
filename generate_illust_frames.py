@@ -1222,7 +1222,7 @@ def run_derived(
                 neg,
                 "(from above, high angle, looking down, dark background, black background, grey background:1.28)",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                f"cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, floating object, detached object, punching bag, dumbbell, {preset_neg}",
+                f"cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, {preset_neg}",
             ]))
             if no_bra:
                 use_neg += (
