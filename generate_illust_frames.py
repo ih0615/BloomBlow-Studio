@@ -920,18 +920,20 @@ def run_standing(
     stand_topless = "(topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
     bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
     base_pre = re.sub(r"\bfull body\b", "(full body:1.25)", params.get("base_prefix", "").strip(), flags=re.IGNORECASE)
+    if "eye-level" not in base_pre.lower() and "eye level" not in base_pre.lower():
+        base_pre = f"{base_pre}, eye-level" if base_pre else "eye-level"
     parts = [
         base_pre,
         stand_topless,
         stand_body_str + bare_extra if stand_body_str else "",
-        "vibrant colors, rich shading",
         _clean_bg_suffix(params.get("base_suffix", "")),
     ]
     pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
-        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, geometric background, patterned background, gradient background, colored background, dark background, black background, grey background, drop shadow, washed out, pale colors, desaturated",
+        "(from above, high angle, looking down, dark background, black background, grey background:1.28)",
+        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, geometric background, patterned background, gradient background, colored background, drop shadow",
         _illust_consistency_negs(parts_obj, custom_str, include_lower=True),
     ]))
     if no_bra:
@@ -1211,16 +1213,17 @@ def run_derived(
             lead_parts = [] if "fullbody_standing" in pl_low else ["fullbody_standing", "standing"]
             if "full body" not in pl_low and "fullbody" not in pl_low:
                 lead_parts.append("(full body:1.25)")
-            lead_parts.append("looking at viewer, shiny skin")
+            lead_parts.extend(["eye-level", "looking at viewer", "shiny skin"])
             lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
-            pos = f"{common_pre}, {lead_str}, {pose_only}{fight_topless}, {fight_custom}{bare_extra}, vibrant colors, rich shading, {suffix}"
+            pos = f"{common_pre}, {lead_str}, {pose_only}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
             preset_neg = preset_cfg.get("neg", "arm extended backward, extra arms, extra hands")
             use_neg = ", ".join(filter(None, [
                 neg,
+                "(from above, high angle, looking down, dark background, black background, grey background:1.28)",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                f"cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, dark background, black background, grey background, {preset_neg}, washed out, pale colors, desaturated",
+                f"cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, {preset_neg}",
             ]))
             if no_bra:
                 use_neg += (

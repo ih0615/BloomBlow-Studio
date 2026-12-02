@@ -481,7 +481,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">스탠딩 기본 구도 · 시선 (스탠딩 전용 기본값 — 필요 시 펼쳐 수정)</summary>
           <div class="field" style="margin-top:8px;">
             <label>스탠딩 전용 구도 태그</label>
-            <input id="standPosePre" value="fullbody_standing, standing, full body, looking at viewer, shiny skin, contrapposto, confident pose, relaxed stance" />
+            <input id="standPosePre" value="fullbody_standing, standing, full body, eye-level, looking at viewer, shiny skin, contrapposto, confident pose, relaxed stance" />
           </div>
         </details>
         <div class="row">
@@ -1782,8 +1782,8 @@ function buildDerivedPromptText(slot, tagOverride='') {
     pParts.push(poseOnly);
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
-      pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), looking at viewer, shiny skin, ${custom}${bareExtra}, vibrant colors, rich shading, ${suf}`,
-      neg: `${neg}, cropped, cowboy shot, cut off, big head, short torso, chibi, from above, high angle, drop shadow, ${pNeg}, washed out, pale colors, desaturated${bareNeg}`,
+      pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), eye-level, looking at viewer, shiny skin, ${custom}${bareExtra}, ${suf}`,
+      neg: `${neg}, (from above, high angle, looking down, dark background, black background, grey background:1.28), cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, ${pNeg}${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);
