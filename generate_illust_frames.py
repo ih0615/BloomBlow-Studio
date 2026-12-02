@@ -189,7 +189,7 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
     if include_lower:
         bot_str, glv_str, bts_str = parts.get("bottom", ""), parts.get("gloves", ""), parts.get("boots", "")
         if emphasize_parts:
-            bot_str = _emph_color_part(bot_str, 1.25, 1.10)
+            bot_str = _emph_color_part(bot_str, 1.32, 1.10)
             glv_str = _emph_color_part(glv_str, 1.35, 1.20)
             bts_str = _emph_color_part(bts_str, 1.25, 1.15)
     seq = [body_tag, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
@@ -547,7 +547,7 @@ def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True, neutral_floor: int
 
 def _whiten_studio_bg(im: Image.Image) -> Image.Image:
     """Flatten border-connected neutral studio gray/white backdrops onto pure #FFFFFF without touching character pixels."""
-    cut = cutout_solid_bg(im, cut_bottom=True, neutral_floor=190)
+    cut = cutout_solid_bg(im, cut_bottom=True, neutral_floor=155)
     out = Image.new("RGB", cut.size, (255, 255, 255))
     out.paste(cut, mask=cut.getchannel("A"))
     return out
@@ -902,6 +902,26 @@ def _clean_bg_suffix(suffix: str) -> str:
     return (suffix or "").strip()
 
 
+def _bottom_color_guard(parts_obj: dict) -> str:
+    """Block upper/gloves/boots colors from bleeding onto shorts/trunks or skirts with minimal negative tokens."""
+    bot_txt = (parts_obj.get("bottom") or "").strip().lower()
+    if not bot_txt:
+        return ""
+    main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
+    bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
+    if not bot_col:
+        return ""
+    skip = {"navy", "blue"} if bot_col in ("navy", "blue") else {bot_col}
+    other_cols = list(dict.fromkeys(
+        c for k in ("top", "gloves", "boots")
+        for c in [gmf.first_color_name((parts_obj.get(k) or "").lower(), gmf.CLOTH_COLOR_ALIASES)]
+        if c and c not in skip
+    ))
+    if "skirt" in bot_txt:
+        return ", ".join(["shorts, boxing trunks", *(f"{c} skirt" for c in other_cols)])
+    return ", ".join(f"{c} shorts, {c} trunks" for c in other_cols)
+
+
 def run_standing(
     project_dir: str,
     params: dict,
@@ -938,6 +958,7 @@ def run_standing(
         params.get("negative", "").strip(),
         "punching, throwing punch, extended arm, lunging, crouching, hunched",
         "choker" if "choker" not in cust_low else "",
+        _bottom_color_guard(parts_obj),
     ]))
     if no_bra:
         neg = ", ".join(filter(None, [
@@ -1235,7 +1256,9 @@ def run_derived(
             use_neg = ", ".join(filter(None, [
                 neg,
                 "looking at viewer, eye contact, cropped, out of frame, big head, short torso, chibi",
+                "arm lowered, arm down" if preset_id == "high_guard" else "",
                 "choker" if "choker" not in cust_low else "",
+                _bottom_color_guard(parts_obj),
                 preset_neg,
             ]))
             if no_bra:
@@ -1245,11 +1268,12 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            use_ip = min(ip_weight, 0.55)
-            use_end = 0.68 if no_bra else 0.80
-            use_wt, use_face_ref, use_face_ip = "style transfer", face_ref_fn, round(min(0.22, ip_weight * 0.37), 2)
+            # Single clean style transfer prevents double-IPAdapter orange skin saturation spike
+            use_ip = min(ip_weight, 0.36)
+            use_end = 0.55
+            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
             canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
-            use_canny_str, use_canny_end = (0.24, 0.32) if no_bra else (0.26, 0.34)
+            use_canny_str, use_canny_end = 0.33, 0.40
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
