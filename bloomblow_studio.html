@@ -641,7 +641,7 @@
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">표정 기본 구도 · 프롬프트 보기 (우측 시선 · 상반신 고정 — 필요 시 펼쳐 수정)</summary>
         <div class="field" style="margin-top:8px;">
           <label>표정 전용 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
-          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right, both eyes visible" oninput="updatePromptPreviews()" />
+          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible" oninput="updatePromptPreviews()" />
         </div>
         <pre id="exprPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
       </details>
@@ -1783,12 +1783,12 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
       pos: `${pre}, ${pParts.join(', ')}, (full body:1.25), eye-level, looking at viewer, shiny skin, ${custom}${bareExtra}, ${suf}`,
-      neg: `${neg}, (from above, high angle, looking down, dark background, black background, grey background:1.28), cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, ${pNeg}${bareNeg}`,
+      neg: `${neg}, (from above, high angle, looking down, dark background, black background, grey background:1.28), cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, floating object, detached object, punching bag, dumbbell, ${pNeg}${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);
-  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right, both eyes visible');
-  let useNeg = `${neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35), drop shadow, background shadow, (profile:1.35), (side profile:1.35), (side view:1.35), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi${bareNeg}`;
+  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible');
+  let useNeg = `${neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35), drop shadow, background shadow, (looking at viewer, eye contact:1.30), (profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi${bareNeg}`;
   if (slot === '07_hit' || slot === '08_joy') useNeg += ', open eyes, wide-eyed, pupils, iris';
   return {
     pos: `${pre}, ${exprPose}, ${upperCustom}${bareExtra}, ${tag}, ${suf}`,

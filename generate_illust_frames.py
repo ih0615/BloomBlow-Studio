@@ -610,10 +610,9 @@ def assemble_expressions_sheet(derived_dir: str) -> str | None:
 
 
 def _detect_face_box(rgb_np: np.ndarray) -> tuple[int, int, int, int] | None:
-    """Locate upper-portrait core face skin bounding box (x0, y0, x1, y1), excluding blonde/pink hair."""
+    """Locate upper-portrait core face skin bounding box (x0, y0, x1, y1), excluding hair highlights and neck/chest."""
     h, w = rgb_np.shape[:2]
-    rn, gn, bn = rgb_np[:, :, 0].astype(np.int16), rgb_np[:, :, 1].astype(np.int16), rgb_np[:, :, 2].astype(np.int16)
-    skin = (rn >= 165) & ((rn - gn) >= 6) & ((rn - gn) <= 75) & ((rn - bn) >= 10) & ((rn - bn) <= 95) & (gn >= bn - 4)
+    skin = _skin_pixel_mask(rgb_np)
     y_lo, y_hi = int(h * 0.14), int(h * 0.60)
     n_c, _, stats, centroids = cv2.connectedComponentsWithStats(skin[y_lo:y_hi, :].astype(np.uint8))
     best_box = None
@@ -622,8 +621,8 @@ def _detect_face_box(rgb_np: np.ndarray) -> tuple[int, int, int, int] | None:
     for ci in range(1, n_c):
         area = int(stats[ci, cv2.CC_STAT_AREA])
         cy_norm = (y_lo + centroids[ci][1]) / max(1, h)
-        # Penalize lower chest/shoulder skin blobs on topless/tank-top portraits so the upper face wins.
-        score = area / (1.0 + max(0.0, cy_norm - 0.48) * 4.0)
+        # Prefer the higher face component over neck/shoulder/chest blobs on topless or profile portraits.
+        score = area / (1.0 + max(0.0, cy_norm - 0.36) * 5.0)
         if area >= 300 and score > best_score and 0.15 * w <= centroids[ci][0] <= 0.85 * w:
             best_score = score
             best_area = area
@@ -1203,7 +1202,7 @@ def run_derived(
 
         expr_pose = (
             params.get("expr_pose_prefix")
-            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, looking slightly right, both eyes visible"
+            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible"
         ).strip()
         if kind == "fighting":
             preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
@@ -1223,7 +1222,7 @@ def run_derived(
                 neg,
                 "(from above, high angle, looking down, dark background, black background, grey background:1.28)",
                 _illust_consistency_negs(parts_obj, custom, include_lower=True),
-                f"cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, {preset_neg}",
+                f"cropped, cowboy shot, cut off, big head, short torso, chibi, drop shadow, floating object, detached object, punching bag, dumbbell, {preset_neg}",
             ]))
             if no_bra:
                 use_neg += (
@@ -1254,7 +1253,7 @@ def run_derived(
             use_neg = ", ".join(filter(None, [
                 neg,
                 *slot_negs,
-                "(profile:1.35), (side profile:1.35), (side view:1.35), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame",
+                "(looking at viewer, eye contact:1.30), (profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame",
                 "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35)",
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
@@ -1269,9 +1268,10 @@ def run_derived(
                 use_lora = max(0.45, lora_str * 0.65)
                 use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.36), "style transfer", 0.38
 
-        # Decouple expr from standing's fighting-stance seed so 01_neutral keeps an upright 3/4 bust layout while keeping custom user seeds.
+        # Decouple expr from standing's fighting-stance seed and index expr slots identically across `all` vs `expr_all`.
         eff_seed_base = 1000 if (kind == "expr" and ref_seed is not None and seed_base == int(ref_seed)) else seed_base
-        slot_seed = eff_seed_base if len(targets) == 1 else eff_seed_base + (idx - 1) * 7
+        expr_idx = next((ei for ei, es in enumerate(s for s in DERIVED_SLOTS if s[2] == "expr") if es[0] == sid), idx - 1) if kind == "expr" else (idx - 1)
+        slot_seed = eff_seed_base if len(targets) == 1 else eff_seed_base + expr_idx * 7
         if log:
             log(f"[{idx}/{len(targets)}] 파생 일러스트 생성 중: {label} (seed={slot_seed})")
         src = _exec_slot(
@@ -1319,8 +1319,19 @@ def run_derived(
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
                 _prep_neutral_anchor()
         else:
-            # fighting_pose uses the same no-IP standing checkpoint/LoRA, so keep raw smooth skin shading untouched
-            shutil.copy2(src, dst)
+            # fighting_pose uses raw standing shading; only wipe detached floating margin debris on plain white backgrounds.
+            with Image.open(src) as im_f:
+                rgb_f = np.asarray(im_f.convert("RGB"))
+                corners = np.asarray([rgb_f[0, 0], rgb_f[0, -1], rgb_f[-1, 0], rgb_f[-1, -1]])
+                if int(corners.min()) >= 235:
+                    fg_f = np.any(rgb_f < 238, axis=-1).astype(np.uint8)
+                    bridged = cv2.dilate(fg_f, np.ones((15, 15), np.uint8))
+                    n_f, lbl_f, st_f, _ = cv2.connectedComponentsWithStats(bridged, connectivity=8)
+                    if n_f > 2:
+                        areas = st_f[1:, cv2.CC_STAT_AREA]
+                        keep_mask = np.isin(lbl_f, np.where(areas >= 0.25 * float(areas.max()))[0] + 1)
+                        rgb_f = np.where(keep_mask[:, :, None], rgb_f, np.uint8(255))
+                Image.fromarray(rgb_f, mode="RGB").save(dst, "PNG")
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
             os.remove(bak_expr)
