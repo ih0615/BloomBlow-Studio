@@ -624,7 +624,8 @@ def prepare_inputs(
         k_tail[:145, 95:] = 1
         hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_tail, iterations=1) > 0
     has_seed_ties = np.any(match_colors(mat_work, [HAIR_TIE_RGB]))
-    is_twin_up = any(k in hp_low for k in ("two-side up", "two side up", "half twin", "half-twin", "half up", "half-up", "twin", "pigtail"))
+    is_twin_tails = ("twintail" in hp_low or "twin tail" in hp_low or ("twin" in hp_low and "braid" not in hp_low))
+    is_twin_up = is_twin_tails or any(k in hp_low for k in ("two-side up", "two side up", "half twin", "half-twin", "half up", "half-up", "pigtail"))
     is_tied_up = is_twin_up or any(k in hp_low for k in ("pony", "bun", "updo"))
     if is_tied_up:
         k_up = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (75, 75))
@@ -642,13 +643,16 @@ def prepare_inputs(
         head_band = (dx_g * dx_g + dy_g * dy_g) <= (175.0 ** 2)
         up_proj = dx_g * float(u_up[0]) + dy_g * float(u_up[1])
         side_proj = dx_g * float(u_side[0]) + dy_g * float(u_side[1])
+        hair_raw_edge = hair_raw & (~(cv2.erode(hair_raw.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0))
         if not is_tied_up:
-            hair_exp[head_band & (up_proj > crown_d + 10.0)] = False
+            # Preserve rounded top-of-head Canny edge & give generous headroom so crown never flattens against mask roof
+            crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 12.0) & (np.abs(side_proj) <= 45.0)
+            hair_exp[head_band & (up_proj > crown_d + 24.0)] = False
         elif has_seed_ties:
-            hair_exp[head_band & (up_proj > max_seed_up + 16.0)] = False
+            crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 12.0) & (np.abs(side_proj) <= 32.0)
+            hair_exp[head_band & (up_proj > max_seed_up + 20.0)] = False
         else:
             # Lock skull crown height while anchoring symmetric fixed-height tufts above head
-            hair_raw_edge = hair_raw & (~(cv2.erode(hair_raw.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0))
             crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 10.0) & (np.abs(side_proj) <= 26.0)
             max_up = 30.0 if is_twin_up else 36.0
             hair_exp[head_band & (up_proj > crown_d + max_up)] = False
@@ -709,7 +713,7 @@ def prepare_inputs(
 
     # Preserve interior bang strand Canny near face skin unless prompt asks for a different bang/silhouette style
     canny_edges = cv2.Canny(gray_work, 80, 180)
-    keep_bangs = not any(k in hp_low for k in ("blunt", "hime", "twin", "drill", "side up", "side-up"))
+    keep_bangs = not (is_twin_tails or any(k in hp_low for k in ("blunt", "hime", "drill", "side up", "side-up")))
     face_bangs = (
         (cv2.erode(hair_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
         & (cv2.dilate(skin_raw.astype(np.uint8), np.ones((65, 65), np.uint8)) > 0)
@@ -877,6 +881,10 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         neg += ", blue hair"
     if any(k in hp_low for k in ("black", "dark", "brunette")) and not any(k in hp_low for k in ("silver", "grey", "gray", "white", "ash")):
         neg += ", silver hair, grey hair, gray hair, white hair"
+    elif any(k in hp_low for k in ("silver", "grey", "gray", "ash")) and not any(k in hp_low for k in ("brown", "red", "blonde", "pink", "blue")):
+        neg += ", brown hair, brunette, auburn hair, chestnut hair, red hair"
+        hair_pos = re.sub(r"\bsilver(?:\s+ash)?\b", "silver hair, grey hair, ash grey", hair_pos, flags=re.IGNORECASE)
+        hair_pos = re.sub(r"\b(?:silver hair,\s*grey hair,\s*ash grey)\s+(?=long|short|straight|wavy|hair)", r"(silver hair, grey hair, ash grey hair:1.25), ", hair_pos, flags=re.IGNORECASE)
     tied_keys = ("ponytail", "twin", "tied", "bun", "side up", "side-up", "half up", "half-up", "pigtail", "updo", "drill")
     if not any(k in hp_low for k in tied_keys):
         hair_pos += ", hair down, loose hair"
@@ -915,10 +923,10 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         except Exception:
             ref_is_topless = False
 
-    free_hair = any(k in hp_low for k in ("twin", "drill", "blunt", "hime", "side up", "side-up", "half up", "half-up", "pigtail"))
-    base_d = 1.0 if topless else (0.92 if free_hair else 0.80)
-    denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.96 if topless else (0.85 if free_hair else 0.75))
-    lora_str = min(args.lora_strength, 0.48) if topless else args.lora_strength
+    free_hair = ("twintail" in hp_low or "twin tail" in hp_low or any(k in hp_low for k in ("drill", "blunt", "hime", "side up", "side-up", "half up", "half-up", "pigtail")))
+    base_d = 0.88 if topless else (0.92 if free_hair else 0.80)
+    denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.86 if topless else (0.85 if free_hair else 0.75))
+    lora_str = min(args.lora_strength, 0.55) if topless else args.lora_strength
     pos = (
         f"bloomblow_motion, 1girl, female boxer, boxing gloves, facing right, side view, {motion_tag}, "
         f"{hair_pos}, {outfit_txt}, vibrant colors, crisp dark outline, simple background, white background"
@@ -963,7 +971,7 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         if topless and not ref_is_topless:
             ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.35), 0.62
         elif topless:
-            ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.36), 0.62
+            ip_wt_type, ip_w, ip_end_at = "linear", min(args.ip_weight, 0.45), 0.80
         else:
             ip_wt_type, ip_w, ip_end_at = "linear", args.ip_weight, 0.85
         ip_combine = getattr(args, "ip_combine", "concat")
