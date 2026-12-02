@@ -1331,6 +1331,16 @@ def run_derived(
                         areas = st_f[1:, cv2.CC_STAT_AREA]
                         keep_mask = np.isin(lbl_f, np.where(areas >= 0.25 * float(areas.max()))[0] + 1)
                         rgb_f = np.where(keep_mask[:, :, None], rgb_f, np.uint8(255))
+                    xs_f = np.where(np.any(rgb_f < 238, axis=-1))[1]
+                    if len(xs_f):
+                        x0_f, x1_f = int(xs_f.min()), int(xs_f.max()) + 1
+                        w_f = rgb_f.shape[1]
+                        if abs(0.5 * (x0_f + x1_f) - 0.5 * w_f) > w_f * 0.04 and (x1_f - x0_f) < w_f:
+                            dx = int(round(0.5 * w_f - 0.5 * (x0_f + x1_f)))
+                            dst_x0 = max(0, min(w_f - (x1_f - x0_f), x0_f + dx))
+                            centered = np.full_like(rgb_f, 255)
+                            centered[:, dst_x0:dst_x0 + (x1_f - x0_f)] = rgb_f[:, x0_f:x1_f]
+                            rgb_f = centered
                 Image.fromarray(rgb_f, mode="RGB").save(dst, "PNG")
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
