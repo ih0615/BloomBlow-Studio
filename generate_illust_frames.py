@@ -18,10 +18,8 @@ from PIL import Image
 import generate_motion_frames as gmf
 
 DEFAULT_ILL_NEG = (
-    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, worst quality, low quality, monochrome, greyscale, "
-    "(text, english text, typography, logo, title, watermark, signature:1.20), "
-    "multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker, "
-    "color palette, palette, swatch, reference sheet"
+    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, "
+    "text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker"
 )
 
 FIGHT_POSE_PRESETS = {
@@ -185,15 +183,15 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
                 flags=re.IGNORECASE,
             )
     top_str = "topless" if parts.get("topless") else (
-        _emph_color_part(parts.get("top", ""), 1.30, 1.05) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
+        _emph_color_part(parts.get("top", ""), 1.30, 1.10) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
     )
     bot_str, glv_str, bts_str = "", "", ""
     if include_lower:
         bot_str, glv_str, bts_str = parts.get("bottom", ""), parts.get("gloves", ""), parts.get("boots", "")
         if emphasize_parts:
-            bot_str = _emph_color_part(bot_str, 1.45, 1.05)
-            glv_str = _emph_color_part(glv_str, 1.35, 1.15)
-            bts_str = _emph_color_part(bts_str, 1.25, 1.10)
+            bot_str = _emph_color_part(bot_str, 1.25, 1.10)
+            glv_str = _emph_color_part(glv_str, 1.35, 1.20)
+            bts_str = _emph_color_part(bts_str, 1.25, 1.15)
     seq = [body_tag, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
         hair, parts.get("eyes", ""), body_tag, top_str, bot_str, glv_str, bts_str
     ]
@@ -519,7 +517,7 @@ def cutout_portrait_clean(im: Image.Image, comfy_dir: str = "") -> Image.Image:
     return Image.fromarray(_defringe_white_rgba(rgba), mode="RGBA")
 
 
-def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True) -> Image.Image:
+def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True, neutral_floor: int = 218) -> Image.Image:
     """Flood-fill studio background connected to outer edges; disable cut_bottom for cropped bust portraits."""
     if im.mode == "RGBA" and np.any(np.asarray(im.getchannel("A")) < 250):
         return im.copy()
@@ -529,8 +527,8 @@ def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True) -> Image.Image:
     mx = np.maximum(np.maximum(r, g), b)
     mn = np.minimum(np.minimum(r, g), b)
     lum = rgb.mean(axis=-1)
-    # Bright neutral studio white or faint cool halo; warm pale skin at cropped edges stays safe with cut_bottom=False
-    work = (((mn >= 218) & (mx - mn <= 16)) | ((mn >= 198) & (b >= r - 2) & (b - r <= 42) & (lum >= 220))).astype(np.uint8)
+    # Bright neutral studio white/light-grey or faint cool halo; warm pale skin at cropped edges stays safe with cut_bottom=False
+    work = (((mn >= neutral_floor) & (mx - mn <= 16)) | ((mn >= 198) & (b >= r - 2) & (b - r <= 42) & (lum >= 220))).astype(np.uint8)
     ff = np.zeros((h + 2, w + 2), np.uint8)
     side_h = h if cut_bottom else int(h * 0.48)
     border_pts = (
@@ -545,6 +543,14 @@ def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True) -> Image.Image:
     ext = work == 2
     rgba = np.dstack([rgb, np.where(ext, 0, 255).astype(np.uint8)])
     return Image.fromarray(rgba, mode="RGBA")
+
+
+def _whiten_studio_bg(im: Image.Image) -> Image.Image:
+    """Flatten border-connected neutral studio gray/white backdrops onto pure #FFFFFF without touching character pixels."""
+    cut = cutout_solid_bg(im, cut_bottom=True, neutral_floor=190)
+    out = Image.new("RGB", cut.size, (255, 255, 255))
+    out.paste(cut, mask=cut.getchannel("A"))
+    return out
 
 
 def project_illust_dirs(base_dir: str) -> dict[str, str]:
@@ -930,7 +936,8 @@ def run_standing(
     assert pos, "프롬프트가 비어 있습니다."
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
-        "punching, throwing punch, extended arm, lunging, crouching, hunched, cropped, cowboy shot, cut off, dark background, black background, grey background, drop shadow",
+        "punching, throwing punch, extended arm, lunging, crouching, hunched",
+        "choker" if "choker" not in cust_low else "",
     ]))
     if no_bra:
         neg = ", ".join(filter(None, [
@@ -953,7 +960,8 @@ def run_standing(
         if log:
             log("일러스트 생성이 사용자에 의해 중지됨")
         return None
-    shutil.copy2(src, dst)
+    with Image.open(src) as im_s:
+        _whiten_studio_bg(im_s).save(dst, "PNG")
     with open(dst + ".json", "w", encoding="utf-8") as mf:
         json.dump(
             {"custom_prompt": custom_str, "custom_parts": parts_obj, "body_type": body_type, "seed": seed},
@@ -1032,37 +1040,38 @@ def run_derived(
 
     ref_image = params.get("ref_image", "").strip()
     assert ref_image and os.path.exists(ref_image), f"기준 스탠딩 일러스트가 없습니다: {ref_image}"
-    ref_fn = f"bbstudio_derived_ref{os.path.splitext(ref_image)[1]}"
-    shutil.copy2(ref_image, os.path.join(gmf.COMFY_INPUT, ref_fn))
+    ref_fn = "bbstudio_derived_ref.png"
 
     # Crop head & chest via foreground bbox so sports bra/topless upper chest transfers without waist/shorts
     face_ref_fn = "bbstudio_derived_face_ref.png"
     expr_face_ref_fn = "bbstudio_derived_bust_ref.png"
     fight_ref_fn = ref_fn
     with Image.open(ref_image) as im_r:
-        cut_r = cutout_solid_bg(im_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
+        white_r = _whiten_studio_bg(im_r)
+        white_r.save(os.path.join(gmf.COMFY_INPUT, ref_fn))
+        cut_r = cutout_solid_bg(white_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
         ref_skin_lab = _measure_skin_lab(cut_r)
-        bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, im_r.width, im_r.height)
+        bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, white_r.width, white_r.height)
         crop_box = (
             max(0, bx0 - 24),
             max(0, by0 - 20),
-            min(im_r.width, bx1 + 24),
-            min(im_r.height, by0 + int((by1 - by0) * 0.24)),
+            min(white_r.width, bx1 + 24),
+            min(white_r.height, by0 + int((by1 - by0) * 0.24)),
         )
-        face_img = im_r.crop(crop_box)
+        face_img = white_r.crop(crop_box)
         bust_box = (
             max(0, bx0 - 24),
             max(0, by0 - 20),
-            min(im_r.width, bx1 + 24),
-            min(im_r.height, by0 + int((by1 - by0) * 0.38)),
+            min(white_r.width, bx1 + 24),
+            min(white_r.height, by0 + int((by1 - by0) * 0.38)),
         )
-        bust_img = im_r.crop(bust_box)
+        bust_img = white_r.crop(bust_box)
         bust_cut = cut_r.crop(bust_box)
         if _head_facing_delta(np.asarray(bust_cut.convert("RGB")), np.asarray(bust_cut.getchannel("A")) > 25) < -0.01:
             face_img = face_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             bust_img = bust_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             fight_ref_fn = "bbstudio_derived_fight_ref_r.png"
-            im_r.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(os.path.join(gmf.COMFY_INPUT, fight_ref_fn))
+            white_r.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(os.path.join(gmf.COMFY_INPUT, fight_ref_fn))
         face_img.save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
         bust_img.save(os.path.join(gmf.COMFY_INPUT, expr_face_ref_fn))
 
@@ -1219,7 +1228,8 @@ def run_derived(
             preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "looking at viewer, eye contact, cropped, out of frame, dark background, black background, grey background, drop shadow",
+                "looking at viewer, eye contact, cropped, out of frame",
+                "choker" if "choker" not in cust_low else "",
                 preset_neg,
             ]))
             if no_bra:
@@ -1320,8 +1330,9 @@ def run_derived(
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
                 _prep_neutral_anchor()
         else:
-            # fighting_pose matches standing style via style transfer, so keep raw output untouched
-            shutil.copy2(src, dst)
+            # Flatten border-connected neutral studio backdrop onto pure #FFFFFF while keeping cel art untouched
+            with Image.open(src) as im_f:
+                _whiten_studio_bg(im_f).save(dst, "PNG")
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
             os.remove(bak_expr)
