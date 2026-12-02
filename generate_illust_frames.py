@@ -44,7 +44,7 @@ FIGHT_POSE_PRESETS = {
 DERIVED_SLOTS = [
     ("fighting_pose", "파이팅 스탠딩", "fighting", FIGHT_POSE_PRESETS["high_guard"]["pos"]),
     ("01_neutral", "01 미소(평상)", "expr", "gentle confident slight smile, calm gaze, closed mouth"),
-    ("02_talk", "02 말하기(필살)", "expr", "(open mouth, speaking:1.25), determined gaze"),
+    ("02_talk", "02 말하기(필살)", "expr", "(open mouth, shouting:1.18), spirited confident expression, slightly furrowed determined brows, sharp focused eyes"),
     ("03_angry", "03 진지(분노)", "expr", "angry, furrowed V-shaped eyebrows, sharp focused eyes, downturned mouth, firm frown, closed mouth"),
     ("04_cheer", "04 쾌활(우세)", "expr", "(cheerful bright smile, open mouth happy smile:1.22), sparkling confident gaze"),
     ("05_flat", "05 무표정(중립)", "expr", "calm neutral expression, natural open eyes, relaxed eyebrows, composed gaze, straight neutral closed mouth"),
@@ -1235,7 +1235,7 @@ def run_derived(
             if sid in ("07_hit", "08_joy"):
                 slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
             if sid == "02_talk":
-                slot_negs.append("(closed mouth:1.35), sealed lips, silent")
+                slot_negs.append("(closed mouth:1.35), sealed lips, silent, surprised, shocked, startled, timid, worried, embarrassed, blush")
             elif sid == "07_hit":
                 slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
             elif sid == "03_angry":
