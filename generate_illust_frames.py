@@ -983,61 +983,6 @@ def run_standing(
     return dst
 
 
-def _prep_fighting_pose_canny(has_skirt: bool = False, no_bra: bool = False, body_type: str = "standard") -> str:
-    """Build a hair-free boxing-guard Canny guide from the-seed idle-1 so fighting_pose keeps crisp stance without overriding hairstyle or bare-chest outfits."""
-    idle_p = os.path.join(gmf.SEED_ROOT, "medium", "seed-medium-idle-1.png")
-    mat_p = os.path.join(gmf.SEED_ROOT, "medium", "seed-medium-idle-1-material.png")
-    if not (os.path.isfile(idle_p) and os.path.isfile(mat_p)):
-        return ""
-    with Image.open(idle_p) as im_i, Image.open(mat_p) as im_m:
-        rgba = np.asarray(im_i.convert("RGBA"))
-        mat = np.asarray(im_m.convert("RGB"))
-    slim_px = gmf.resolve_slim_px(body_type)
-    if slim_px > 0:
-        rgba, mat = gmf.apply_slender_body(rgba, mat, slim_px)
-    gray = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2GRAY)
-    alpha = rgba[:, :, 3] > 20
-    keep_cols = [
-        gmf.SKIN_RGB, gmf.EYE_RGB,
-        gmf.GLOVE_MAIN_RGB, gmf.GLOVE_CUFF_RGB, gmf.BOOT_MAIN_RGB, gmf.BOOT_SOLE_RGB,
-    ]
-    if not no_bra:
-        keep_cols += [gmf.BRA_MAIN_RGB, gmf.BRA_TRIM_RGB]
-    if not has_skirt:
-        keep_cols += [gmf.SHORTS_MAIN_RGB, gmf.SHORTS_TRIM_RGB]
-    body_mask = alpha & gmf.match_colors(mat, keep_cols)
-    body_dil = cv2.dilate(body_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
-    edges = cv2.Canny(gray, 80, 180)
-    edges[~body_dil] = 0
-    if no_bra:
-        # Clear skin<->bra boundary edges too so Canny never imprints a rib strap/bandage onto topless poses
-        bra_mask = alpha & gmf.match_colors(mat, [gmf.BRA_MAIN_RGB, gmf.BRA_TRIM_RGB])
-        bra_dil = cv2.dilate(bra_mask.astype(np.uint8), np.ones((19, 19), np.uint8)) > 0
-        edges[bra_dil] = 0
-    ys, xs = np.where(alpha)
-    if not len(xs):
-        return ""
-    x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
-    crop_e = edges[y0:y1 + 1, x0:x1 + 1]
-    ch, cw = crop_e.shape
-    # Keep head 1.0x while stretching torso/legs so Canny guides ~7.5-head athletic proportions instead of ~5.5-head sprite height
-    split_y = max(1, int(ch * 0.25))
-    body_w = max(1, int(cw * 0.88))
-    head_r = cv2.resize(crop_e[:split_y], (body_w, split_y), interpolation=cv2.INTER_AREA)
-    body_r = cv2.resize(crop_e[split_y:], (body_w, max(1, int((ch - split_y) * 1.34))), interpolation=cv2.INTER_AREA)
-    tall_e = np.vstack([head_r, body_r])
-    scale = min(620.0 / max(1, tall_e.shape[1]), 915.0 / max(1, tall_e.shape[0]))
-    nw, nh = max(1, int(tall_e.shape[1] * scale)), max(1, int(tall_e.shape[0] * scale))
-    res_e = cv2.resize(tall_e, (nw, nh), interpolation=cv2.INTER_AREA)
-    canvas = np.zeros((1024, 768), dtype=np.uint8)
-    ox, oy = (768 - nw) // 2 + 16, (1024 - nh) // 2
-    canvas[oy:oy + nh, ox:ox + nw] = (res_e > 35).astype(np.uint8) * 255
-    out_fn = "bbstudio_fighting_pose_canny.png"
-    os.makedirs(gmf.COMFY_INPUT, exist_ok=True)
-    Image.fromarray(np.stack([canvas] * 3, axis=-1)).save(os.path.join(gmf.COMFY_INPUT, out_fn))
-    return out_fn
-
-
 def run_derived(
     base_dir: str,
     params: dict,
@@ -1232,7 +1177,7 @@ def run_derived(
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
             pl_low = pose_only.lower()
-            lead_parts = ["full body"] if "full body" not in pl_low else []
+            lead_parts = ["(full body:1.25)"] if "full body" not in pl_low else []
             if "fighting_pose" not in pl_low:
                 lead_parts.extend(["fighting_pose", "fighting stance"])
             if "facing" not in pl_low and "looking" not in pl_low:
@@ -1255,12 +1200,10 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            # Single block-6 style transfer avoids multi-block white-glare washout on dark outfits/skin
+            # Single block-6 style transfer avoids multi-block white-glare washout and lets LoRA pick natural fighting stance without side-guard Canny lock
             use_ip = min(ip_weight, 0.38)
             use_end = 0.58
             use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
-            canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
-            use_canny_str, use_canny_end = 0.40, 0.48
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
