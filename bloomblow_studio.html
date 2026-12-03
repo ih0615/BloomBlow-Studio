@@ -374,7 +374,7 @@
       </div>
       <div class="field">
         <label>공통 네거티브 (Negative)</label>
-        <input id="illNeg" value="lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker" />
+        <input id="illNeg" value="lowres, bad anatomy, bad hands, extra arms, extra hands, extra fingers, missing limbs, blurry, text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker, from above, high angle, looking down" />
       </div>
     </div>
 
@@ -575,7 +575,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
           <div class="field" style="margin-top:8px;">
             <label>자세 전용 태그 (포즈 묘사만 입력)</label>
-            <input id="fightPosePre" value="fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn" oninput="onFightPoseTagInput()" />
+            <input id="fightPosePre" value="fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn" oninput="onFightPoseTagInput()" />
           </div>
           <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
@@ -1291,19 +1291,19 @@ document.addEventListener('keydown', (e) => {
 
 const FIGHT_POSE_PRESETS = {
   high_guard: {
-    pos: 'fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn',
+    pos: 'fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn',
     neg: 'punching, throwing punch, outstretched arm, crouching, crouched, hunched, cowboy shot, cut off',
   },
   compact_guard: {
-    pos: 'fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, knees slightly bent, shoulder-width stance, slight side turn',
+    pos: 'fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, hands raised near chin, knees slightly bent, shoulder-width stance, slight side turn',
     neg: 'punching, throwing punch, outstretched arm, extended arm, arm lowered, hands at waist, narrow shoulders, stiff upright pose, cowboy shot, cut off',
   },
   lead_guard: {
-    pos: 'fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, three-quarter view, one glove raised near chin, other glove held forward at chest level, balanced athletic stance',
+    pos: 'fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, outboxer stance, lead hand forward, balanced athletic stance, slight side turn',
     neg: 'punching, throwing punch, outstretched arm, extended arm, hands at waist, squatting, hunched, cowboy shot, cut off',
   },
   low_guard: {
-    pos: 'fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, (one arm lowered down relaxed at side past hip:1.35), other glove raised near chin, asymmetrical arms, wide stance, slight side turn',
+    pos: 'fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, (one arm lowered down relaxed at side past hip:1.35), other glove raised near chin, asymmetrical arms, wide stance, slight side turn',
     neg: 'punching, throwing punch, outstretched arm, extended arm, symmetrical guard, both hands raised, crouching, hunched, hands on hips, cowboy shot, cut off',
   },
 };

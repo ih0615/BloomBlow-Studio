@@ -18,25 +18,26 @@ from PIL import Image
 import generate_motion_frames as gmf
 
 DEFAULT_ILL_NEG = (
-    "lowres, bad anatomy, bad hands, extra fingers, missing limbs, blurry, "
-    "text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker"
+    "lowres, bad anatomy, bad hands, extra arms, extra hands, extra fingers, missing limbs, blurry, "
+    "text, watermark, signature, multiple girls, chromatic aberration, color fringing, white outline, blue outline, sticker, "
+    "from above, high angle, looking down"
 )
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn",
+        "pos": "fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn",
         "neg": "punching, throwing punch, outstretched arm, crouching, crouched, hunched, cowboy shot, cut off",
     },
     "compact_guard": {
-        "pos": "fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, knees slightly bent, shoulder-width stance, slight side turn",
+        "pos": "fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, hands raised near chin, knees slightly bent, shoulder-width stance, slight side turn",
         "neg": "punching, throwing punch, outstretched arm, extended arm, arm lowered, hands at waist, narrow shoulders, stiff upright pose, cowboy shot, cut off",
     },
     "lead_guard": {
-        "pos": "fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, three-quarter view, one glove raised near chin, other glove held forward at chest level, balanced athletic stance",
+        "pos": "fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, outboxer stance, lead hand forward, balanced athletic stance, slight side turn",
         "neg": "punching, throwing punch, outstretched arm, extended arm, hands at waist, squatting, hunched, cowboy shot, cut off",
     },
     "low_guard": {
-        "pos": "fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, (one arm lowered down relaxed at side past hip:1.35), other glove raised near chin, asymmetrical arms, wide stance, slight side turn",
+        "pos": "fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, (one arm lowered down relaxed at side past hip:1.35), other glove raised near chin, asymmetrical arms, wide stance, slight side turn",
         "neg": "punching, throwing punch, outstretched arm, extended arm, symmetrical guard, both hands raised, crouching, hunched, hands on hips, cowboy shot, cut off",
     },
 }
