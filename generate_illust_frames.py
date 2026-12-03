@@ -1255,12 +1255,12 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            # strong style transfer keeps standing hair/outfit/face blocks (0..2,4..10) free of Block 3 pose lock
-            use_ip = min(ip_weight, 0.45)
-            use_end = 0.65
-            use_wt, use_face_ref, use_face_ip = "strong style transfer", "", 0.0
+            # Single block-6 style transfer avoids multi-block white-glare washout on dark outfits/skin
+            use_ip = min(ip_weight, 0.38)
+            use_end = 0.58
+            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
             canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
-            use_canny_str, use_canny_end = 0.43, 0.54
+            use_canny_str, use_canny_end = 0.40, 0.48
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
@@ -1347,9 +1347,12 @@ def run_derived(
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
                 _prep_neutral_anchor()
         else:
-            # Flatten border-connected neutral studio backdrop onto pure #FFFFFF while keeping cel art untouched
+            # Flatten border-connected neutral studio backdrop onto pure #FFFFFF and align fighting skin tone to standing
             with Image.open(src) as im_f:
-                _whiten_studio_bg(im_f, comfy_dir).save(dst, "PNG")
+                w_im = _whiten_studio_bg(im_f, comfy_dir)
+                if sid == "fighting_pose":
+                    w_im = _align_skin_tone(w_im, ref_skin_lab, strength=0.95)
+                w_im.save(dst, "PNG")
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
             os.remove(bak_expr)
