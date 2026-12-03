@@ -623,10 +623,22 @@
           <span style="color:var(--muted);font-size:11px;margin-left:8px;">(공통 프롬프트 중 상반신·헤어·눈만 반영, 하의·신발·글러브 제외)</span>
         </div>
         <div class="row" style="gap:6px;">
-          <button id="btnRunDerived" class="primary" onclick="runDerivedAll()">▶ 표정 8종 일괄 생성 (01~08 + 시트 조립)</button>
           <button id="btnAiCleanExpr" onclick="runAiClean('expr_all')" title="남는 CPU(ONNX)로 표정 배경 할로·닫힌 구멍 정리 후 시트 재조립">✨ 표정 AI 배경 정리 (CPU)</button>
           <button id="btnAiRevertExpr" onclick="runAiRevert('expr_all')" style="display:none;" title="표정 AI 정리 직전 원본으로 복구">↩ 표정 AI 원복 (<span id="exprBackupCount">0</span>)</button>
           <button id="btnClearExpr" onclick="clearProjectStage('expr_all')" style="color:#fca5a5;border-color:#7f1d1d;" title="생성된 표정 8종·시트·AI 백업 모두 삭제 (파이팅 포즈 유지)">🗑 표정 전체 제거</button>
+        </div>
+      </div>
+      <div class="row" style="align-items:flex-end;">
+        <div class="field" style="width:145px;">
+          <label>표정 Seed</label>
+          <div class="row" style="flex-wrap:nowrap;gap:4px;">
+            <input id="exprSeed" type="number" value="2000" style="width:100%;" />
+            <button onclick="randSeed('exprSeed')" title="랜덤">🎲</button>
+          </div>
+        </div>
+        <div class="field" style="width:110px;"><label>IP Weight</label><input id="exprIp" type="number" step="0.05" value="0.40" /></div>
+        <div class="field" style="flex:1;">
+          <button id="btnRunDerived" class="primary" style="width:100%;" onclick="runDerivedAll()">▶ 표정 8종 일괄 생성 (01~08 + 시트 조립)</button>
         </div>
       </div>
       <div class="field">
@@ -674,7 +686,14 @@
           기준 스탠딩/파이팅 포즈를 선택하면 소체·헤어·의상/눈 색상이 자동으로 채워집니다.
         </div>
       </div>
-      <div class="row">
+      <div class="row" style="align-items:flex-end;">
+        <div class="field" style="width:145px;">
+          <label>모션 Seed</label>
+          <div class="row" style="flex-wrap:nowrap;gap:4px;">
+            <input id="motSeed" type="number" value="42" style="width:100%;" />
+            <button onclick="randSeed('motSeed')" title="랜덤">🎲</button>
+          </div>
+        </div>
         <button id="btnRunMotion" class="run2" onclick="runMotionAll()" style="flex:1;">▶ 모션 69프레임 일괄 생성</button>
         <button id="btnResumeMotion" class="primary" onclick="runMotionResume()" style="display:none;" title="아직 없는 프레임만 이어서 생성">▶ 미완료 이어 생성</button>
         <button onclick="refreshGifs()">🎞 GIF 24종 갱신</button>
@@ -741,14 +760,7 @@
             </div>
           </div>
         </div>
-        <div class="grid4" style="margin-top:6px;">
-          <div class="field">
-            <label>Seed</label>
-            <div class="row" style="flex-wrap:nowrap;gap:4px;">
-              <input id="motSeed" type="number" value="42" style="width:100%;" />
-              <button onclick="randSeed('motSeed')" title="랜덤">🎲</button>
-            </div>
-          </div>
+        <div class="grid3" style="margin-top:6px;">
           <div class="field"><label>IP Weight</label><input id="motIp" type="number" step="0.05" value="0.45" /></div>
           <div class="field"><label>Denoise</label><input id="motDenoise" type="number" step="0.05" value="1.0" /></div>
           <div class="field"><label>Canny 강도</label><input id="motCanny" type="number" step="0.05" value="0.55" /></div>
@@ -1213,7 +1225,10 @@ async function api(url, method='GET', body=null, timeoutMs=12000) {
 }
 
 function randSeed(id) {
-  document.getElementById(id).value = Math.floor(1 + Math.random() * 99999999);
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.value = Math.floor(1 + Math.random() * 99999999);
+  el.dispatchEvent(new Event('change'));
 }
 
 function fillColorSelect(elId, allowKeep, defVal) {
@@ -1310,7 +1325,8 @@ const FIGHT_POSE_PRESETS = {
 
 const PROJECT_FIELD_IDS = [
   'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
-  'standLora', 'standPosePre', 'fightPosePreset', 'fightPosePre', 'exprPosePre', 'motStyle', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
+  'illSeed', 'standLora', 'standPosePre', 'derSeed', 'derIp', 'fightPosePreset', 'fightPosePre', 'exprSeed', 'exprIp', 'exprPosePre',
+  'motStyle', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
   'motMatchOutfit', 'bbFamily', 'bbGiven', 'bbNameOrder', 'bbAge', 'bbCountry', 'bbClass', 'bbArch', 'bbGrowth',
   'bbRange', 'bbOffense', 'bbDefense', 'bbMotif', 'bbCatch', 'bbProfile', 'bbSns', 'bbHashJp', 'bbHashEn',
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
@@ -2359,8 +2375,16 @@ function openDerivedModal(d) {
   state.activeSlot = d.slot;
   document.getElementById('derModalTitle').textContent = `${d.label} (${d.slot}) — 개별 재뽑기`;
   document.getElementById('derModalImg').src = d.path ? imgUrl(d.path, d.mtime) : '';
-  document.getElementById('derOneSeed').value = document.getElementById('derSeed').value;
-  document.getElementById('derOneIp').value = document.getElementById('derIp').value;
+  if (d.kind === 'expr') {
+    const exprList = (state.project?.derived || []).filter(x => x.kind === 'expr');
+    const exprIdx = Math.max(0, exprList.findIndex(x => x.slot === d.slot));
+    const baseExprSeed = Number(document.getElementById('exprSeed')?.value || 2000);
+    document.getElementById('derOneSeed').value = baseExprSeed + exprIdx * 7;
+    document.getElementById('derOneIp').value = document.getElementById('exprIp')?.value || '0.40';
+  } else {
+    document.getElementById('derOneSeed').value = document.getElementById('derSeed').value;
+    document.getElementById('derOneIp').value = document.getElementById('derIp').value;
+  }
   document.getElementById('derOneTag').value = d.prompt;
   const bakExprs = state.project?.ai_backup_exprs || [];
   document.getElementById('exprModalAiRow').style.display = d.kind === 'expr' ? 'flex' : 'none';
@@ -2533,7 +2557,10 @@ async function runDerivedAll() {
   try {
     saveProjectStateNow();
     showPending('표정 8종 일괄 생성 요청 중...');
-    await api('/api/workflow/derived', 'POST', derivedPayload(['expr_all']));
+    await api('/api/workflow/derived', 'POST', derivedPayload(['expr_all'], {
+      seed: Number(document.getElementById('exprSeed').value),
+      ip_weight: Number(document.getElementById('exprIp').value),
+    }));
     await poll();
   } catch (e) { alert(e.message); await poll(); }
 }
