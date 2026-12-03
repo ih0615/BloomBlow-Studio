@@ -575,7 +575,7 @@
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
           <div class="field" style="margin-top:8px;">
             <label>자세 전용 태그 (포즈 묘사만 입력)</label>
-            <input id="fightPosePre" value="fighting_pose, fighting stance, facing right, looking ahead, focused gaze" oninput="onFightPoseTagInput()" />
+            <input id="fightPosePre" value="fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn" oninput="onFightPoseTagInput()" />
           </div>
           <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
@@ -1291,8 +1291,8 @@ document.addEventListener('keydown', (e) => {
 
 const FIGHT_POSE_PRESETS = {
   high_guard: {
-    pos: 'fighting_pose, fighting stance, facing right, looking ahead, focused gaze',
-    neg: '',
+    pos: 'fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn',
+    neg: 'punching, throwing punch, outstretched arm, crouching, crouched, hunched, cowboy shot, cut off',
   },
   compact_guard: {
     pos: 'hands up, looking to the side, legs apart',
@@ -1778,14 +1778,19 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const presetCfg = FIGHT_POSE_PRESETS[presetId];
     const poseOnly = (tagOverride || document.getElementById('fightPosePre').value.trim() || presetCfg?.pos || tag).trim();
     const plLow = poseOnly.toLowerCase();
-    const pParts = plLow.includes('full body') ? [] : ['full body'];
-    if (!plLow.includes('fighting_pose')) pParts.push('fighting_pose', 'fighting stance');
-    if (!plLow.includes('facing') && !plLow.includes('looking')) pParts.push('facing right', 'looking ahead');
-    pParts.push(poseOnly);
+    let leadStr = poseOnly;
+    if (!plLow.includes('fullbody_standing')) {
+      const pParts = plLow.includes('full body') ? [] : ['(full body:1.25)'];
+      if (!plLow.includes('fighting_pose')) pParts.push('fighting_pose', 'fighting stance');
+      if (!plLow.includes('facing') && !plLow.includes('looking')) pParts.push('facing right', 'looking ahead');
+      pParts.push(poseOnly);
+      leadStr = pParts.join(', ');
+    }
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
+    const eyeNeg = plLow.includes('looking at viewer') ? '' : 'looking at viewer, eye contact, ';
     return {
-      pos: `${pre}, ${pParts.join(', ')}, ${custom}${bareExtra}, ${suf}`,
-      neg: `${neg}, looking at viewer, eye contact, cropped, out of frame${pNeg ? ', ' + pNeg : ''}${bareNeg}`,
+      pos: `${pre}, ${leadStr}, ${custom}${bareExtra}, ${suf}`,
+      neg: `${neg}, ${eyeNeg}cropped, out of frame${pNeg ? ', ' + pNeg : ''}${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);

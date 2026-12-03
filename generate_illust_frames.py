@@ -24,8 +24,8 @@ DEFAULT_ILL_NEG = (
 
 FIGHT_POSE_PRESETS = {
     "high_guard": {
-        "pos": "fighting_pose, fighting stance, facing right, looking ahead, focused gaze",
-        "neg": "",
+        "pos": "fullbody_standing, standing, (full body:1.25), eye-level, looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn",
+        "neg": "punching, throwing punch, outstretched arm, crouching, crouched, hunched, cowboy shot, cut off",
     },
     "compact_guard": {
         "pos": "hands up, looking to the side, legs apart",
@@ -1176,21 +1176,27 @@ def run_derived(
             preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
             pose_only = tag.strip() or preset_cfg.get("pos", FIGHT_POSE_PRESETS["high_guard"]["pos"])
+            if preset_id == "high_guard" and pose_only == "fighting_pose, fighting stance, facing right, looking ahead, focused gaze":
+                pose_only = FIGHT_POSE_PRESETS["high_guard"]["pos"]
             pl_low = pose_only.lower()
-            lead_parts = ["(full body:1.25)"] if "full body" not in pl_low else []
-            if "fighting_pose" not in pl_low:
-                lead_parts.extend(["fighting_pose", "fighting stance"])
-            if "facing" not in pl_low and "looking" not in pl_low:
-                lead_parts.extend(["facing right", "looking ahead"])
-            lead_parts.append(pose_only)
-            lead_str = ", ".join(lead_parts)
+            if "fullbody_standing" in pl_low:
+                lead_str = pose_only
+            else:
+                lead_parts = ["(full body:1.25)"] if "full body" not in pl_low else []
+                if "fighting_pose" not in pl_low:
+                    lead_parts.extend(["fighting_pose", "fighting stance"])
+                if "facing" not in pl_low and "looking" not in pl_low:
+                    lead_parts.extend(["facing right", "looking ahead"])
+                lead_parts.append(pose_only)
+                lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
             pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
             preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "looking at viewer, eye contact, cropped, out of frame",
+                "" if "looking at viewer" in pl_low else "looking at viewer, eye contact",
+                "cropped, out of frame",
                 preset_neg,
             ]))
             if no_bra:
