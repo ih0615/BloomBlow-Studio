@@ -97,7 +97,7 @@ def detect_topless(text: str) -> bool:
 
 def normalize_hair_prompt(hair: str) -> str:
     """Expand non-Danbooru hair modifiers (e.g. 'silver ash') into standard tags for both illust and motion."""
-    s = re.sub(r"\bsilver\s+ash\b,?\s*", "silver hair, grey hair, ", hair or "", flags=re.IGNORECASE)
+    s = re.sub(r"\bsilver\s+ash(?:\s+hair)?\b,?\s*", "silver hair, grey hair, ", hair or "", flags=re.IGNORECASE)
     return re.sub(r",\s*,+", ",", s).strip(" ,")
 
 
@@ -341,12 +341,16 @@ def resolve_outfit_colors(args) -> dict:
 
     accent_color = (getattr(args, "accent_color", "") or "").strip()
     skirt_prompt = (getattr(args, "skirt_prompt", "") or "").strip()
-    skirt_rgb = parse_color(accent_color) or pick_skirt_color(skirt_prompt)
+    skirt_head = re.split(r"\bwith\b", skirt_prompt.lower(), maxsplit=1)[0]
+    skirt_col_txt = pick_skirt_color(skirt_head) if (getattr(args, "skirt", False) and skirt_head) else None
+    skirt_rgb = skirt_col_txt or (pick_skirt_color(skirt_prompt) if getattr(args, "skirt", False) else None) or parse_color(accent_color) or pick_skirt_color(skirt_prompt)
     eye_rgb = parse_color(getattr(args, "eye_color", ""))
     cuff_rgb = parse_color(getattr(args, "cuff_color", ""))
     glove_rgb = parse_color(getattr(args, "glove_color", ""))
     boot_rgb = parse_color(getattr(args, "boot_color", ""))
     shorts_rgb = parse_color(getattr(args, "shorts_color", ""))
+    if shorts_rgb is None and getattr(args, "skirt", False):
+        shorts_rgb = skirt_col_txt or pick_skirt_color(skirt_prompt)
 
     bottom_txt = skirt_prompt or str(ref_parts.get("bottom") or "")
     trim_rgb = _infer_secondary_color(bottom_txt, shorts_rgb or skirt_rgb)
@@ -1225,7 +1229,7 @@ def composite_output(
 
 
 ISNET_ANIME_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-anime.onnx"
-BIREFNET_LITE_URL = "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx"
+BIREFNET_TOONOUT_URL = "https://huggingface.co/sprited/birefnet-toonout-onnx/resolve/main/birefnet-toonout.onnx"
 _ORT_CACHE: dict[str, tuple[object, str]] = {}
 
 
@@ -1291,9 +1295,18 @@ def ensure_isnet_anime_model(comfy_dir: str = "", log=None, is_cancelled=None) -
     return _ensure_onnx_model("isnet-anime.onnx", ISNET_ANIME_URL, "176 MB", comfy_dir, log, is_cancelled)
 
 
-def ensure_birefnet_lite_model(comfy_dir: str = "", log=None, is_cancelled=None) -> str:
-    """Return path to BiRefNet_lite.onnx (MIT, 213 MB), downloading once on first expression extraction."""
-    return _ensure_onnx_model("BiRefNet_lite.onnx", BIREFNET_LITE_URL, "213 MB", comfy_dir, log, is_cancelled)
+def ensure_birefnet_toonout_model(comfy_dir: str = "", log=None, is_cancelled=None) -> str:
+    """Return path to birefnet-toonout.onnx (MIT, 929 MB), downloading once on first AI cutout."""
+    return _ensure_onnx_model("birefnet-toonout.onnx", BIREFNET_TOONOUT_URL, "929 MB", comfy_dir, log, is_cancelled)
+
+
+def resolve_sibling_onnx(model_path: str, filename: str) -> str | None:
+    """Resolve a companion ONNX cutout model alongside `model_path` or in standard rembg folders."""
+    if model_path:
+        sib = os.path.join(os.path.dirname(model_path), filename)
+        if os.path.isfile(sib) and os.path.getsize(sib) > 50_000_000:
+            return sib
+    return find_rembg_model("", filename)
 
 
 def release_ort_cache():
@@ -1328,13 +1341,17 @@ def _run_ort_raw(inp: np.ndarray, model_path: str, use_sigmoid: bool, cache: boo
         finally:
             del sess
             gc.collect()
-    if use_sigmoid:
+    rmin, rmax = float(out_raw.min()), float(out_raw.max())
+    # Apply sigmoid only to raw logits; already-activated [0, 1] models like birefnet-toonout stay linear
+    if use_sigmoid and (rmin < -0.05 or rmax > 1.05):
         return 1.0 / (1.0 + np.exp(-np.clip(out_raw, -30.0, 30.0)))
-    return (out_raw - out_raw.min()) / max(1e-6, float(out_raw.max() - out_raw.min()))
+    if rmin >= -0.05 and rmax <= 1.05:
+        return np.clip(out_raw, 0.0, 1.0)
+    return (out_raw - rmin) / max(1e-6, rmax - rmin)
 
 
 def _run_ort_isolated(inp: np.ndarray, model_path: str, use_sigmoid: bool) -> np.ndarray:
-    """Run heavy ONNX models (e.g. BiRefNet_lite) in a short-lived worker so Windows reclaims 100% of commit memory."""
+    """Run heavy ONNX models (e.g. BiRefNet-ToonOut) in a short-lived worker so Windows reclaims 100% of commit memory."""
     with tempfile.TemporaryDirectory() as tmpdir:
         in_p = os.path.join(tmpdir, "in.npy")
         out_p = os.path.join(tmpdir, "out.npy")
@@ -1367,6 +1384,74 @@ def predict_fg_prob(
     return cv2.resize(prob, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
+def erase_enclosed_hair_pockets(
+    rgb: np.ndarray,
+    alpha: np.ndarray,
+    fmask: np.ndarray | None = None,
+    isnet_prob: np.ndarray | None = None,
+    toon_prob: np.ndarray | None = None,
+    protected: np.ndarray | None = None,
+    check_outer_corners: bool = False,
+    min_pure_area: int = 100,
+) -> None:
+    """Erase white background pockets trapped inside dark hair locks or outer hair/arm corners."""
+    h, w = rgb.shape[:2]
+    r, g, b = rgb[:, :, 0].astype(np.int16), rgb[:, :, 1].astype(np.int16), rgb[:, :, 2].astype(np.int16)
+    mn = np.minimum(np.minimum(r, g), b)
+    mx = np.maximum(np.maximum(r, g), b)
+    lum = rgb.mean(axis=-1)
+    safe_face = (fmask == 0) if fmask is not None else True
+    if protected is not None:
+        safe_face = safe_face & (~protected)
+
+    is_pure_white = (mn >= 224) & ((mx - mn) <= 12) & ((r - b) <= 8)
+    is_cool_pocket = (mn >= 180) & (lum >= 198) & (b >= r - 2) & ((b - r) <= 50)
+    ai_low = (isnet_prob < 0.50) if isnet_prob is not None else np.zeros((h, w), dtype=bool)
+    pocket_cand = (alpha >= 0.45) & safe_face & ((ai_low & (is_pure_white | is_cool_pocket)) | (is_pure_white & (lum >= 228)))
+
+    ncc, lbl, st, _ = cv2.connectedComponentsWithStats(pocket_cand.astype(np.uint8), connectivity=8)
+    for cid in range(1, ncc):
+        area = int(st[cid, cv2.CC_STAT_AREA])
+        if area < 25:
+            continue
+        x, y, bw, bh = [int(v) for v in st[cid, :4]]
+        if check_outer_corners and y + bh >= h - 4 and int(w * 0.25) <= x <= int(w * 0.72):
+            continue
+        m = lbl == cid
+        touches_side = x <= 1 or x + bw >= w - 1
+        touches_wing_bot = (y + bh >= h - 1) and (x + bw <= int(w * 0.22) or x >= int(w * 0.78))
+        # Flat studio-white corners wedged between outer hair and bare arm cannot be interior skin glints
+        is_outer_corner = (
+            check_outer_corners
+            and (touches_side or touches_wing_bot)
+            and area < 4000
+            and float(np.median(mn[m])) >= 248.0
+            and float(np.median((mx - mn)[m])) <= 5.0
+        )
+        if not is_outer_corner:
+            # Never hole interior panels where both ToonOut and ISNet strongly predict foreground (e.g. shoulder glints, striped skirts)
+            if toon_prob is not None and isnet_prob is not None:
+                if float(toon_prob[m].mean()) >= 0.75 and float(isnet_prob[m].mean()) >= 0.75:
+                    continue
+            if isnet_prob is not None and float(isnet_prob[m].mean()) >= 0.50 and area < min_pure_area:
+                continue
+        ksize = 11 if is_outer_corner else 15
+        ring = (cv2.dilate(m.astype(np.uint8), np.ones((ksize, ksize), np.uint8)) > 0) & (~m) & (alpha >= 0.5)
+        rrgb = rgb[ring]
+        if not len(rrgb):
+            continue
+        dark_frac = float((rrgb.mean(axis=-1) < (115 if is_outer_corner else 105)).mean())
+        skin_frac = float(((rrgb[:, 0] > 180) & (rrgb[:, 0].astype(int) - rrgb[:, 2].astype(int) >= 12)).mean())
+        mean_c = rgb[m].mean(axis=0)
+        if is_outer_corner:
+            # Guard warm shoulder highlights touching x=0 (`sf ~ 0.62`, `r-b > 2`) while dropping hair/arm corner gaps
+            if dark_frac >= 0.15 and skin_frac <= 0.25 and mean_c[2] >= mean_c[0] - 0.8:
+                alpha[m] = 0.0
+            continue
+        if skin_frac <= 0.04 and dark_frac >= 0.22 and mean_c[2] >= mean_c[0] - 2:
+            alpha[m] = 0.0
+
+
 def refine_motion_ai_cutout(
     rgba: np.ndarray,
     model_path: str,
@@ -1374,11 +1459,18 @@ def refine_motion_ai_cutout(
     skirt: bool = False,
     topless: bool = False,
 ) -> np.ndarray:
-    """Run CPU ONNX isnet-anime + color double-consensus cleanup without eating protected body or hair highlights."""
+    """Run CPU ONNX BiRefNet-ToonOut + isnet-anime consensus cleanup without eating protected body or white gear."""
     h, w = rgba.shape[:2]
     bg = Image.new("RGBA", (w, h), (255, 255, 255, 255))
     bg.alpha_composite(Image.fromarray(rgba, "RGBA"))
-    fg_prob = predict_fg_prob(bg.convert("RGB"), model_path)
+    rgb_im = bg.convert("RGB")
+    is_biref = "birefnet" in os.path.basename(model_path).lower()
+    fg_prob = predict_fg_prob(rgb_im, model_path, std_norm=is_biref, use_sigmoid=is_biref)
+    isnet_prob = fg_prob
+    if is_biref:
+        isnet_path = resolve_sibling_onnx(model_path, "isnet-anime.onnx")
+        if isnet_path:
+            isnet_prob = predict_fg_prob(rgb_im, isnet_path)
 
     protected = np.zeros((h, w), dtype=bool)
     if mat is not None:
@@ -1392,6 +1484,14 @@ def refine_motion_ai_cutout(
             prot_colors += [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB]
         protected = match_colors(mat, prot_colors)
 
+    # Protect white skirt flares where ISNet strongly predicts foreground so ToonOut cannot slice billowing hems
+    if skirt and mat is not None:
+        skirt_m = match_colors(mat, [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB])
+        if np.any(skirt_m):
+            skirt_zone = cv2.dilate(skirt_m.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (95, 95))) > 0
+            skirt_zone[: int(np.where(skirt_m)[0].min()) + 4, :] = False
+            protected = protected | (skirt_zone & (isnet_prob >= 0.75))
+
     rgb = rgba[:, :, :3].astype(np.int16)
     r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
     mn = np.minimum(np.minimum(r, g), b)
@@ -1399,24 +1499,43 @@ def refine_motion_ai_cutout(
     lum = rgb.mean(axis=-1)
 
     is_bg_color = ((mn >= 210) & ((mx - mn) <= 24)) | ((mn >= 190) & (lum >= 212) & (b >= r - 2) & ((b - r) <= 48))
+    is_pure_white = (mn >= 240) & ((mx - mn) <= 8) & ((r - b) <= 6)
     cur_fg = rgba[:, :, 3] > 20
-    # Erase only where background color AND AI background prediction agree, never inside protected body regions
+    alpha = rgba[:, :, 3].astype(np.float32) / 255.0
+
+    # Erase floor shadows / loose bg fringes where background color AND primary AI agree, never inside protected body regions
     erase = cur_fg & is_bg_color & (fg_prob < 0.35) & (~protected)
+    alpha[erase] = 0.0
+
+    # Border flood-fill catches edge-connected studio white cleared by isnet even when ToonOut stays confident
+    work = ((~protected) & ((alpha < 0.08) | (is_bg_color & (fg_prob < 0.995)) | (is_pure_white & (isnet_prob < 0.55)))).astype(np.uint8)
+    ff = np.zeros((h + 2, w + 2), np.uint8)
+    seeds = [(x, 0) for x in range(0, w, 2)] + [(x, h - 1) for x in range(0, w, 2)] + [(0, y) for y in range(0, h, 2)] + [(w - 1, y) for y in range(0, h, 2)]
+    for sx, sy in seeds:
+        if work[sy, sx] == 1:
+            cv2.floodFill(work, ff, (sx, sy), 2)
+    alpha[work == 2] = 0.0
+
+    erase_enclosed_hair_pockets(
+        rgba[:, :, :3], alpha, isnet_prob=isnet_prob, toon_prob=fg_prob, protected=protected, check_outer_corners=False, min_pure_area=60,
+    )
 
     res = rgba.copy().astype(np.float32)
-    res[erase] = 0.0
+    res[:, :, 3] = np.clip(alpha * 255.0, 0.0, 255.0)
+    dropped = res[:, :, 3] == 0
     soft_zone = (
-        cur_fg
-        & (~erase)
+        (res[:, :, 3] > 20)
         & is_bg_color
         & (fg_prob < 0.65)
         & (~protected)
-        & (cv2.dilate((erase | (rgba[:, :, 3] == 0)).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        & (cv2.dilate(dropped.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
     )
     if np.any(soft_zone):
         factor = np.clip((fg_prob[soft_zone] - 0.30) / 0.35, 0.0, 1.0)
         res[soft_zone, 3] = np.clip(res[soft_zone, 3] * factor, 0.0, 255.0)
-    return np.clip(res, 0, 255).astype(np.uint8)
+    out_u8 = np.clip(res, 0, 255).astype(np.uint8)
+    out_u8[out_u8[:, :, 3] == 0] = 0
+    return out_u8
 
 
 def write_dark_preview(out_path: str, preview_path: str):

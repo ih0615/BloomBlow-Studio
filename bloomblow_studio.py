@@ -441,8 +441,8 @@ def _check_comfy_deps(comfy_dir: str = "") -> list[str]:
             if fn.lower().endswith(".safetensors"):
                 if not os.path.isfile(os.path.join(cd, "models", "loras", "bloomblow", fn)):
                     missing.append(f"lora:{fn}")
-    if not gmf.find_rembg_model(cd, "BiRefNet_lite.onnx"):
-        missing.append("rembg:BiRefNet_lite")
+    if not (gmf.find_rembg_model(cd, "birefnet-toonout.onnx") or gmf.find_rembg_model(cd, "BiRefNet_lite.onnx")):
+        missing.append("rembg:BiRefNet-ToonOut")
     if not gmf.find_rembg_model(cd, "isnet-anime.onnx"):
         missing.append("rembg:isnet-anime")
     return missing
@@ -494,7 +494,7 @@ def _run_setup_job(params: dict):
     try:
         cd = params.get("comfy_dir") or COMFY_DIR
         cutout_models = [
-            ("BiRefNet_lite.onnx", gmf.ensure_birefnet_lite_model),
+            ("birefnet-toonout.onnx", gmf.ensure_birefnet_toonout_model),
             ("isnet-anime.onnx", gmf.ensure_isnet_anime_model),
         ]
         total = 2 + len(COMFY_MODELS) + len(cutout_models)
@@ -1006,7 +1006,7 @@ def _run_ai_clean_expr(base_dir: str, params: dict):
     targets = [s for s in (expr_slots if req == ["all"] else req) if os.path.isfile(os.path.join(expr_dir, f"{s}.png"))]
     assert targets, "정리할 생성된 표정 이미지가 없습니다."
 
-    mdl = gmf.ensure_birefnet_lite_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
+    mdl = gmf.ensure_birefnet_toonout_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
     gmf.ensure_isnet_anime_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
     with _LOCK:
         _JOB["total"] = len(targets)
@@ -1061,7 +1061,8 @@ def _run_ai_clean_job(params: dict):
             frames = [fr for fr in req_frames if fr in found_map]
         assert frames, "정리할 완료된 모션 프레임 PNG가 없습니다."
 
-        mdl = gmf.ensure_isnet_anime_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
+        mdl = gmf.ensure_birefnet_toonout_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
+        gmf.ensure_isnet_anime_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
         with _LOCK:
             _JOB["total"] = len(frames)
             _JOB["progress"] = 0

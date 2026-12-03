@@ -124,7 +124,7 @@
           <li>IP-Adapter: <code>models/ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors</code></li>
           <li>CLIP Vision: <code>models/clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors</code></li>
           <li>전용 LoRA: <code>models/loras/bloomblow/</code> (실행 시 자동 동기화)</li>
-          <li>누끼 ONNX: <code>models/rembg/BiRefNet_lite.onnx</code> (표정) · <code>isnet-anime.onnx</code> (모션·표정 보완)</li>
+          <li>누끼 ONNX: <code>models/rembg/birefnet-toonout.onnx</code> + <code>isnet-anime.onnx</code> (표정·모션 누끼)</li>
         </ul>
       </div>
     </div>
@@ -219,7 +219,7 @@
     <div class="box" style="margin-bottom:10px;">
       <div class="step-hdr"><span class="step-num">STEP 4</span><b>표정 8종 추출 (상반신 시트 <code>1536×1024 RGBA</code>)</b></div>
       <ul>
-        <li><b>자동 추출 원리:</b> 공통 프롬프트에서 하의·신발·글러브 태그를 자동 제외한 상반신 프롬프트로 <b><code>01_neutral</code>(기본 표정)</b>을 먼저 뽑고, <code>BiRefNet_lite</code> + 순수 흰 여백(<code>isnet-anime</code>) 교차 누끼로 머리카락·닫힌 틈 배경을 깨끗이 제거합니다. 이후 <code>02~08</code> 표정은 <code>01_neutral</code>의 얼굴 영역만 인페인트하고 <code>01_neutral</code>의 알파 실루엣을 그대로 상속받아 모든 표정의 외곽선·배경이 100% 일치합니다.</li>
+        <li><b>자동 추출 원리:</b> 공통 프롬프트에서 하의·신발·글러브 태그를 자동 제외한 상반신 프롬프트로 <b><code>01_neutral</code>(기본 표정)</b>을 먼저 뽑고, <code>BiRefNet-ToonOut</code> + <code>isnet-anime</code> 교차 누끼로 머리카락·닫힌 틈 배경을 깨끗이 제거합니다. 이후 <code>02~08</code> 표정은 <code>01_neutral</code>의 얼굴 영역만 인페인트하고 <code>01_neutral</code>의 알파 실루엣을 그대로 상속받아 모든 표정의 외곽선·배경이 100% 일치합니다.</li>
         <li><b>개별 보정 &amp; 정리 버튼:</b>
           <ul>
             <li>특정 표정(예: <code>07_hit</code>, <code>08_joy</code>)만 어색하면 카드를 클릭해 시드를 바꿔 개별 재뽑기하세요.</li>
@@ -262,7 +262,7 @@
         <span class="badge">권장 태그 구성</span>
         <ul>
           <li><b>머리:</b> 길이 + 색 + 스타일 + 앞머리를 구체적으로 적으면 표정/모션 일관성이 올라갑니다.<br/><span class="muted">예: <code>silver hair, long ponytail, wavy hair, swept bangs</code></span></li>
-          <li><b>의상/색상:</b> 흰색 의상 비율이 아주 높고 배경과 겹치면 누끼 경계가 헷갈릴 수 있으므로, 가능하면 진한 테두리/트림 색(예: <code>white sports bra with blue trim</code>)을 섞어 주세요.</li>
+          <li><b>의상/색상:</b> 흰색 의상 비율이 아주 높고 배경과 겹치면 누끼 경계가 헷갈릴 수 있으므로, 가능하면 진한 테두리/트림 색(예: <code>white sports bra with blue trim</code>)을 섞어 주세요. 글러브 커프스·신발 끈/밑창 등 세부 색도 함께 적으면(예: <code>white boxing gloves with navy cuffs</code>, <code>white boxing boots with navy laces and navy soles</code>) 스탠딩과 파이팅 포즈 간 색 차이가 줄어듭니다.</li>
           <li><b>구도 태그 위치:</b> <code>standing</code>, <code>looking at viewer</code> 같은 자세/시선 태그는 2단계·3단계 전용 입력칸에만 두고, <code>공통 캐릭터 프롬프트</code>에는 넣지 마세요.</li>
         </ul>
       </div>

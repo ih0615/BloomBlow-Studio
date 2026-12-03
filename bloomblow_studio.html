@@ -350,7 +350,7 @@
       </div>
       <div style="font-size:11px;color:var(--muted);line-height:1.6;">
         • <b>프로그램 내장 관리:</b> <code>assets/the-seed</code>(소체 10종) · <code>loras/</code>(BloomBlow 일러/모션 LoRA)<br/>
-        • <b>ComfyUI 자동 세팅 대상:</b> <code>comfyui-ipadapter</code> 노드 + <code>animagine-xl-3.1</code> · <code>controlnet-canny-sdxl-1.0</code> · <code>CLIP-ViT-H-14</code> · <code>ip-adapter-plus_sdxl_vit-h</code> · <code>BiRefNet_lite</code> · <code>isnet-anime</code> (표정/모션 누끼)
+        • <b>ComfyUI 자동 세팅 대상:</b> <code>comfyui-ipadapter</code> 노드 + <code>animagine-xl-3.1</code> · <code>controlnet-canny-sdxl-1.0</code> · <code>CLIP-ViT-H-14</code> · <code>ip-adapter-plus_sdxl_vit-h</code> · <code>BiRefNet-ToonOut</code> · <code>isnet-anime</code> (표정/모션 누끼)
       </div>
     </div>
 
@@ -431,7 +431,7 @@
               </div>
               <div class="field">
                 <label>복싱 글러브 · 커프</label>
-                <input id="partGloves" value="red boxing gloves" oninput="onSharedPromptInput()" />
+                <input id="partGloves" value="red boxing gloves with black cuffs" placeholder="예: white boxing gloves with navy cuffs" oninput="onSharedPromptInput()" />
               </div>
             </div>
             <div class="grid2">
@@ -442,17 +442,17 @@
                     <input id="partTopless" type="checkbox" onchange="syncPartTopState(); onSharedPromptInput();" /> 상의 없음 (topless)
                   </label>
                 </div>
-                <input id="partTop" value="black sports bra with white trim" oninput="onSharedPromptInput()" />
+                <input id="partTop" value="black sports bra with white trim" placeholder="예: navy sports bra with white trim" oninput="onSharedPromptInput()" />
               </div>
               <div class="field">
                 <label>하의</label>
-                <input id="partBottom" value="black boxing shorts with white waistband" oninput="onSharedPromptInput()" />
+                <input id="partBottom" value="black boxing shorts with white waistband" placeholder="예: white pleated miniskirt with navy waistband" oninput="onSharedPromptInput()" />
               </div>
             </div>
             <div class="grid2">
               <div class="field">
-                <label>신발</label>
-                <input id="partBoots" value="white boxing boots with red laces" oninput="onSharedPromptInput()" />
+                <label>신발 (본체 · 끈 · 밑창)</label>
+                <input id="partBoots" value="white boxing boots with red laces and red soles" placeholder="예: white boxing boots with navy laces and navy soles" oninput="onSharedPromptInput()" />
               </div>
               <div class="field">
                 <label>체형 (스탠딩 · 파생 · 모션 공유)</label>

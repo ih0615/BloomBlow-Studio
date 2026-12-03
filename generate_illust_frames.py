@@ -411,51 +411,8 @@ def _calibrate_game_vibrancy(rgba: np.ndarray, target_skin_sat: float = 82.0, co
     return arr
 
 
-def _erase_enclosed_hair_pockets(
-    rgb: np.ndarray,
-    alpha: np.ndarray,
-    fmask: np.ndarray | None = None,
-    isnet_prob: np.ndarray | None = None,
-    min_pure_area: int = 100,
-) -> None:
-    """Erase white background pockets trapped inside dark hair locks (even when segmentation models predict foreground)."""
-    h, w = rgb.shape[:2]
-    r, g, b = rgb[:, :, 0].astype(np.int16), rgb[:, :, 1].astype(np.int16), rgb[:, :, 2].astype(np.int16)
-    mn = np.minimum(np.minimum(r, g), b)
-    mx = np.maximum(np.maximum(r, g), b)
-    lum = rgb.mean(axis=-1)
-    safe_face = (fmask == 0) if fmask is not None else True
-
-    is_pure_white = (mn >= 224) & ((mx - mn) <= 12) & ((r - b) <= 8)
-    is_cool_pocket = (mn >= 180) & (lum >= 198) & (b >= r - 2) & ((b - r) <= 50)
-    ai_low = (isnet_prob < 0.50) if isnet_prob is not None else np.zeros((h, w), dtype=bool)
-    pocket_cand = (alpha >= 0.45) & safe_face & ((ai_low & (is_pure_white | is_cool_pocket)) | (is_pure_white & (lum >= 228)))
-
-    ncc, lbl, st, _ = cv2.connectedComponentsWithStats(pocket_cand.astype(np.uint8), connectivity=8)
-    for cid in range(1, ncc):
-        area = int(st[cid, cv2.CC_STAT_AREA])
-        if area < 25:
-            continue
-        x, y, bw, bh = st[cid, :4]
-        if y + bh >= h - 4 and int(w * 0.25) <= x <= int(w * 0.72):
-            continue
-        m = lbl == cid
-        # Pure high-prob pockets (where ISNet also said fg) require larger area so small specular glints stay safe
-        if isnet_prob is not None and float(isnet_prob[m].mean()) >= 0.50 and area < min_pure_area:
-            continue
-        ring = (cv2.dilate(m.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0) & (~m) & (alpha >= 0.5)
-        rrgb = rgb[ring]
-        if not len(rrgb):
-            continue
-        dark_frac = float((rrgb.mean(axis=-1) < 105).mean())
-        skin_frac = float(((rrgb[:, 0] > 180) & (rrgb[:, 0].astype(int) - rrgb[:, 2].astype(int) >= 12)).mean())
-        mean_c = rgb[m].mean(axis=0)
-        if skin_frac <= 0.04 and dark_frac >= 0.22 and mean_c[2] >= mean_c[0] - 2:
-            alpha[m] = 0.0
-
-
 def _resolve_rembg_models(comfy_dir: str = "") -> tuple[str | None, str | None]:
-    """Locate BiRefNet_lite.onnx and isnet-anime.onnx using comfy_dir or local studio_config.json."""
+    """Locate birefnet-toonout.onnx (falling back to BiRefNet_lite) and isnet-anime.onnx."""
     cd = comfy_dir
     if not cd:
         cfg_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_config.json")
@@ -465,7 +422,7 @@ def _resolve_rembg_models(comfy_dir: str = "") -> tuple[str | None, str | None]:
                     cd = (json.load(cf).get("comfy_dir") or "").strip()
             except Exception:
                 cd = ""
-    biref = gmf.find_rembg_model(cd, "BiRefNet_lite.onnx")
+    biref = gmf.find_rembg_model(cd, "birefnet-toonout.onnx") or gmf.find_rembg_model(cd, "BiRefNet_lite.onnx")
     isnet = gmf.find_rembg_model(cd, "isnet-anime.onnx")
     return biref, isnet
 
@@ -676,7 +633,7 @@ def cutout_expr_clean(
     model_path: str | None = None,
     anchor_alpha: np.ndarray | None = None,
 ) -> Image.Image:
-    """Clean bust portrait via BiRefNet_lite + studio-white safety floor, or inherit 01_neutral's alpha silhouette."""
+    """Clean bust portrait via BiRefNet-ToonOut + isnet-anime consensus, or inherit 01_neutral's alpha silhouette."""
     if not model_path and anchor_alpha is None:
         return cutout_solid_bg(im, cut_bottom=False)
 
@@ -724,9 +681,7 @@ def cutout_expr_clean(
         alpha[edge_air & (is_neutral_white | is_cream_bg) & (fmask == 0)] = 0.0
     else:
         is_biref = "birefnet" in os.path.basename(model_path).lower()
-        isnet_path = os.path.join(os.path.dirname(model_path), "isnet-anime.onnx")
-        if not os.path.isfile(isnet_path):
-            isnet_path = gmf.find_rembg_model("", "isnet-anime.onnx")
+        isnet_path = gmf.resolve_sibling_onnx(model_path, "isnet-anime.onnx")
 
         prob_full = None
         try:
@@ -752,8 +707,8 @@ def cutout_expr_clean(
                 np.minimum(alpha, np.clip((isnet_prob - 0.06) / 0.16, 0.0, 1.0)),
                 alpha,
             )
-            # Protect confident ISNet interior foreground so bright specular skin highlights mis-dropped by BiRefNet_lite stay opaque
-            isnet_keep = (isnet_prob >= 0.75) & (~is_neutral_white | (isnet_prob >= 0.90))
+            # Protect confident ISNet specular glints dropped by BiRefNet, but never override confident ToonOut neutral-white background
+            isnet_keep = (isnet_prob >= 0.75) & (~is_neutral_white | ((isnet_prob >= 0.90) & (prob_full >= 0.20)))
             alpha = np.where(isnet_keep, np.maximum(alpha, np.clip((isnet_prob - 0.65) / 0.25, 0.0, 1.0)), alpha)
         if prior_alpha is not None:
             alpha = np.minimum(alpha, prior_alpha.astype(np.float32) / 255.0)
@@ -767,9 +722,25 @@ def cutout_expr_clean(
         for sx, sy in seeds:
             if work[sy, sx] == 1:
                 cv2.floodFill(work, ff, (sx, sy), 2)
-        work_neutral = ((is_neutral_white & ((mx - mn) <= 12) & ((r - b) <= 6) & (fmask == 0) & (~fg_guard) & (prob_full < 0.90)) | (work == 2)).astype(np.uint8)
+        work_neutral = (
+            (
+                is_neutral_white
+                & ((mx - mn) <= 12)
+                & ((r - b) <= 6)
+                & (fmask == 0)
+                & (~fg_guard)
+                & ((prob_full < 0.995) | ((mn >= 240) & (isnet_prob < 0.55)))
+            )
+            | (work == 2)
+        ).astype(np.uint8)
         ff_n = np.zeros((h + 2, w + 2), np.uint8)
-        for sx, sy in [(0, y) for y in range(side_lim, h, 2)] + [(w - 1, y) for y in range(side_lim, h, 2)]:
+        wing_seeds = (
+            [(0, y) for y in range(side_lim, h, 2)]
+            + [(w - 1, y) for y in range(side_lim, h, 2)]
+            + [(x, h - 1) for x in range(0, int(w * 0.22), 2)]
+            + [(x, h - 1) for x in range(int(w * 0.78), w, 2)]
+        )
+        for sx, sy in wing_seeds:
             if work_neutral[sy, sx] == 1:
                 cv2.floodFill(work_neutral, ff_n, (sx, sy), 2)
         alpha[(work == 2) | (work_neutral == 2)] = 0.0
@@ -783,8 +754,10 @@ def cutout_expr_clean(
                 if not np.all((is_neutral_white[hm] | is_cool_bg[hm]) & (prob_full[hm] < 0.45) & (isnet_prob[hm] < 0.45)):
                     alpha[hm] = 1.0
 
-        # Remove enclosed neutral/cool pockets trapped inside dark hair locks (even when ISNet stays confident)
-        _erase_enclosed_hair_pockets(rgb, alpha, fmask=fmask, isnet_prob=isnet_prob, min_pure_area=120)
+        # Remove enclosed neutral/cool pockets trapped inside dark hair locks or outer hair/arm corners
+        gmf.erase_enclosed_hair_pockets(
+            rgb, alpha, fmask=fmask, isnet_prob=isnet_prob, toon_prob=prob_full, check_outer_corners=True, min_pure_area=120,
+        )
 
     # Keep detected face skin/features opaque without ever painting exterior studio-white/cream background back to alpha=1
     if anchor_alpha is None:
@@ -802,7 +775,7 @@ def ai_clean_expr_file(
     backup_path: str = "",
     anchor_alpha: np.ndarray | None = None,
 ):
-    """Backup pre-AI expression PNG once and apply BiRefNet_lite (or inherited 01_neutral alpha) cutout."""
+    """Backup pre-AI expression PNG once and apply BiRefNet-ToonOut (or inherited 01_neutral alpha) cutout."""
     if backup_path and not os.path.exists(backup_path):
         os.makedirs(os.path.dirname(backup_path), exist_ok=True)
         shutil.copy2(out_path, backup_path)
@@ -1129,7 +1102,7 @@ def run_derived(
     if any(s[2] == "expr" for s in targets):
         _prep_neutral_anchor()
 
-    expr_model = gmf.ensure_birefnet_lite_model(comfy_dir, log=log, is_cancelled=is_cancelled) if any(s[2] == "expr" for s in targets) else None
+    expr_model = gmf.ensure_birefnet_toonout_model(comfy_dir, log=log, is_cancelled=is_cancelled) if any(s[2] == "expr" for s in targets) else None
     if expr_model:
         gmf.ensure_isnet_anime_model(comfy_dir, log=log, is_cancelled=is_cancelled)
     neutral_alpha = load_expr_alpha(neutral_path)
