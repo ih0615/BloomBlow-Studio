@@ -172,7 +172,7 @@ def _emph_color_part(text: str, main_w: float, trim_w: float) -> str:
 def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: bool = False, garments_first: bool = False) -> str:
     """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
-    hair = parts.get("hair", "")
+    hair = gmf.normalize_hair_prompt(parts.get("hair", ""))
     if emphasize_parts and hair:
         tie_col = gmf._extract_tie_color(hair)
         if tie_col:
@@ -1255,12 +1255,12 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            # Single clean style transfer prevents double-IPAdapter orange skin saturation spike
-            use_ip = min(ip_weight, 0.36)
-            use_end = 0.55
-            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
+            # strong style transfer keeps standing hair/outfit/face blocks (0..2,4..10) free of Block 3 pose lock
+            use_ip = min(ip_weight, 0.45)
+            use_end = 0.65
+            use_wt, use_face_ref, use_face_ip = "strong style transfer", "", 0.0
             canny_fn = _prep_fighting_pose_canny("skirt" in cust_low, no_bra=no_bra, body_type=body_type)
-            use_canny_str, use_canny_end = 0.33, 0.40
+            use_canny_str, use_canny_end = 0.43, 0.54
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"

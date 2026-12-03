@@ -95,6 +95,12 @@ def detect_topless(text: str) -> bool:
     return any(k in low for k in NO_BRA_KEYS)
 
 
+def normalize_hair_prompt(hair: str) -> str:
+    """Expand non-Danbooru hair modifiers (e.g. 'silver ash') into standard tags for both illust and motion."""
+    s = re.sub(r"\bsilver\s+ash\b,?\s*", "silver hair, grey hair, ", hair or "", flags=re.IGNORECASE)
+    return re.sub(r",\s*,+", ",", s).strip(" ,")
+
+
 def parse_args():
     p = argparse.ArgumentParser(description="Automated BloomBlow motion sprite pipeline via ComfyUI API.")
     p.add_argument("--style", default="short", help="Base the-seed hairstyle folder (e.g. short, bob, long)")
@@ -881,8 +887,8 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         neg += ", blue hair"
     if any(k in hp_low for k in ("black", "dark", "brunette")) and not any(k in hp_low for k in ("silver", "grey", "gray", "white", "ash")):
         neg += ", silver hair, grey hair, gray hair, white hair"
-    # Replace non-Danbooru 'silver ash' modifier with standard silver/grey tag so ash-brown bias doesn't warm silver hair
-    hair_pos = re.sub(r"\bsilver\s+ash\b", "silver hair, grey hair", hair_pos, flags=re.IGNORECASE)
+    # Replace non-Danbooru 'silver ash' modifier with standard silver/grey tag across illust and motion
+    hair_pos = normalize_hair_prompt(hair_pos)
     tied_keys = ("ponytail", "twin", "tied", "bun", "side up", "side-up", "half up", "half-up", "pigtail", "updo", "drill")
     if not any(k in hp_low for k in tied_keys):
         hair_pos += ", hair down, loose hair"
