@@ -1785,7 +1785,7 @@ function buildDerivedPromptText(slot, tagOverride='') {
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     return {
       pos: `${pre}, ${pParts.join(', ')}, ${custom}${bareExtra}, ${suf}`,
-      neg: `${neg}, looking at viewer, eye contact, cropped, out of frame, big head, short torso, chibi${presetId === 'high_guard' ? ', arm lowered, arm down' : ''}${pNeg ? ', ' + pNeg : ''}${bareNeg}`,
+      neg: `${neg}, looking at viewer, eye contact, cropped, out of frame${pNeg ? ', ' + pNeg : ''}${bareNeg}`,
     };
   }
   const upperCustom = joinCustomParts(parts, false);

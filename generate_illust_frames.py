@@ -189,8 +189,8 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
     if include_lower:
         bot_str, glv_str, bts_str = parts.get("bottom", ""), parts.get("gloves", ""), parts.get("boots", "")
         if emphasize_parts:
-            bot_str = _emph_color_part(bot_str, 1.32, 1.10)
-            glv_str = _emph_color_part(glv_str, 1.35, 1.20)
+            bot_str = _emph_color_part(bot_str, 1.35, 1.10)
+            glv_str = _emph_color_part(glv_str, 1.25, 1.15)
             bts_str = _emph_color_part(bts_str, 1.25, 1.15)
     seq = [body_tag, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
         hair, parts.get("eyes", ""), body_tag, top_str, bot_str, glv_str, bts_str
@@ -545,9 +545,21 @@ def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True, neutral_floor: int
     return Image.fromarray(rgba, mode="RGBA")
 
 
-def _whiten_studio_bg(im: Image.Image) -> Image.Image:
-    """Flatten border-connected neutral studio gray/white backdrops onto pure #FFFFFF without touching character pixels."""
-    cut = cutout_solid_bg(im, cut_bottom=True, neutral_floor=155)
+def _whiten_studio_bg(im: Image.Image, comfy_dir: str = "") -> Image.Image:
+    """Flatten border studio backdrops onto pure #FFFFFF, falling back to ONNX segmentation when mottled grey."""
+    rgb_im = im.convert("RGB")
+    arr = np.asarray(rgb_im)
+    border = np.concatenate([arr[:12].reshape(-1, 3), arr[-12:].reshape(-1, 3), arr[:, :12].reshape(-1, 3), arr[:, -12:].reshape(-1, 3)], axis=0)
+    if float(np.percentile(border.min(axis=1), 25)) < 225.0:
+        biref, isnet = _resolve_rembg_models(comfy_dir)
+        mdl = isnet or biref
+        if mdl:
+            is_biref = bool(biref and mdl == biref)
+            prob = gmf.predict_fg_prob(rgb_im, mdl, std_norm=is_biref, use_sigmoid=is_biref)
+            fg = np.clip((prob - 0.12) / 0.72, 0.0, 1.0)[:, :, None]
+            out_arr = np.clip(arr.astype(np.float32) * fg + 255.0 * (1.0 - fg), 0.0, 255.0).astype(np.uint8)
+            return Image.fromarray(out_arr, mode="RGB")
+    cut = cutout_solid_bg(rgb_im, cut_bottom=True, neutral_floor=210)
     out = Image.new("RGB", cut.size, (255, 255, 255))
     out.paste(cut, mask=cut.getchannel("A"))
     return out
@@ -902,26 +914,6 @@ def _clean_bg_suffix(suffix: str) -> str:
     return (suffix or "").strip()
 
 
-def _bottom_color_guard(parts_obj: dict) -> str:
-    """Block upper/gloves/boots colors from bleeding onto shorts/trunks or skirts with minimal negative tokens."""
-    bot_txt = (parts_obj.get("bottom") or "").strip().lower()
-    if not bot_txt:
-        return ""
-    main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
-    bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
-    if not bot_col:
-        return ""
-    skip = {"navy", "blue"} if bot_col in ("navy", "blue") else {bot_col}
-    other_cols = list(dict.fromkeys(
-        c for k in ("top", "gloves", "boots")
-        for c in [gmf.first_color_name((parts_obj.get(k) or "").lower(), gmf.CLOTH_COLOR_ALIASES)]
-        if c and c not in skip
-    ))
-    if "skirt" in bot_txt:
-        return ", ".join(["shorts, boxing trunks", *(f"{c} skirt" for c in other_cols)])
-    return ", ".join(f"{c} shorts, {c} trunks" for c in other_cols)
-
-
 def run_standing(
     project_dir: str,
     params: dict,
@@ -957,8 +949,6 @@ def run_standing(
     neg = ", ".join(filter(None, [
         params.get("negative", "").strip(),
         "punching, throwing punch, extended arm, lunging, crouching, hunched",
-        "choker" if "choker" not in cust_low else "",
-        _bottom_color_guard(parts_obj),
     ]))
     if no_bra:
         neg = ", ".join(filter(None, [
@@ -982,7 +972,7 @@ def run_standing(
             log("일러스트 생성이 사용자에 의해 중지됨")
         return None
     with Image.open(src) as im_s:
-        _whiten_studio_bg(im_s).save(dst, "PNG")
+        _whiten_studio_bg(im_s, comfy_dir).save(dst, "PNG")
     with open(dst + ".json", "w", encoding="utf-8") as mf:
         json.dump(
             {"custom_prompt": custom_str, "custom_parts": parts_obj, "body_type": body_type, "seed": seed},
@@ -1074,7 +1064,7 @@ def run_derived(
     expr_face_ref_fn = "bbstudio_derived_bust_ref.png"
     fight_ref_fn = ref_fn
     with Image.open(ref_image) as im_r:
-        white_r = _whiten_studio_bg(im_r)
+        white_r = _whiten_studio_bg(im_r, comfy_dir)
         white_r.save(os.path.join(gmf.COMFY_INPUT, ref_fn))
         cut_r = cutout_solid_bg(white_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
         ref_skin_lab = _measure_skin_lab(cut_r)
@@ -1255,10 +1245,7 @@ def run_derived(
             preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
                 neg,
-                "looking at viewer, eye contact, cropped, out of frame, big head, short torso, chibi",
-                "arm lowered, arm down" if preset_id == "high_guard" else "",
-                "choker" if "choker" not in cust_low else "",
-                _bottom_color_guard(parts_obj),
+                "looking at viewer, eye contact, cropped, out of frame",
                 preset_neg,
             ]))
             if no_bra:
@@ -1362,7 +1349,7 @@ def run_derived(
         else:
             # Flatten border-connected neutral studio backdrop onto pure #FFFFFF while keeping cel art untouched
             with Image.open(src) as im_f:
-                _whiten_studio_bg(im_f).save(dst, "PNG")
+                _whiten_studio_bg(im_f, comfy_dir).save(dst, "PNG")
         bak_expr = os.path.join(expr_dir, "_before_ai", f"{sid}.png")
         if os.path.isfile(bak_expr):
             os.remove(bak_expr)

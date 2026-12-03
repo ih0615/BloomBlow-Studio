@@ -881,10 +881,8 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         neg += ", blue hair"
     if any(k in hp_low for k in ("black", "dark", "brunette")) and not any(k in hp_low for k in ("silver", "grey", "gray", "white", "ash")):
         neg += ", silver hair, grey hair, gray hair, white hair"
-    elif any(k in hp_low for k in ("silver", "grey", "gray", "ash")) and not any(k in hp_low for k in ("brown", "red", "blonde", "pink", "blue")):
-        neg += ", brown hair, brunette, auburn hair, chestnut hair, red hair"
-        hair_pos = re.sub(r"\bsilver(?:\s+ash)?\b", "silver hair, grey hair, ash grey", hair_pos, flags=re.IGNORECASE)
-        hair_pos = re.sub(r"\b(?:silver hair,\s*grey hair,\s*ash grey)\s+(?=long|short|straight|wavy|hair)", r"(silver hair, grey hair, ash grey hair:1.25), ", hair_pos, flags=re.IGNORECASE)
+    # Replace non-Danbooru 'silver ash' modifier with standard silver/grey tag so ash-brown bias doesn't warm silver hair
+    hair_pos = re.sub(r"\bsilver\s+ash\b", "silver hair, grey hair", hair_pos, flags=re.IGNORECASE)
     tied_keys = ("ponytail", "twin", "tied", "bun", "side up", "side-up", "half up", "half-up", "pigtail", "updo", "drill")
     if not any(k in hp_low for k in tied_keys):
         hair_pos += ", hair down, loose hair"
@@ -924,9 +922,9 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
             ref_is_topless = False
 
     free_hair = ("twintail" in hp_low or "twin tail" in hp_low or any(k in hp_low for k in ("drill", "blunt", "hime", "side up", "side-up", "half up", "half-up", "pigtail")))
-    base_d = 0.88 if topless else (0.92 if free_hair else 0.80)
-    denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.86 if topless else (0.85 if free_hair else 0.75))
-    lora_str = min(args.lora_strength, 0.55) if topless else args.lora_strength
+    base_d = 1.0 if topless else (0.92 if free_hair else 0.80)
+    denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.96 if topless else (0.85 if free_hair else 0.75))
+    lora_str = min(args.lora_strength, 0.48) if topless else args.lora_strength
     pos = (
         f"bloomblow_motion, 1girl, female boxer, boxing gloves, facing right, side view, {motion_tag}, "
         f"{hair_pos}, {outfit_txt}, vibrant colors, crisp dark outline, simple background, white background"
@@ -968,10 +966,9 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     primary_ip = ref_fn or anchor_fn
     secondary_ip = anchor_fn if (ref_fn and anchor_fn and anchor_fn != ref_fn) else ""
     if primary_ip:
-        if topless and not ref_is_topless:
-            ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.35), 0.62
-        elif topless:
-            ip_wt_type, ip_w, ip_end_at = "linear", min(args.ip_weight, 0.45), 0.80
+        if topless:
+            # Always use style transfer on topless so raised gloves/arms in fighting ref never project a white band across chest
+            ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.36 if ref_is_topless else 0.35), 0.62
         else:
             ip_wt_type, ip_w, ip_end_at = "linear", args.ip_weight, 0.85
         ip_combine = getattr(args, "ip_combine", "concat")
