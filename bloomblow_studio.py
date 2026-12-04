@@ -902,6 +902,7 @@ def _run_motion_job(params: dict):
             boot_color=params.get("boot_color", ""),
             shorts_color=params.get("shorts_color", ""),
             accent_color=params.get("accent_color", ""),
+            extra=params.get("extra", ""),
             ref_image=params.get("ref_image", "").strip(),
             ip_weight=float(params.get("ip_weight", 0.45)),
             lora=params.get("lora", r"bloomblow\bloomblow_motion_animagine31_v1.safetensors"),
@@ -959,6 +960,7 @@ def _run_motion_job(params: dict):
                 shorts_rgb=colors["shorts_rgb"],
                 trim_rgb=colors["trim_rgb"],
                 sole_rgb=colors["sole_rgb"],
+                extra_prompt=getattr(args, "extra", ""),
             )
             try:
                 gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)

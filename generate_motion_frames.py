@@ -117,6 +117,7 @@ def parse_args():
     p.add_argument("--boot-color", default="", help="Optional boxing boot main color name or #RRGGBB hex")
     p.add_argument("--shorts-color", default="", help="Optional boxing shorts main color name or #RRGGBB hex (defaults to --accent-color)")
     p.add_argument("--accent-color", default="", help="Optional outfit accent color name for prompt text")
+    p.add_argument("--extra", default="", help="Optional extra props/accessories (e.g. black choker, bandage on cheek)")
     p.add_argument("--ref-image", default="", help="Optional reference character illustration for IP-Adapter color/style lock")
     p.add_argument("--ip-weight", type=float, default=0.45, help="IP-Adapter weight when --ref-image is set")
     p.add_argument("--lora", default=r"bloomblow\bloomblow_motion_animagine31_v1.safetensors")
@@ -338,12 +339,15 @@ def resolve_outfit_colors(args) -> dict:
     if getattr(args, "skirt", False) and not (getattr(args, "skirt_prompt", "") or "").strip():
         if ref_parts.get("bottom"):
             args.skirt_prompt = str(ref_parts["bottom"]).strip()
+    if not (getattr(args, "extra", "") or "").strip() and ref_parts.get("extra"):
+        args.extra = str(ref_parts["extra"]).strip()
 
     accent_color = (getattr(args, "accent_color", "") or "").strip()
     skirt_prompt = (getattr(args, "skirt_prompt", "") or "").strip()
     skirt_head = re.split(r"\bwith\b", skirt_prompt.lower(), maxsplit=1)[0]
     skirt_col_txt = pick_skirt_color(skirt_head) if (getattr(args, "skirt", False) and skirt_head) else None
-    skirt_rgb = skirt_col_txt or (pick_skirt_color(skirt_prompt) if getattr(args, "skirt", False) else None) or parse_color(accent_color) or pick_skirt_color(skirt_prompt)
+    # Keep skirt_rgb as bra/accent palette (`recolor_outfit` param 3 colors BRA_MAIN_RGB), while shorts_rgb carries skirt color
+    skirt_rgb = parse_color(accent_color) or skirt_col_txt or pick_skirt_color(skirt_prompt)
     eye_rgb = parse_color(getattr(args, "eye_color", ""))
     cuff_rgb = parse_color(getattr(args, "cuff_color", ""))
     glove_rgb = parse_color(getattr(args, "glove_color", ""))
@@ -379,6 +383,18 @@ def match_colors(mat: np.ndarray, colors: list[np.ndarray]) -> np.ndarray:
     for c in colors:
         mask |= np.all(mat == c, axis=-1)
     return mask
+
+
+def _filter_min_area(mask: np.ndarray, min_area: int) -> np.ndarray:
+    """Drop tiny stray anti-aliased material mask specks smaller than `min_area` pixels."""
+    if min_area <= 1 or not np.any(mask):
+        return mask
+    n, lbl, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    out = np.zeros_like(mask)
+    for cid in range(1, n):
+        if int(st[cid, cv2.CC_STAT_AREA]) >= min_area:
+            out |= (lbl == cid)
+    return out
 
 
 def build_face_hair_masks(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
@@ -558,6 +574,38 @@ def _compute_waistband_mask(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return (st & (proj >= cut - 2.0)), (proj >= cut - 5.0)
 
 
+def _seed_style_matches_hair(style: str, hair_prompt: str) -> bool:
+    """Return True when the chosen seed style already animates the target hair silhouette."""
+    st = (style or "").strip().lower()
+    hp = (hair_prompt or "").strip().lower()
+    if any(k in hp for k in ("blunt", "hime", "drill", "two-side up", "two side up", "half twin", "half-twin", "half up", "half-up")):
+        return False
+    is_twin_word = any(k in hp for k in ("twintail", "twin tail", "pigtail", "twin braid", "double braid", "twin bun", "double bun", "two bun"))
+    if st == "high_pony":
+        return "pony" in hp and not any(k in hp for k in ("low pony", "side pony", "twin"))
+    if st == "low_pony":
+        return "low pony" in hp
+    if st == "side_pony":
+        return "side pony" in hp
+    if st == "short_twin":
+        return any(k in hp for k in ("twintail", "twin tail", "pigtail")) and not any(k in hp for k in ("long", "waist-length", "braid"))
+    if st == "braid":
+        return "braid" in hp and "pony" not in hp and not is_twin_word
+    if st == "bun":
+        return any(k in hp for k in ("bun", "odango")) and "pony" not in hp and not is_twin_word
+    if any(k in hp for k in ("pony", "braid", "bun", "odango")) or is_twin_word:
+        return False
+    if st == "bob":
+        return "bob" in hp and "long" not in hp
+    if st == "short":
+        return ("short" in hp or "bob" in hp or not hp) and "long" not in hp
+    if st == "long":
+        return "long" in hp
+    if st == "medium":
+        return not any(k in hp for k in ("long hair", "very long", "waist-length", "short hair"))
+    return False
+
+
 def prepare_inputs(
     style: str,
     frame: str,
@@ -575,6 +623,7 @@ def prepare_inputs(
     shorts_rgb: tuple[int, int, int] | None = None,
     trim_rgb: tuple[int, int, int] | None = None,
     sole_rgb: tuple[int, int, int] | None = None,
+    extra_prompt: str = "",
 ) -> tuple[str, str, str, dict]:
     stem = f"seed-{style}-{frame}"
     sprite_path = os.path.join(SEED_ROOT, style, f"{stem}.png")
@@ -613,39 +662,45 @@ def prepare_inputs(
     rgb_work = np.asarray(white.convert("RGB"))
 
     hair_raw, hair_clean, eye_protect, has_open_eye = build_face_hair_masks(mat_work)
-    shorts_raw = match_colors(mat_work, [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB])
+    shorts_raw = _filter_min_area(match_colors(mat_work, [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB]), 50)
     bra_raw = match_colors(mat_work, [BRA_MAIN_RGB, BRA_TRIM_RGB])
-    boots_raw = match_colors(mat_work, [BOOT_MAIN_RGB, BOOT_SOLE_RGB])
+    boots_raw = _filter_min_area(match_colors(mat_work, [BOOT_MAIN_RGB, BOOT_SOLE_RGB]), 200)
     skin_raw = match_colors(mat_work, [SKIN_RGB])
     opaque = rgba_work[:, :, 3] > 128
     # Use alpha silhouette (not material != 0) so black closed eyes/mouths/outlines stay solid inside body_solid
     body_solid = cv2.morphologyEx((opaque & ~hair_raw).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)) > 0
 
-    # Asymmetric hair growth: cv2.dilate shifts toward opposite side of kernel center (top half -> down, right half -> left)
-    k_round = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (109, 109))
-    hair_exp = cv2.dilate(hair_clean.astype(np.uint8), k_round, iterations=1) > 0
-    k_left = np.zeros((95, 121), np.uint8)
-    k_left[35:, 50:] = 1  # stretches up and leftward behind head
-    hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_left, iterations=1) > 0
     hp_low = hair_prompt.lower()
-    if any(k in hp_low for k in ("long", "twin", "drill", "tail", "side up", "side-up", "pigtail")):
-        # Allow long hair / twintails / two-side-up tails to grow downward & backward behind torso
-        k_tail = np.zeros((281, 241), np.uint8)
-        k_tail[:145, 95:] = 1
-        hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_tail, iterations=1) > 0
     has_seed_ties = np.any(match_colors(mat_work, [HAIR_TIE_RGB]))
     is_twin_tails = ("twintail" in hp_low or "twin tail" in hp_low or ("twin" in hp_low and "braid" not in hp_low))
     is_twin_up = is_twin_tails or any(k in hp_low for k in ("two-side up", "two side up", "half twin", "half-twin", "half up", "half-up", "pigtail"))
     is_tied_up = is_twin_up or any(k in hp_low for k in ("pony", "bun", "updo"))
-    if is_tied_up:
-        k_up = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (75, 75))
-        hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_up, iterations=1) > 0
+    seed_hair_match = _seed_style_matches_hair(style, hair_prompt)
+
+    if seed_hair_match:
+        # Preserve frame-by-frame animated seed silhouette using a tight halo instead of wide empty-space hair expansion
+        hair_exp = cv2.dilate(hair_clean.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)), iterations=1) > 0
+    else:
+        # Asymmetric hair growth: cv2.dilate shifts toward opposite side of kernel center (top half -> down, right half -> left)
+        k_round = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (109, 109))
+        hair_exp = cv2.dilate(hair_clean.astype(np.uint8), k_round, iterations=1) > 0
+        k_left = np.zeros((95, 121), np.uint8)
+        k_left[35:, 50:] = 1  # stretches up and leftward behind head
+        hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_left, iterations=1) > 0
+        if any(k in hp_low for k in ("long", "twin", "drill", "tail", "side up", "side-up", "pigtail")):
+            # Allow long hair / twintails / two-side-up tails to grow downward & backward behind torso
+            k_tail = np.zeros((281, 241), np.uint8)
+            k_tail[:145, 95:] = 1
+            hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_tail, iterations=1) > 0
+        if is_tied_up:
+            k_up = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (75, 75))
+            hair_exp |= cv2.dilate(hair_clean.astype(np.uint8), k_up, iterations=1) > 0
 
     head_info = _compute_head_hair_frame(mat_work, hair_raw, skin_raw)
     crown_lock = np.zeros_like(hair_raw)
     twin_tuft_mask = np.zeros_like(hair_raw)
     twin_tie_mask = np.zeros_like(hair_raw)
-    if head_info is not None:
+    if (not seed_hair_match) and (head_info is not None):
         sc, u_up, u_side = head_info["sc"], head_info["u_up"], head_info["u_side"]
         crown_d, max_seed_up = head_info["crown_d"], head_info["max_seed_up"]
         ys_g, xs_g = np.mgrid[0:size, 0:size].astype(np.float32)
@@ -686,9 +741,9 @@ def prepare_inputs(
                     twin_tie_mask = (
                         _ellipse_mask((size, size), r1, u_side, u_up, 8.0, 6.0)
                         | _ellipse_mask((size, size), r2, u_side, u_up, 7.0, 5.0)
-                    ) & (~skin_raw) & (~body_solid)
+                    ) & (~skin_raw) & (~body_solid) & (~hair_raw)
 
-    gloves_raw = match_colors(mat_work, [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB])
+    gloves_raw = _filter_min_area(match_colors(mat_work, [GLOVE_MAIN_RGB, GLOVE_CUFF_RGB]), 80)
     glove_shield = cv2.dilate(gloves_raw.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)), iterations=1) > 0
 
     hair_region = hair_clean | (hair_exp & (~body_solid) & (~glove_shield))
@@ -730,7 +785,10 @@ def prepare_inputs(
         if keep_bangs
         else np.zeros_like(hair_raw)
     )
-    canny_erase = (cv2.dilate(hair_clean.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0) & (~eye_protect) & (~face_bangs) & (~crown_lock)
+    if seed_hair_match:
+        canny_erase = np.zeros_like(hair_raw)
+    else:
+        canny_erase = (cv2.dilate(hair_clean.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0) & (~eye_protect) & (~face_bangs) & (~crown_lock)
 
     eye_box_protect = cv2.dilate(match_colors(mat_work, [EYE_RGB]).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
     bare_body_mask = np.zeros_like(hair_raw)
@@ -760,30 +818,39 @@ def prepare_inputs(
         shorts_exp |= cv2.dilate(shorts_raw.astype(np.uint8), k_down, iterations=1) > 0
 
         waistband_keep, wb_plane = _compute_waistband_mask(mat_work)
-        upper_protect = match_colors(mat_work, [BRA_MAIN_RGB, BRA_TRIM_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB]) | gloves_raw | (skin_raw & wb_plane)
+        # Exclude stray crotch/drawstring pixels inside shorts_raw from punching holes inside skirt_mask
+        skirt_skin_guard = _filter_min_area(skin_raw & wb_plane & (cv2.dilate(shorts_raw.astype(np.uint8), np.ones((5, 5), np.uint8)) == 0), 80)
+        upper_protect = bra_raw | boots_raw | gloves_raw | skirt_skin_guard
         upper_protect = cv2.dilate(upper_protect.astype(np.uint8), np.ones((7, 7), np.uint8), iterations=1) > 0
         skirt_mask = (shorts_raw | shorts_exp) & (~upper_protect)
         inpaint_mask |= skirt_mask
-        lower_main = match_colors(mat_work, [SHORTS_MAIN_RGB]) & (~waistband_keep)
-        lower_trim = match_colors(mat_work, [SHORTS_TRIM_RGB]) & (~waistband_keep)
-        lower_shorts = shorts_raw & (~waistband_keep)
+        lower_shorts = shorts_raw & (~waistband_keep) & (~upper_protect)
         fill_col = shorts_rgb if shorts_rgb is not None else skirt_rgb
-        base_for_inpaint = recolor_part(base_for_inpaint, lower_trim, fill_col)
-        base_for_inpaint = recolor_part(base_for_inpaint, lower_main, fill_col)
-        shorts_bridge = cv2.morphologyEx(shorts_raw.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((25, 65), np.uint8)) > 0
-        skirt_fill = shorts_bridge & (~opaque) & (~upper_protect)
-        base_for_inpaint[skirt_fill] = fill_col
-        if trim_rgb is not None:
-            eroded_fill = cv2.erode(skirt_fill.astype(np.uint8), np.ones((7, 1), np.uint8)) > 0
-            hem_edge = skirt_fill & (~eroded_fill)
-            sy_all = np.where(shorts_raw)[0]
-            if len(sy_all):
-                mid_y = int(sy_all.min()) + int((int(sy_all.max()) - int(sy_all.min())) * 0.65)
-                hem_edge[:mid_y, :] = False
-            base_for_inpaint[hem_edge] = trim_rgb
-        # Keep waistband Canny structure intact; erase only lower inseam/leg-split Canny
-        canny_erase |= (cv2.dilate(lower_shorts.astype(np.uint8), np.ones((9, 9), np.uint8), iterations=1) > 0)
+        # Close shorts horizontally across thighs so dark inseam/crotch splits never leak into skirt base
+        closed_sk = cv2.morphologyEx(lower_shorts.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((21, 55), np.uint8)) > 0
+        thigh_below = skin_raw & (~wb_plane) & (cv2.dilate(lower_shorts.astype(np.uint8), np.ones((3, 3), np.uint8)) == 0)
+        skirt_paint = (lower_shorts | (closed_sk & (~thigh_below))) & (~upper_protect)
+        if np.any(skirt_paint):
+            soft_shade = cv2.GaussianBlur(base_for_inpaint.astype(np.float32), (25, 25), 0)
+            s_lum = (0.299 * soft_shade[:, :, 0] + 0.587 * soft_shade[:, :, 1] + 0.114 * soft_shade[:, :, 2]) / 255.0
+            rel_s = np.clip(0.84 + 0.22 * (s_lum - float(np.median(s_lum[skirt_paint]))), 0.72, 1.04)
+            col_arr = np.clip(np.array(fill_col, dtype=np.float32)[None, None, :] * rel_s[:, :, None], 0, 255).astype(np.uint8)
+            base_for_inpaint[skirt_paint] = col_arr[skirt_paint]
+            if trim_rgb is not None:
+                er_sk = cv2.erode(skirt_paint.astype(np.uint8), np.ones((9, 1), np.uint8)) > 0
+                hem_edge = skirt_paint & (~er_sk)
+                sy_all = np.where(skirt_paint)[0]
+                if len(sy_all):
+                    mid_y = int(sy_all.min()) + int((int(sy_all.max()) - int(sy_all.min())) * 0.68)
+                    hem_edge[:mid_y, :] = False
+                base_for_inpaint[hem_edge] = trim_rgb
+        # Keep waistband Canny structure intact; erase all lower shorts/inseam Canny inside skirt area
+        canny_erase |= (cv2.dilate(lower_shorts.astype(np.uint8), np.ones((11, 11), np.uint8), iterations=1) > 0)
+    else:
+        skirt_paint = np.zeros_like(hair_raw)
 
+    if np.any(twin_tie_mask):
+        canny_erase |= twin_tie_mask
     canny_edges[canny_erase] = 0
     if np.any(twin_tie_mask):
         tie_ring = twin_tie_mask & (~(cv2.erode(twin_tie_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0))
@@ -792,9 +859,19 @@ def prepare_inputs(
     skin_core = (cv2.erode(skin_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~hair_clean) & (~bare_body_mask)
     thigh_protect = skin_core & (~skirt_mask)
     inpaint_mask = (inpaint_mask & ((~eye_protect) | bare_body_mask)) & (~eye_box_protect) & (~thigh_protect)
-    soft_mask = cv2.GaussianBlur(np.where(inpaint_mask, 255, 0).astype(np.uint8), (7, 7), 0)
-    # Keep 100% denoise inside narrow hair strands & bare-body garment zones so old seams never linger
-    soft_mask[hair_clean] = 255
+    soft_mask = cv2.GaussianBlur(np.where(inpaint_mask, 255, 0).astype(np.uint8), (9, 9), 0)
+    # Keep 100% denoise inside narrow hair strands, skirt & bare-body zones, leaving a smooth feather ramp along eye_box_protect seams
+    eye_seam = cv2.dilate(eye_box_protect.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+    if seed_hair_match:
+        # Moderate (~0.58) effective hair denoise keeps animated seed ponytail/bangs locked while finishing anime shading
+        hair_soft_val = 165
+        hair_mask_only = inpaint_mask & (~skirt_mask) & (~bare_body_mask)
+        soft_mask[hair_mask_only] = np.minimum(soft_mask[hair_mask_only], hair_soft_val)
+        soft_mask[hair_clean & (~eye_seam)] = hair_soft_val
+    else:
+        soft_mask[hair_clean & (~eye_seam)] = 255
+    if np.any(skirt_paint):
+        soft_mask[(cv2.erode(skirt_paint.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~eye_seam) & (~gloves_raw)] = 245
     if topless and np.any(bra_full):
         soft_mask[bra_full & (~gloves_raw)] = 255
     soft_mask[thigh_protect | eye_box_protect | gloves_raw] = 0
@@ -905,7 +982,7 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
             tie_col = _extract_tie_color(hair_pos)
             if tie_col:
                 hair_pos = re.sub(
-                    rf"\b{re.escape(tie_col)}\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)\b",
+                    rf"\b{re.escape(tie_col)}\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)s?\b",
                     r"(\g<0>:1.25)",
                     hair_pos,
                     flags=re.IGNORECASE,
@@ -917,6 +994,8 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
                         neg += f", {stray} ribbon"
             elif not any(k in hp_low for k in ("white", "silver", "white tie", "white ribbon", "hairband")):
                 neg += ", white hairband, white hair tie, white ribbon"
+        if not any(k in (hp_low + " " + (getattr(args, "extra", "") or "").lower()) for k in ("hairband", "headband")):
+            neg += ", hairband, headband"
     if not has_eyes:
         hair_pos += ", hair over eyes, bangs covering eyes"
         neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
@@ -932,15 +1011,30 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
             ref_is_topless = False
 
     free_hair = ("twintail" in hp_low or "twin tail" in hp_low or any(k in hp_low for k in ("drill", "blunt", "hime", "side up", "side-up", "half up", "half-up", "pigtail")))
-    base_d = 1.0 if topless else (0.92 if free_hair else 0.80)
-    denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.96 if topless else (0.85 if free_hair else 0.75))
+    base_d = 1.0 if topless else (0.92 if free_hair else (0.90 if args.skirt else 0.80))
+    denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.96 if topless else (0.85 if (free_hair or args.skirt) else 0.75))
     lora_str = min(args.lora_strength, 0.48) if topless else args.lora_strength
+    eye_col = _color_label(getattr(args, "eye_color", ""))
+    eye_txt = f", {eye_col} eyes" if (has_eyes and eye_col) else ""
+    # Only keep head/hair accessories from extra in motion frames; suppress skin/neck props that flicker behind gloves/chin
+    _hair_extra_keys = ("hairband", "headband", "hairpin", "hairclip", "hair clip", "hair ornament", "ribbon", "bow", "beret")
+    extra_raw = (getattr(args, "extra", "") or "").strip()
+    hair_extras = [p.strip() for p in extra_raw.split(",") if p.strip() and any(k in p.lower() for k in _hair_extra_keys)]
+    extra_txt = ", ".join(f"({p}:1.20)" if ":" not in p else p for p in hair_extras)
+    if any(k in extra_raw.lower() for k in ("choker", "collar", "necklace", "bandage", "scar")):
+        neg += ", choker, necklace, bandage, face bandage"
+    pos_extras = f", {extra_txt}" if extra_txt else ""
     pos = (
         f"bloomblow_motion, 1girl, female boxer, boxing gloves, facing right, side view, {motion_tag}, "
-        f"{hair_pos}, {outfit_txt}, vibrant colors, crisp dark outline, simple background, white background"
+        f"{hair_pos}{eye_txt}{pos_extras}, {outfit_txt}, vibrant colors, crisp dark outline, simple background, white background"
     )
     if args.skirt:
         neg += ", boxing shorts, dolphin shorts, split hem, belt buckle, waistband emblem, logo"
+        sp_low = sp_txt.lower()
+        if not any(k in sp_low for k in ("drawstring", "waist tie", "front bow")):
+            neg += ", drawstring, waist tie, front bow"
+        if not any(k in sp_low for k in ("stripe", "plaid", "check")):
+            neg += ", striped skirt, plaid skirt, checkered"
         blue_fam = {"blue", "cyan", "teal", "aqua"}
         skip_sk = {"navy"} if sp_main_col == "navy" else (blue_fam if sp_main_col in blue_fam else ({sp_main_col} if sp_main_col else set()))
         for stray in ("red", "white", "black", "light blue", "pink", "gray", "blue", "navy", "green", "yellow", "teal", "purple"):
@@ -1719,6 +1813,7 @@ def main():
             shorts_rgb=colors["shorts_rgb"],
             trim_rgb=colors["trim_rgb"],
             sole_rgb=colors["sole_rgb"],
+            extra_prompt=getattr(args, "extra", ""),
         )
         cur_anchor = "" if fr == "idle-1" else anchor_fn
         gen_path = run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)

@@ -170,7 +170,13 @@ def _emph_color_part(text: str, main_w: float, trim_w: float) -> str:
     return f"({t}:{main_w:.2f})"
 
 
-def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: bool = False, garments_first: bool = False) -> str:
+def join_custom_parts(
+    parts: dict,
+    include_lower: bool = True,
+    emphasize_parts: bool = False,
+    garments_first: bool = False,
+    balanced: bool = False,
+) -> str:
     """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
     hair = gmf.normalize_hair_prompt(parts.get("hair", ""))
@@ -178,21 +184,24 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
         tie_col = gmf._extract_tie_color(hair)
         if tie_col:
             hair = re.sub(
-                rf"\b{re.escape(tie_col)}\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)\b",
-                r"(\g<0>:1.28)",
+                rf"\b{re.escape(tie_col)}\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)s?\b",
+                rf"(\g<0>:{1.20 if balanced else 1.28:.2f})",
                 hair,
                 flags=re.IGNORECASE,
             )
+    top_w = (1.18, 1.15) if balanced else (1.30, 1.10)
+    bot_w = (1.18, 1.18) if balanced else (1.35, 1.10)
+    sub_w = (1.15, 1.20) if balanced else (1.25, 1.15)
     top_str = "topless" if parts.get("topless") else (
-        _emph_color_part(parts.get("top", ""), 1.30, 1.10) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
+        _emph_color_part(parts.get("top", ""), *top_w) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
     )
     bot_str, glv_str, bts_str = "", "", ""
     if include_lower:
         bot_str, glv_str, bts_str = parts.get("bottom", ""), parts.get("gloves", ""), parts.get("boots", "")
         if emphasize_parts:
-            bot_str = _emph_color_part(bot_str, 1.35, 1.10)
-            glv_str = _emph_color_part(glv_str, 1.25, 1.15)
-            bts_str = _emph_color_part(bts_str, 1.25, 1.15)
+            bot_str = _emph_color_part(bot_str, *bot_w)
+            glv_str = _emph_color_part(glv_str, *sub_w)
+            bts_str = _emph_color_part(bts_str, *sub_w)
     seq = [body_tag, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
         hair, parts.get("eyes", ""), body_tag, top_str, bot_str, glv_str, bts_str
     ]
@@ -200,6 +209,8 @@ def join_custom_parts(parts: dict, include_lower: bool = True, emphasize_parts: 
         ext = parts.get("extra", "")
         if not include_lower:
             ext = ", ".join(p.strip() for p in ext.split(",") if p.strip() and not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
+        elif balanced and ext:
+            ext = ", ".join(f"({p.strip()}:1.18)" if ":" not in p else p.strip() for p in ext.split(",") if p.strip())
         if ext:
             seq.append(ext)
     return ", ".join(s.strip() for s in seq if s and s.strip())
@@ -213,7 +224,7 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
         negs.append("choker, neck ribbon, collar")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
-        negs.append("(shorts:1.35), (boxing trunks, trunks:1.25), multicolored skirt, belt buckle, (overskirt, apron:1.30)")
+        negs.append("(shorts:1.35), (boxing trunks, trunks:1.25), multicolored skirt, belt buckle, belt patch, (overskirt, apron:1.30)")
         main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
         bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
         if bot_col:
@@ -799,6 +810,7 @@ def exec_illust_comfy(
     face_ref_fn: str = "",
     face_ip_weight: float = 0.0,
     face_ip_end: float = 0.72,
+    face_weight_type: str = "linear",
     init_fn: str = "",
     mask_fn: str = "",
     canny_fn: str = "",
@@ -852,7 +864,7 @@ def exec_illust_comfy(
             wf["24"] = {"class_type": "LoadImage", "inputs": {"image": face_ref_fn}}
             wf["25"] = {"class_type": "IPAdapterAdvanced", "inputs": {
                 "model": [ip_out, 0], "ipadapter": ["20", 0], "image": ["24", 0], "clip_vision": ["21", 0],
-                "weight": face_ip_weight, "weight_type": "linear", "combine_embeds": "concat",
+                "weight": face_ip_weight, "weight_type": face_weight_type, "combine_embeds": "concat",
                 "start_at": 0.0, "end_at": face_ip_end, "embeds_scaling": "V only",
             }}
             ip_out = "25"
@@ -981,6 +993,7 @@ def run_derived(
     # Crop head & chest via foreground bbox so sports bra/topless upper chest transfers without waist/shorts
     face_ref_fn = "bbstudio_derived_face_ref.png"
     expr_face_ref_fn = "bbstudio_derived_bust_ref.png"
+    fight_gear_ref_fn = "bbstudio_derived_fight_gear_ref.png"
     fight_ref_fn = ref_fn
     with Image.open(ref_image) as im_r:
         white_r = _whiten_studio_bg(im_r, comfy_dir)
@@ -1003,13 +1016,33 @@ def run_derived(
         )
         bust_img = white_r.crop(bust_box)
         bust_cut = cut_r.crop(bust_box)
+        fight_img = white_r
         if _head_facing_delta(np.asarray(bust_cut.convert("RGB")), np.asarray(bust_cut.getchannel("A")) > 25) < -0.01:
             face_img = face_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             bust_img = bust_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             fight_ref_fn = "bbstudio_derived_fight_ref_r.png"
-            white_r.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(os.path.join(gmf.COMFY_INPUT, fight_ref_fn))
+            fight_img = white_r.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            fight_img.save(os.path.join(gmf.COMFY_INPUT, fight_ref_fn))
         face_img.save(os.path.join(gmf.COMFY_INPUT, face_ref_fn))
         bust_img.save(os.path.join(gmf.COMFY_INPUT, expr_face_ref_fn))
+        # Build 2x2 head/prop/gear collage from standing so cuffs, waistband, boots, and ribbons stay consistent
+        fbx0, fby0, fbx1, fby1 = (
+            (white_r.width - bx1, by0, white_r.width - bx0, by1)
+            if fight_img is not white_r
+            else (bx0, by0, bx1, by1)
+        )
+        fbw, fbh = max(1, fbx1 - fbx0), max(1, fby1 - fby0)
+        gear_col = Image.new("RGB", (768, 768), (255, 255, 255))
+        for gi_idx, (ry0, ry1) in enumerate(((0.0, 0.28), (0.18, 0.48), (0.36, 0.62), (0.68, 1.00))):
+            px0 = max(0, fbx0 - 20)
+            px1 = min(fight_img.width, fbx1 + 20)
+            py0 = max(0, fby0 + int(fbh * ry0))
+            py1 = min(fight_img.height, fby0 + int(fbh * ry1))
+            patch = fight_img.crop((px0, py0, px1, max(py0 + 1, py1)))
+            patch.thumbnail((368, 368), Image.Resampling.LANCZOS)
+            gr, gc = divmod(gi_idx, 2)
+            gear_col.paste(patch, (gc * 384 + (384 - patch.width) // 2, gr * 384 + (384 - patch.height) // 2))
+        gear_col.save(os.path.join(gmf.COMFY_INPUT, fight_gear_ref_fn))
 
     raw_parts = params.get("custom_parts")
     custom = params.get("custom_prompt", "").strip()
@@ -1146,6 +1179,8 @@ def run_derived(
             params.get("expr_pose_prefix")
             or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible"
         ).strip()
+        use_face_end = 0.72
+        use_face_wt = "linear"
         if kind == "fighting":
             preset_id = (params.get("fight_pose_preset") or "high_guard").strip()
             preset_cfg = FIGHT_POSE_PRESETS.get(preset_id, {})
@@ -1164,11 +1199,12 @@ def run_derived(
                 lead_parts.append(pose_only)
                 lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
-            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False) or custom
+            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False, balanced=True) or custom
             pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
             preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
                 neg,
+                _illust_consistency_negs(parts_obj, fight_custom, include_lower=True),
                 "" if "looking at viewer" in pl_low else "looking at viewer, eye contact",
                 "cropped, out of frame",
                 preset_neg,
@@ -1180,10 +1216,14 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            # Single block-6 style transfer avoids multi-block white-glare washout and lets LoRA pick natural fighting stance without side-guard Canny lock
+            # Dual style transfer (full standing + 2x2 head/gear collage) locks cuffs/waistband/boots/props without linear washout
             use_ip = min(ip_weight, 0.38)
             use_end = 0.58
-            use_wt, use_face_ref, use_face_ip = "style transfer", "", 0.0
+            use_wt = "style transfer"
+            use_face_ref = "" if no_bra else fight_gear_ref_fn
+            use_face_ip = 0.0 if no_bra else min(ip_weight, 0.32)
+            use_face_end = 0.58
+            use_face_wt = "style transfer"
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
@@ -1228,7 +1268,7 @@ def run_derived(
         src = _exec_slot(
             pos=pos, neg=use_neg, seed=slot_seed, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
             ref_fn=use_ref, ip_weight=use_ip, ip_end=use_end, ip_weight_type=use_wt,
-            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=0.72,
+            face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=use_face_end, face_weight_type=use_face_wt,
             init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
             canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
             prefix=f"BloomBlowAutoTmp/{sid}", is_cancelled=is_cancelled,

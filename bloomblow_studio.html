@@ -2497,6 +2497,7 @@ function motionPayload(framesList, overrides={}) {
     style: document.getElementById('motStyle').value,
     frames: framesList,
     hair_prompt: overrides.hair_prompt || document.getElementById('motHair').value.trim(),
+    extra: document.getElementById('partExtra')?.value.trim() || '',
     ref_image: document.getElementById('motRef').value.trim(),
     ip_weight: Number(overrides.ip_weight ?? document.getElementById('motIp').value),
     match_outfit: document.getElementById('motMatchOutfit').checked,
