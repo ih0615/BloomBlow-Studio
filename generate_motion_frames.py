@@ -848,6 +848,7 @@ def prepare_inputs(
         canny_erase |= (cv2.dilate(lower_shorts.astype(np.uint8), np.ones((11, 11), np.uint8), iterations=1) > 0)
     else:
         skirt_paint = np.zeros_like(hair_raw)
+        waistband_keep = np.zeros_like(hair_raw)
 
     if np.any(twin_tie_mask):
         canny_erase |= twin_tie_mask
@@ -872,6 +873,10 @@ def prepare_inputs(
         soft_mask[hair_clean & (~eye_seam)] = 255
     if np.any(skirt_paint):
         soft_mask[(cv2.erode(skirt_paint.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~eye_seam) & (~gloves_raw)] = 245
+    if skirt and np.any(waistband_keep):
+        # Lock recolored waistband hue/geometry so IP-Adapter cannot flip waistband color across frames
+        wb_lock = waistband_keep & (~eye_seam) & (~gloves_raw)
+        soft_mask[wb_lock] = np.minimum(soft_mask[wb_lock], 115)
     if topless and np.any(bra_full):
         soft_mask[bra_full & (~gloves_raw)] = 255
     soft_mask[thigh_protect | eye_box_protect | gloves_raw] = 0

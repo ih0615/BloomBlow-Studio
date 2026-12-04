@@ -198,7 +198,7 @@ def join_custom_parts(
                 flags=re.IGNORECASE,
             )
     top_w = (1.18, 1.15) if balanced else (1.30, 1.10)
-    bot_w = (1.18, 1.18) if balanced else (1.35, 1.10)
+    bot_w = (1.18, 1.24) if balanced else (1.30, 1.26)
     sub_w = (1.15, 1.20) if balanced else (1.25, 1.15)
     top_str = "topless" if parts.get("topless") else (
         _emph_color_part(parts.get("top", ""), *top_w) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
@@ -276,6 +276,9 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
                 if stray not in skip:
                     # Strongly suppress garment-to-skirt bleed when top/gloves/boots use a different bright hue
                     negs.append(f"({stray} skirt:1.30)" if stray in other_cols else f"{stray} skirt")
+            sec_wb = gmf._rgb_to_label(gmf._infer_secondary_color(bot_txt, gmf.CLOTH_COLOR_ALIASES.get(bot_col)))
+            if sec_wb and sec_wb != bot_col and "waistband" in bot_txt:
+                negs.append(f"({bot_col} waistband:1.25)")
             if "red" not in bot_txt:
                 negs.append("red waistband")
     return ", ".join(negs)
