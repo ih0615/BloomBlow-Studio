@@ -429,7 +429,7 @@ def build_face_hair_masks(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.n
 def _extract_tie_color(hair_prompt: str) -> str:
     """Return explicit ribbon/tie color name from hair prompt (e.g. 'white' from 'white ribbon')."""
     hp = (hair_prompt or "").lower()
-    m = re.search(r"\b([a-z]+)\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie|tie)\b", hp)
+    m = re.search(r"\b([a-z]+)\s+(?:hair\s+)?(?:ribbons?|bows?|hairbands?|hair\s+ties?|ties?)\b", hp)
     if m and m.group(1) in CLOTH_COLOR_ALIASES:
         return m.group(1)
     return ""

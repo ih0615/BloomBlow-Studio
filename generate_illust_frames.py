@@ -181,6 +181,14 @@ def join_custom_parts(
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
     hair = gmf.normalize_hair_prompt(parts.get("hair", ""))
     if emphasize_parts and hair:
+        if ":" not in hair:
+            hair = re.sub(
+                r"\b(?:(?:light|dark|pale|deep|bright|pastel|ash|platinum|golden|silver|chestnut|strawberry|dirty|warm|cool|neon|vibrant)\s+)?(?:black|white|silver|grey|gray|blonde|yellow|brown|brunette|chestnut|auburn|red|crimson|scarlet|pink|rose|magenta|orange|ginger|copper|blue|navy|cyan|aqua|teal|turquoise|green|emerald|mint|purple|violet|lavender|indigo)\s+hair\b",
+                rf"(\g<0>:{1.22 if balanced else 1.28:.2f})",
+                hair,
+                count=1,
+                flags=re.IGNORECASE,
+            )
         tie_col = gmf._extract_tie_color(hair)
         if tie_col:
             hair = re.sub(
@@ -222,6 +230,32 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
     negs = []
     if "choker" not in cust_low and "collar" not in cust_low:
         negs.append("choker, neck ribbon, collar")
+    # Put direct hair-color conflicts in Chunk 1 before longer outfit/skirt guards
+    hair_txt = (parts_obj.get("hair") or "").strip().lower()
+    hair_col = gmf.first_color_name(hair_txt, gmf.EXTRA_HAIR_COLORS)
+    if hair_col:
+        light_fam = {"white", "silver", "grey", "gray", "ash", "platinum"}
+        brown_fam = {"brown", "brunette", "chestnut", "auburn"}
+        skip_hair = light_fam if hair_col in light_fam else (brown_fam if hair_col in brown_fam else {hair_col})
+        tie_c = gmf._extract_tie_color(hair_txt)
+        garment_cols = [
+            tie_c,
+            *(gmf.first_color_name((parts_obj.get(k) or "").lower(), gmf.CLOTH_COLOR_ALIASES) for k in ("top", "bottom", "gloves", "boots")),
+        ]
+        conflict_cols = [c for c in garment_cols if c and c not in skip_hair]
+        for stray in list(dict.fromkeys([*conflict_cols, "blue", "black", "white", "silver", "blonde", "brown", "red", "pink"])):
+            if stray not in skip_hair:
+                tag = f"({stray} hair:1.25)" if stray in conflict_cols else f"{stray} hair"
+                if tag not in negs:
+                    negs.append(tag)
+    if any(k in hair_txt for k in ("ribbon", "bow", "hairband", "hair tie")):
+        tie_col = gmf._extract_tie_color(hair_txt)
+        if tie_col:
+            white_fam = {"white", "silver", "grey", "gray"}
+            skip_rib = white_fam if tie_col in white_fam else {tie_col}
+            for stray in ("red", "white", "black", "blue", "pink", "yellow", "green", "purple"):
+                if stray not in skip_rib:
+                    negs.append(f"{stray} ribbon")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
         negs.append("(shorts:1.35), (boxing trunks, trunks:1.25), multicolored skirt, belt buckle, belt patch, (overskirt, apron:1.30)")
@@ -244,15 +278,6 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
                     negs.append(f"({stray} skirt:1.30)" if stray in other_cols else f"{stray} skirt")
             if "red" not in bot_txt:
                 negs.append("red waistband")
-    hair_txt = (parts_obj.get("hair") or "").strip().lower()
-    if any(k in hair_txt for k in ("ribbon", "bow", "hairband", "hair tie")):
-        tie_col = gmf._extract_tie_color(hair_txt)
-        if tie_col:
-            white_fam = {"white", "silver", "grey", "gray"}
-            skip_rib = white_fam if tie_col in white_fam else {tie_col}
-            for stray in ("red", "white", "black", "blue", "pink", "yellow", "green", "purple"):
-                if stray not in skip_rib:
-                    negs.append(f"{stray} ribbon")
     return ", ".join(negs)
 
 SEED_MOTION_IDS = (
@@ -933,6 +958,7 @@ def run_standing(
     pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
     neg = ", ".join(filter(None, [
+        _illust_consistency_negs(parts_obj, stand_body_str, include_lower=True),
         params.get("negative", "").strip(),
         "punching, throwing punch, extended arm, lunging, crouching, hunched",
     ]))
@@ -1203,8 +1229,8 @@ def run_derived(
             pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
             preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
-                neg,
                 _illust_consistency_negs(parts_obj, fight_custom, include_lower=True),
+                neg,
                 "" if "looking at viewer" in pl_low else "looking at viewer, eye contact",
                 "cropped, out of frame",
                 preset_neg,
@@ -1239,6 +1265,7 @@ def run_derived(
             elif sid == "05_flat":
                 slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
             use_neg = ", ".join(filter(None, [
+                _illust_consistency_negs(parts_obj, upper_custom, include_lower=False),
                 neg,
                 *slot_negs,
                 "(looking at viewer, eye contact:1.30), (profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame",

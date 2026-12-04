@@ -1963,6 +1963,18 @@ function updateExtractSummary(sourceNote='') {
     `<b>기준:</b> ${refName} ${sourceNote ? `<span style="color:var(--muted);font-size:11px;">(${sourceNote})</span>` : ''}<br/>` +
     `<b>소체:</b> <code>${st}</code>${body !== 'standard' ? ` · <code>${body}</code>` : ''}${topless ? ' · <code>topless</code>' : ''}${skirtOn ? ' · <code>skirt</code>' : ''} · <b>상의:</b> <code>${acc}</code> · <b>하의:</b> <code>${shortsCol}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
     `<b>헤어:</b> <span style="color:#cbd5e1;">${hair || '(없음)'}</span>`;
+  const hl = hair.toLowerCase();
+  const isCustomNonPreset =
+    ['blunt', 'hime', 'drill', 'two-side up', 'two side up', 'half twin', 'half-twin', 'half up', 'half-up',
+     'twin braid', 'double braid', 'twin bun', 'double bun', 'two bun'].some(k => hl.includes(k)) ||
+    (st === 'short_twin' && (hl.includes('long') || hl.includes('waist-length'))) ||
+    ((hl.includes('twintail') || hl.includes('twin tail') || hl.includes('pigtail')) && st !== 'short_twin');
+  if (isCustomNonPreset) {
+    document.getElementById('extractSummary').insertAdjacentHTML(
+      'beforeend',
+      `<br/><span style="color:#fbbf24;font-size:11px;">⚠️ 비프리셋 커스텀 헤어: 기본 소체(<code>${st}</code>)에 없는 2갈래/장발/특수 구조는 눕기·피격 모션에서 단순화될 수 있습니다.</span>`
+    );
+  }
   updatePromptPreviews();
 }
 
