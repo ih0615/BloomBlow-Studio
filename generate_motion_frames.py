@@ -1182,9 +1182,10 @@ def prepare_inputs(
             if tie_rgb is not None:
                 p2_seed_rgb = recolor_part(p2_seed_rgb, match_colors(part_mat_1024, [HAIR_TIE_RGB]) & part_hair_clean, tie_rgb)
 
+            p2_val = 215 if (hair_part and not hair_sub) else 195
             p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
-            p2_soft[p2_inpaint] = np.minimum(p2_soft[p2_inpaint], 195)
-            p2_soft[part_hair_clean & (~eye_seam) & (~gloves_raw)] = 195
+            p2_soft[p2_inpaint] = np.minimum(p2_soft[p2_inpaint], p2_val)
+            p2_soft[part_hair_clean & (~eye_seam) & (~gloves_raw)] = p2_val
             p2_soft[eye_box_protect | thigh_protect | gloves_raw | (body_inpaint & (~part_hair_clean))] = 0
             p2_hair_patch = (part_hair_clean | ((cv2.dilate(part_hair_clean.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~skin_raw))) & p2_inpaint
             p2_canny_src = part_canny
