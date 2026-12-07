@@ -742,10 +742,10 @@ def extract_lr_sub_templates(src_rgba_path: str, src_mat_path: str, base_mat_pat
             bm = np.asarray(im_b.convert("RGB"))
         skin_b = match_colors(bm, [SKIN_RGB])
         face_guard = cv2.dilate(skin_b.astype(np.uint8), np.ones((23, 23), np.uint8)) > 0
-        base_hair = cv2.erode(match_colors(bm, [HAIR_RGB, HAIR_TIE_RGB]).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+        base_hair = match_colors(bm, [HAIR_RGB, HAIR_TIE_RGB])
     tie_reach = cv2.dilate(ties.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (95, 95))) > 0
     sub_all = ties | (hair & tie_reach & (~face_guard) & (~base_hair))
-    sub_all = (_filter_min_area(sub_all & (rgba[:, :, 3] > 60), 25) | ties)
+    sub_all = (_filter_min_area(sub_all & (rgba[:, :, 3] > 90), 60) | ties)
 
     ys, xs = np.where(sub_all)
     d2_L = (xs - pt_L[0]) ** 2 + (ys - pt_L[1]) ** 2
@@ -1150,17 +1150,17 @@ def prepare_inputs(
             part_rgba_1024 = np.zeros((size, size, 4), dtype=np.uint8)
             part_mat_1024 = np.zeros((size, size, 3), dtype=np.uint8)
             for lay_rgba, lay_mat in layers:
-                lay_keep = match_colors(lay_mat, [HAIR_RGB, HAIR_TIE_RGB]) & (lay_rgba[:, :, 3] > 60)
+                lay_keep = match_colors(lay_mat, [HAIR_RGB, HAIR_TIE_RGB]) & (lay_rgba[:, :, 3] > 90)
                 part_rgba_1024[lay_keep] = lay_rgba[lay_keep]
                 part_mat_1024[lay_keep] = lay_mat[lay_keep]
-            part_hair_raw = match_colors(part_mat_1024, [HAIR_RGB, HAIR_TIE_RGB]) & (part_rgba_1024[:, :, 3] > 60)
+            part_hair_raw = match_colors(part_mat_1024, [HAIR_RGB, HAIR_TIE_RGB]) & (part_rgba_1024[:, :, 3] > 90)
             head_bang_allow = cv2.dilate(hair_clean.astype(np.uint8), np.ones((21, 21), np.uint8)) > 0
             part_hair_clean = part_hair_raw & (~eye_box_protect) & (~gloves_raw) & (~(body_solid & (~head_bang_allow)))
             part_exp = cv2.dilate(part_hair_clean.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))) > 0
             part_region = part_hair_clean | (part_exp & (~body_solid) & (~glove_shield))
             p2_inpaint = part_region & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw) & (~(body_inpaint & (~part_hair_clean)))
             ctx["inpaint_mask_768"] = inpaint_mask | (part_region & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw))
-            ctx["seed_hair_match"] = True
+            ctx["seed_hair_match"] = False
 
             part_white_bg = Image.new("RGBA", (size, size), (255, 255, 255, 255))
             part_rgba_masked = part_rgba_1024.copy()
@@ -1182,9 +1182,9 @@ def prepare_inputs(
             if tie_rgb is not None:
                 p2_seed_rgb = recolor_part(p2_seed_rgb, match_colors(part_mat_1024, [HAIR_TIE_RGB]) & part_hair_clean, tie_rgb)
 
-            p2_val = 215 if (hair_part and not hair_sub) else 195
+            # Full mask/denoise repaints cut-and-paste hair parts without 8x8 VAE latent ghosting
+            p2_val = 255
             p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
-            p2_soft[p2_inpaint] = np.minimum(p2_soft[p2_inpaint], p2_val)
             p2_soft[part_hair_clean & (~eye_seam) & (~gloves_raw)] = p2_val
             p2_soft[eye_box_protect | thigh_protect | gloves_raw | (body_inpaint & (~part_hair_clean))] = 0
             p2_hair_patch = (part_hair_clean | ((cv2.dilate(part_hair_clean.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~skin_raw))) & p2_inpaint
@@ -1445,7 +1445,8 @@ def run_comfy(
         if not has_eyes:
             neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
         lora_str = args.lora_strength
-        denoise_val = min(args.denoise, (0.85 if seed_hair_match else 1.0) if has_eyes else 0.92)
+        has_part = bool(getattr(args, "hair_part", "") or getattr(args, "hair_sub", ""))
+        denoise_val = min(args.denoise, (0.75 if has_part else (0.85 if seed_hair_match else 1.0)) if has_eyes else (0.78 if has_part else 0.92))
 
     prefix = f"BloomBlowAutoTmp/{frame}"
     wf = {
