@@ -618,6 +618,14 @@ def _resolve_hair_part_files(hair_part: str, frame: str) -> tuple[str, str]:
         mp = os.path.join(hp_dir, f"{stem}-material.png")
         if os.path.isfile(rp) and os.path.isfile(mp):
             return rp, mp
+    if os.path.isdir(hp_dir):
+        suf = f"-{frame}-material.png"
+        for fn in sorted(os.listdir(hp_dir)):
+            if fn.endswith(suf) and (fn.startswith("hair-") or fn.startswith("seed-")):
+                mp = os.path.join(hp_dir, fn)
+                rp = os.path.join(hp_dir, fn[: -len("-material.png")] + ".png")
+                if os.path.isfile(rp):
+                    return rp, mp
     raise FileNotFoundError(f"Missing hair-part frame '{frame}' in {hp_dir}")
 
 
@@ -757,6 +765,9 @@ def prepare_inputs(
             # Preserve rounded top-of-head Canny edge & give generous headroom so crown never flattens against mask roof
             crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 12.0) & (np.abs(side_proj) <= 45.0)
             hair_exp[head_band & (up_proj > crown_d + 24.0)] = False
+            if any(k in hp_low for k in ("very long", "waist", "hip", "long hair")):
+                # Give long hair an oriented trailing corridor behind back/neck so tilted poses reach waist length
+                hair_exp |= _ellipse_mask((size, size), sc - 175.0 * u_up - 75.0 * u_side, u_up, u_side, 215.0, 85.0)
         elif has_seed_ties:
             crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 12.0) & (np.abs(side_proj) <= 32.0)
             hair_exp[head_band & (up_proj > max_seed_up + 20.0)] = False
@@ -1009,7 +1020,8 @@ def prepare_inputs(
                 part_rgba_1024[lay_keep] = lay_rgba[lay_keep]
                 part_mat_1024[lay_keep] = lay_mat[lay_keep]
             part_hair_raw = match_colors(part_mat_1024, [HAIR_RGB, HAIR_TIE_RGB]) & (part_rgba_1024[:, :, 3] > 60)
-            part_hair_clean = part_hair_raw & (~eye_box_protect) & (~gloves_raw)
+            head_bang_allow = cv2.dilate(hair_clean.astype(np.uint8), np.ones((21, 21), np.uint8)) > 0
+            part_hair_clean = part_hair_raw & (~eye_box_protect) & (~gloves_raw) & (~(body_solid & (~head_bang_allow)))
             part_exp = cv2.dilate(part_hair_clean.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))) > 0
             part_region = part_hair_clean | (part_exp & (~body_solid) & (~glove_shield))
             p2_inpaint = part_region & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw) & (~(body_inpaint & (~part_hair_clean)))
@@ -1109,7 +1121,7 @@ def stage_ip_ref_square(src_path: str, dst_fn: str, size: int = 1024) -> str:
     return dst_fn
 
 
-def stage_head_crop_ref(src_path: str, dst_fn: str, size: int = 1024) -> str:
+def stage_head_crop_ref(src_path: str, dst_fn: str, size: int = 1024, crop_frac: float = 0.35) -> str:
     """Crop upper head/hair region of a standing ref onto a white square so hair-pass IP ignores skirts/boots."""
     with Image.open(src_path) as im:
         rgba = im.convert("RGBA")
@@ -1117,7 +1129,7 @@ def stage_head_crop_ref(src_path: str, dst_fn: str, size: int = 1024) -> str:
         ys, xs = np.where(arr[:, :, 3] > 20)
         if len(ys):
             y0 = max(0, int(ys.min()) - 12)
-            y1 = min(arr.shape[0], y0 + max(120, int((int(ys.max()) - int(ys.min())) * 0.35)))
+            y1 = min(arr.shape[0], y0 + max(120, int((int(ys.max()) - int(ys.min())) * crop_frac)))
             cx = int(xs.mean())
             half = max((y1 - y0) // 2 + 36, 175)
             x0, x1 = max(0, cx - half), min(arr.shape[1], cx + half)
@@ -1298,7 +1310,7 @@ def run_comfy(
         if not has_eyes:
             neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
         lora_str = args.lora_strength
-        denoise_val = min(args.denoise, (0.85 if seed_hair_match else 0.90) if has_eyes else 0.85)
+        denoise_val = min(args.denoise, (0.85 if seed_hair_match else 1.0) if has_eyes else 0.92)
 
     prefix = f"BloomBlowAutoTmp/{frame}"
     wf = {
@@ -2136,7 +2148,8 @@ def main():
         assert os.path.exists(args.ref_image), f"Missing --ref-image: {args.ref_image}"
         ref_fn = stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
         if getattr(args, "split_passes", False) or getattr(args, "hair_part", "") or getattr(args, "hair_sub", ""):
-            head_ref_fn = stage_head_crop_ref(args.ref_image, f"{work_prefix}_headref.png")
+            hp_crop = 0.46 if any(k in (args.hair_prompt or "").lower() for k in ("very long", "waist", "hip", "long hair")) else 0.35
+            head_ref_fn = stage_head_crop_ref(args.ref_image, f"{work_prefix}_headref.png", crop_frac=hp_crop)
     anchor_arg = getattr(args, "anchor_ref", "")
     anchor_fn = ""
     if anchor_arg and anchor_arg.lower() != "none":
