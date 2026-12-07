@@ -621,7 +621,7 @@ def _resolve_hair_part_files(hair_part: str, frame: str) -> tuple[str, str]:
     if os.path.isdir(hp_dir):
         suf = f"-{frame}-material.png"
         for fn in sorted(os.listdir(hp_dir)):
-            if fn.endswith(suf) and (fn.startswith("hair-") or fn.startswith("seed-")):
+            if fn.endswith(suf) and (fn.startswith("hair-") or fn.startswith("seed-")) and not fn.startswith("hair-sub_under-"):
                 mp = os.path.join(hp_dir, fn)
                 rp = os.path.join(hp_dir, fn[: -len("-material.png")] + ".png")
                 if os.path.isfile(rp):
@@ -796,6 +796,72 @@ def select_sub_pose_group(frame: str, ang: float) -> str:
     if frame.startswith(("getup-1", "getup-2", "goesdown-", "canvas_rise-4", "lose-4", "hit_body-1")) or ang >= 28.0:
         return "prone"
     return "upright"
+
+
+def load_standalone_sub_pack(sub_dir: str) -> dict:
+    """Load standalone `<group>_L/R.png` + `meta.json` sprites generated under `assets/the-seed/_sub_parts/<name>`."""
+    sd = sub_dir if os.path.isdir(sub_dir) else os.path.join(SEED_ROOT, "_sub_parts", sub_dir)
+    with open(os.path.join(sd, "meta.json"), encoding="utf-8") as mf:
+        meta = json.load(mf)
+    groups = {}
+    for grp, info in meta.items():
+        g_entry = {"ang_0": float(info["ang_0"])}
+        for side in ("L", "R"):
+            with Image.open(os.path.join(sd, f"{grp}_{side}.png")) as ir, Image.open(os.path.join(sd, f"{grp}_{side}-material.png")) as im:
+                g_entry[side] = (
+                    np.asarray(ir.convert("RGBA")),
+                    np.asarray(im.convert("RGB")),
+                    (float(info[side][0]), float(info[side][1])),
+                )
+        groups[grp] = g_entry
+    return {"default": "upright" if "upright" in groups else next(iter(groups)), "groups": groups}
+
+
+def stamp_lr_sub_zorder(
+    templates: dict,
+    frame_anchors: dict,
+    base_rgba: np.ndarray,
+    base_mat: np.ndarray,
+    frame: str = "",
+    r_scale: float = 0.85,
+    l_scale: float = 0.92,
+) -> tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]:
+    """Warp L/R sub parts onto `(underlay, overlay)` layers using eye/head facing direction so far-side parts stay behind bangs."""
+    h, w = base_rgba.shape[:2]
+    ang = float(frame_anchors.get("ang", templates.get("ang_0", 5.0)))
+    grp = select_sub_pose_group(frame, ang) if ("groups" in templates and frame) else templates.get("default", "upright")
+    tpl = templates["groups"].get(grp) if "groups" in templates else templates
+    da = ang - float(tpl["ang_0"])
+
+    eye_m = match_colors(base_mat, [EYE_RGB])
+    hair_m = match_colors(base_mat, [HAIR_RGB])
+    face_left = (frame == "hit_hook_big-2") or (
+        np.any(eye_m) and np.any(hair_m) and float(np.where(eye_m)[1].mean()) < float(np.where(hair_m)[1].mean()) - 15.0
+    )
+    under_side = "L" if face_left else "R"
+    over_side = "R" if face_left else "L"
+    face_body = cv2.dilate(
+        match_colors(base_mat, [SKIN_RGB, EYE_RGB, BRA_MAIN_RGB, BRA_TRIM_RGB, GLOVE_MAIN_RGB, GLOVE_CUFF_RGB]).astype(np.uint8),
+        np.ones((5, 5), np.uint8),
+    ) > 0
+
+    def _warp(side: str, w_mid: float, scale: float) -> tuple[np.ndarray, np.ndarray]:
+        pr, pm, (px, py) = tpl[side]
+        hx, hy = frame_anchors[f"high_{side}"]
+        mx, my = frame_anchors[f"mid_{side}"]
+        tx, ty = hx * (1.0 - w_mid) + mx * w_mid, hy * (1.0 - w_mid) + my * w_mid
+        rot = da if side == "R" else -da
+        M = cv2.getRotationMatrix2D((px, py), rot, scale)
+        M[0, 2] += tx - px
+        M[1, 2] += ty - py
+        wr = cv2.warpAffine(pr, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+        wm = cv2.warpAffine(pm, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
+        keep = match_colors(wm, [HAIR_RGB, HAIR_TIE_RGB]) & (wr[:, :, 3] > 60) & (~face_body)
+        return np.where(keep[:, :, None], wr, 0), np.where(keep[:, :, None], wm, 0)
+
+    w_u = 0.25 if grp == "upright" else 0.55
+    w_o = 0.85 if grp == "upright" else 0.55
+    return _warp(under_side, w_u, r_scale), _warp(over_side, w_o, l_scale)
 
 
 def stamp_lr_sub_frame(templates: dict, frame_anchors: dict, tier: str = "mid", size: tuple[int, int] = (1254, 1254), r_scale: float = 0.90, frame: str = "") -> tuple[np.ndarray, np.ndarray]:
@@ -1165,6 +1231,16 @@ def prepare_inputs(
 
         if hair_part or hair_sub:
             layers: list[tuple[np.ndarray, np.ndarray]] = []
+            if hair_sub:
+                hs_u_dir = hair_sub if os.path.isdir(hair_sub) else os.path.join(SEED_ROOT, "_hair_parts", hair_sub)
+                u_r = os.path.join(hs_u_dir, f"hair-sub_under-{frame}.png")
+                u_m = os.path.join(hs_u_dir, f"hair-sub_under-{frame}-material.png")
+                if os.path.isfile(u_r) and os.path.isfile(u_m):
+                    with Image.open(u_r) as im_ur, Image.open(u_m) as im_um:
+                        layers.append((
+                            np.asarray(im_ur.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)),
+                            np.asarray(im_um.convert("RGB").resize((size, size), Image.Resampling.NEAREST)),
+                        ))
             if hair_part:
                 hp_rgba_p, hp_mat_p = _resolve_hair_part_files(hair_part, frame)
                 with Image.open(hp_rgba_p) as im_hr, Image.open(hp_mat_p) as im_hm:
