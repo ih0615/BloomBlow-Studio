@@ -655,6 +655,136 @@ def extract_hair_part_pack(src_dir: str, out_dir: str, part_name: str, style_pre
     return written
 
 
+ANCHOR_KEYS = ("high_L", "high_R", "mid_L", "mid_R", "low_L", "low_R")
+
+
+def default_frame_anchors(mat_1254: np.ndarray) -> dict:
+    """Estimate initial 6 hair-attachment anchors (high/mid/low x L/R) + head angle for one frame."""
+    h, w = mat_1254.shape[:2]
+    m1024 = np.asarray(Image.fromarray(mat_1254).resize((1024, 1024), Image.Resampling.NEAREST))
+    hair = match_colors(m1024, [HAIR_RGB, HAIR_TIE_RGB])
+    skin = match_colors(m1024, [SKIN_RGB])
+    eye = match_colors(m1024, [EYE_RGB])
+    # Restrict skull centroid to within 75px of eyes/face-skin so long back hair does not tilt u_up
+    if np.any(eye) and np.any(hair):
+        ey, ex = np.where(eye)
+        fc = np.array([float(ex.mean()), float(ey.mean())], dtype=np.float32)
+        hy, hx = np.where(hair)
+        hpts = np.column_stack([hx.astype(np.float32), hy.astype(np.float32)])
+        tight_skull = hpts[np.linalg.norm(hpts - fc, axis=1) <= 72.0]
+        tight_mask = np.zeros_like(hair)
+        if len(tight_skull) >= 20:
+            ts = tight_skull.astype(np.int32)
+            tight_mask[ts[:, 1], ts[:, 0]] = True
+            hf = _compute_head_hair_frame(m1024, tight_mask, skin)
+        else:
+            hf = _compute_head_hair_frame(m1024, hair, skin)
+    else:
+        hf = _compute_head_hair_frame(m1024, hair, skin)
+    if hf is None:
+        return {"ang": 0.0, **{k: [round(w * 0.5, 1), round(h * 0.2, 1)] for k in ANCHOR_KEYS}}
+    sc, u_up, u_side, cd = hf["sc"], hf["u_up"], hf["u_side"], min(float(hf["crown_d"]), 68.0)
+    s = w / 1024.0
+    ang = float(np.degrees(np.arctan2(u_up[0], -u_up[1])))
+    return {
+        "ang": round(ang, 1),
+        "high_L": [round(float(v), 1) for v in (sc + cd * 0.65 * u_up - 42.0 * u_side) * s],
+        "high_R": [round(float(v), 1) for v in (sc + cd * 0.68 * u_up + 32.0 * u_side) * s],
+        "mid_L":  [round(float(v), 1) for v in (sc + cd * 0.12 * u_up - 52.0 * u_side) * s],
+        "mid_R":  [round(float(v), 1) for v in (sc + cd * 0.18 * u_up + 38.0 * u_side) * s],
+        "low_L":  [round(float(v), 1) for v in (sc - cd * 0.55 * u_up - 54.0 * u_side) * s],
+        "low_R":  [round(float(v), 1) for v in (sc - cd * 0.45 * u_up + 30.0 * u_side) * s],
+    }
+
+
+def load_or_init_anchors(style: str, anchors_path: str = "") -> tuple[dict, str]:
+    """Load `<SEED_ROOT>/_anchors/<style>.json` (or anchors_path), auto-filling missing frames cleanly."""
+    path = anchors_path or os.path.join(SEED_ROOT, "_anchors", f"{style}.json")
+    data = {"style": style, "size": [1254, 1254], "frames": {}}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict) and isinstance(loaded.get("frames"), dict):
+            data = loaded
+    frames_map = data.setdefault("frames", {})
+    for fr in list_all_frames(style):
+        if fr not in frames_map:
+            mp = os.path.join(SEED_ROOT, style, f"seed-{style}-{fr}-material.png")
+            if os.path.isfile(mp):
+                with Image.open(mp) as im_m:
+                    mat = np.asarray(im_m.convert("RGB"))
+                data["size"] = [int(mat.shape[1]), int(mat.shape[0])]
+                frames_map[fr] = default_frame_anchors(mat)
+    return data, path
+
+
+def extract_lr_sub_templates(src_rgba_path: str, src_mat_path: str, base_mat_path: str = "", ang_0: float = 5.0) -> dict:
+    """Split a canonical reference sprite (e.g. two_side_up idle-1) into independent Left & Right sub templates."""
+    with Image.open(src_rgba_path) as im_r, Image.open(src_mat_path) as im_m:
+        rgba = np.asarray(im_r.convert("RGBA"))
+        mat = np.asarray(im_m.convert("RGB"))
+    ties = match_colors(mat, [HAIR_TIE_RGB])
+    hair = match_colors(mat, [HAIR_RGB])
+    n_lbl, lbl, st, cent = cv2.connectedComponentsWithStats(ties.astype(np.uint8))
+    comps = [(int(st[i, cv2.CC_STAT_AREA]), i, (float(cent[i][0]), float(cent[i][1]))) for i in range(1, n_lbl) if int(st[i, cv2.CC_STAT_AREA]) >= 15]
+    assert len(comps) >= 2, f"Need >=2 tie components to split L/R templates, found {len(comps)}"
+    top2 = sorted(sorted(comps, reverse=True)[:2], key=lambda t: t[2][0])
+    pt_L, pt_R = top2[0][2], top2[1][2]
+
+    face_guard = np.zeros_like(ties)
+    base_hair = np.zeros_like(ties)
+    if base_mat_path and os.path.isfile(base_mat_path):
+        with Image.open(base_mat_path) as im_b:
+            bm = np.asarray(im_b.convert("RGB"))
+        skin_b = match_colors(bm, [SKIN_RGB])
+        face_guard = cv2.dilate(skin_b.astype(np.uint8), np.ones((23, 23), np.uint8)) > 0
+        base_hair = cv2.erode(match_colors(bm, [HAIR_RGB, HAIR_TIE_RGB]).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    tie_reach = cv2.dilate(ties.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (95, 95))) > 0
+    sub_all = ties | (hair & tie_reach & (~face_guard) & (~base_hair))
+    sub_all = (_filter_min_area(sub_all & (rgba[:, :, 3] > 60), 25) | ties)
+
+    ys, xs = np.where(sub_all)
+    d2_L = (xs - pt_L[0]) ** 2 + (ys - pt_L[1]) ** 2
+    d2_R = (xs - pt_R[0]) ** 2 + (ys - pt_R[1]) ** 2
+    mask_L = np.zeros_like(ties)
+    mask_R = np.zeros_like(ties)
+    sel_L = d2_L <= d2_R
+    mask_L[ys[sel_L], xs[sel_L]] = True
+    mask_R[ys[~sel_L], xs[~sel_L]] = True
+    out = {"ang_0": float(ang_0)}
+    for side, m_s, pt in (("L", mask_L, pt_L), ("R", mask_R, pt_R)):
+        out[side] = (
+            np.where(m_s[:, :, None], rgba, 0),
+            np.where(m_s[:, :, None], mat, 0),
+            pt,
+        )
+    return out
+
+
+def stamp_lr_sub_frame(templates: dict, frame_anchors: dict, tier: str = "mid", size: tuple[int, int] = (1254, 1254), r_scale: float = 0.90) -> tuple[np.ndarray, np.ndarray]:
+    """Stamp L and R sub templates independently onto one frame's `<tier>_L` & `<tier>_R` anchor points."""
+    w, h = size
+    ang = float(frame_anchors.get("ang", templates["ang_0"]))
+    da = ang - float(templates["ang_0"])
+    canvas_r = np.zeros((h, w, 4), dtype=np.uint8)
+    canvas_m = np.zeros((h, w, 3), dtype=np.uint8)
+    for side, scale in (("R", r_scale), ("L", 1.0)):
+        key = f"{tier}_{side}"
+        if key not in frame_anchors:
+            continue
+        tx, ty = float(frame_anchors[key][0]), float(frame_anchors[key][1])
+        tpl_r, tpl_m, (px, py) = templates[side]
+        M = cv2.getRotationMatrix2D((px, py), -da, scale)
+        M[0, 2] += tx - px
+        M[1, 2] += ty - py
+        wr = cv2.warpAffine(tpl_r, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+        wm = cv2.warpAffine(tpl_m, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
+        keep = match_colors(wm, [HAIR_RGB, HAIR_TIE_RGB]) & (wr[:, :, 3] > 40)
+        canvas_r[keep] = wr[keep]
+        canvas_m[keep] = wm[keep]
+    return canvas_r, canvas_m
+
+
 def prepare_inputs(
     style: str,
     frame: str,
