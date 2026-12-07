@@ -684,16 +684,20 @@ def default_frame_anchors(mat_1254: np.ndarray) -> dict:
     if hf is None:
         return {"ang": 0.0, **{k: [round(w * 0.5, 1), round(h * 0.2, 1)] for k in ANCHOR_KEYS}}
     sc, u_up, u_side, cd = hf["sc"], hf["u_up"], hf["u_side"], min(float(hf["crown_d"]), 68.0)
+    # Blend tilted hair-to-face axis slightly back toward vertical on upright poses so R points sit cleanly outside brow
     s = w / 1024.0
-    ang = float(np.degrees(np.arctan2(u_up[0], -u_up[1])))
+    ang = float(np.degrees(np.arctan2(u_up[0], -u_up[1]))) * 0.65
+    rad = np.radians(ang)
+    u_a = np.array([np.sin(rad), -np.cos(rad)], dtype=np.float32)
+    s_a = np.array([np.cos(rad), np.sin(rad)], dtype=np.float32)
     return {
         "ang": round(ang, 1),
-        "high_L": [round(float(v), 1) for v in (sc + cd * 0.65 * u_up - 42.0 * u_side) * s],
-        "high_R": [round(float(v), 1) for v in (sc + cd * 0.68 * u_up + 32.0 * u_side) * s],
-        "mid_L":  [round(float(v), 1) for v in (sc + cd * 0.12 * u_up - 52.0 * u_side) * s],
-        "mid_R":  [round(float(v), 1) for v in (sc + cd * 0.18 * u_up + 38.0 * u_side) * s],
-        "low_L":  [round(float(v), 1) for v in (sc - cd * 0.55 * u_up - 54.0 * u_side) * s],
-        "low_R":  [round(float(v), 1) for v in (sc - cd * 0.45 * u_up + 30.0 * u_side) * s],
+        "high_L": [round(float(v), 1) for v in (sc + cd * 0.72 * u_a - 46.0 * s_a) * s],
+        "high_R": [round(float(v), 1) for v in (sc + cd * 0.74 * u_a + 44.0 * s_a) * s],
+        "mid_L":  [round(float(v), 1) for v in (sc + cd * 0.16 * u_a - 56.0 * s_a) * s],
+        "mid_R":  [round(float(v), 1) for v in (sc + cd * 0.18 * u_a + 52.0 * s_a) * s],
+        "low_L":  [round(float(v), 1) for v in (sc - cd * 0.52 * u_a - 56.0 * s_a) * s],
+        "low_R":  [round(float(v), 1) for v in (sc - cd * 0.45 * u_a + 46.0 * s_a) * s],
     }
 
 
