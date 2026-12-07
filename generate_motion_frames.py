@@ -851,6 +851,14 @@ def stamp_lr_sub_zorder(
         np.ones((5, 5), np.uint8),
     ) > 0
 
+    main_h = match_colors(base_mat, [HAIR_RGB]) & (base_rgba[:, :, 3] > 128)
+    main_rgb = base_rgba[:, :, :3].astype(np.float32) / 255.0
+    main_lum = 0.299 * main_rgb[:, :, 0] + 0.587 * main_rgb[:, :, 1] + 0.114 * main_rgb[:, :, 2]
+    body_h = main_h & (main_lum >= 0.22) & (main_lum <= 0.68)
+    if not np.any(body_h):
+        body_h = main_h
+    main_hair_rgb = tuple(int(v) for v in np.median(base_rgba[body_h, :3], axis=0)) if np.any(body_h) else None
+
     def _warp(side: str, w_mid: float, scale: float) -> tuple[np.ndarray, np.ndarray]:
         pr, pm, (px, py) = tpl[side]
         hx, hy = frame_anchors[f"high_{side}"]
@@ -863,7 +871,12 @@ def stamp_lr_sub_zorder(
         wr = cv2.warpAffine(pr, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
         wm = cv2.warpAffine(pm, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
         keep = match_colors(wm, [HAIR_RGB, HAIR_TIE_RGB]) & (wr[:, :, 3] > 60) & (~face_body)
-        return np.where(keep[:, :, None], wr, 0), np.where(keep[:, :, None], wm, 0)
+        wr_c = np.where(keep[:, :, None], wr, 0)
+        wm_c = np.where(keep[:, :, None], wm, 0)
+        if main_hair_rgb is not None:
+            sub_h_m = match_colors(wm_c, [HAIR_RGB]) & keep
+            wr_c = recolor_part(wr_c, sub_h_m, main_hair_rgb, spec_strength=0.22)
+        return wr_c, wm_c
 
     w_u = 0.25 if grp == "upright" else 0.55
     w_o = 0.85 if grp == "upright" else 0.55
