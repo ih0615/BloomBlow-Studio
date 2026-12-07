@@ -722,8 +722,15 @@ def load_or_init_anchors(style: str, anchors_path: str = "") -> tuple[dict, str]
     return data, path
 
 
-def extract_lr_sub_templates(src_rgba_path: str, src_mat_path: str, base_mat_path: str = "", ang_0: float = 5.0) -> dict:
-    """Split a canonical reference sprite (e.g. two_side_up idle-1) into independent Left & Right sub templates."""
+def extract_lr_sub_templates(
+    src_rgba_path: str,
+    src_mat_path: str,
+    base_mat_path: str = "",
+    ang_0: float = 5.0,
+    anchor_pts: dict | None = None,
+    tier: str = "mid",
+) -> dict:
+    """Split a reference sprite into independent Left & Right sub templates, anchored by pose points when given."""
     with Image.open(src_rgba_path) as im_r, Image.open(src_mat_path) as im_m:
         rgba = np.asarray(im_r.convert("RGBA"))
         mat = np.asarray(im_m.convert("RGB"))
@@ -732,8 +739,19 @@ def extract_lr_sub_templates(src_rgba_path: str, src_mat_path: str, base_mat_pat
     n_lbl, lbl, st, cent = cv2.connectedComponentsWithStats(ties.astype(np.uint8))
     comps = [(int(st[i, cv2.CC_STAT_AREA]), i, (float(cent[i][0]), float(cent[i][1]))) for i in range(1, n_lbl) if int(st[i, cv2.CC_STAT_AREA]) >= 15]
     assert len(comps) >= 2, f"Need >=2 tie components to split L/R templates, found {len(comps)}"
-    top2 = sorted(sorted(comps, reverse=True)[:2], key=lambda t: t[2][0])
-    pt_L, pt_R = top2[0][2], top2[1][2]
+    if anchor_pts and f"{tier}_L" in anchor_pts and f"{tier}_R" in anchor_pts:
+        cand = [c for c in comps if c[0] >= 220] or [c for c in comps if c[0] >= 40] or comps
+        al, ar = anchor_pts[f"{tier}_L"], anchor_pts[f"{tier}_R"]
+        c_L = min(cand, key=lambda c: (c[2][0] - al[0]) ** 2 + (c[2][1] - al[1]) ** 2)
+        rem = [c for c in cand if c[1] != c_L[1]] or cand
+        c_R = min(rem, key=lambda c: (c[2][0] - ar[0]) ** 2 + (c[2][1] - ar[1]) ** 2)
+    else:
+        top2 = sorted(sorted(comps, reverse=True)[:2], key=lambda t: t[2][0])
+        c_L, c_R = top2[0], top2[1]
+    ties_L = lbl == c_L[1]
+    ties_R = lbl == c_R[1]
+    ties = ties_L | ties_R
+    pt_L, pt_R = c_L[2], c_R[2]
 
     face_guard = np.zeros_like(ties)
     base_hair = np.zeros_like(ties)
@@ -742,10 +760,16 @@ def extract_lr_sub_templates(src_rgba_path: str, src_mat_path: str, base_mat_pat
             bm = np.asarray(im_b.convert("RGB"))
         skin_b = match_colors(bm, [SKIN_RGB])
         face_guard = cv2.dilate(skin_b.astype(np.uint8), np.ones((23, 23), np.uint8)) > 0
-        base_hair = match_colors(bm, [HAIR_RGB, HAIR_TIE_RGB])
-    tie_reach = cv2.dilate(ties.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (95, 95))) > 0
-    sub_all = ties | (hair & tie_reach & (~face_guard) & (~base_hair))
-    sub_all = (_filter_min_area(sub_all & (rgba[:, :, 3] > 90), 60) | ties)
+        base_hair = cv2.dilate(match_colors(bm, [HAIR_RGB, HAIR_TIE_RGB]).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    r_L = int(np.clip(2.0 * (c_L[0] ** 0.5), 36, 95)) | 1
+    r_R = int(np.clip(1.9 * (c_R[0] ** 0.5), 30, 75)) | 1
+    reach_L = cv2.dilate(ties_L.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_L + 1, 2 * r_L + 1))) > 0
+    reach_R = cv2.dilate(ties_R.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_R + 1, 2 * r_R + 1))) > 0
+    sub_cand = _filter_min_area((ties | (hair & (reach_L | reach_R) & (~face_guard) & (~base_hair))) & (rgba[:, :, 3] > 90), 60) | ties
+    tie_seed = cv2.dilate(ties.astype(np.uint8), np.ones((19, 19), np.uint8)) > 0
+    n_sc, s_lbl, _, _ = cv2.connectedComponentsWithStats(sub_cand.astype(np.uint8))
+    keep_ids = set(np.unique(s_lbl[tie_seed])) - {0}
+    sub_all = np.isin(s_lbl, list(keep_ids)) | ties
 
     ys, xs = np.where(sub_all)
     d2_L = (xs - pt_L[0]) ** 2 + (ys - pt_L[1]) ** 2
@@ -765,8 +789,21 @@ def extract_lr_sub_templates(src_rgba_path: str, src_mat_path: str, base_mat_pat
     return out
 
 
-def stamp_lr_sub_frame(templates: dict, frame_anchors: dict, tier: str = "mid", size: tuple[int, int] = (1254, 1254), r_scale: float = 0.90) -> tuple[np.ndarray, np.ndarray]:
+def select_sub_pose_group(frame: str, ang: float) -> str:
+    """Bucket a motion frame into upright/lying/prone so each pose uses a physics-matched sub template."""
+    if frame.startswith("backfall-") or ang <= -10.0:
+        return "lying"
+    if frame.startswith(("getup-1", "getup-2", "goesdown-", "canvas_rise-4", "lose-4", "hit_body-1")) or ang >= 28.0:
+        return "prone"
+    return "upright"
+
+
+def stamp_lr_sub_frame(templates: dict, frame_anchors: dict, tier: str = "mid", size: tuple[int, int] = (1254, 1254), r_scale: float = 0.90, frame: str = "") -> tuple[np.ndarray, np.ndarray]:
     """Stamp L and R sub templates independently onto one frame's `<tier>_L` & `<tier>_R` anchor points."""
+    ang = float(frame_anchors.get("ang", templates.get("ang_0", 5.0)))
+    if "groups" in templates:
+        grp = select_sub_pose_group(frame, ang) if frame else templates.get("default", "upright")
+        templates = templates["groups"].get(grp) or next(iter(templates["groups"].values()))
     w, h = size
     ang = float(frame_anchors.get("ang", templates["ang_0"]))
     da = ang - float(templates["ang_0"])
