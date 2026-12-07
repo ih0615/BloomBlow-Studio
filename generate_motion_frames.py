@@ -223,7 +223,12 @@ def pick_skirt_color(prompt: str) -> tuple[int, int, int]:
     return parse_color(prompt) or (42, 46, 54)
 
 
-def recolor_part(img: np.ndarray, mask: np.ndarray, target_rgb: tuple[int, int, int]) -> np.ndarray:
+def recolor_part(
+    img: np.ndarray,
+    mask: np.ndarray,
+    target_rgb: tuple[int, int, int],
+    spec_strength: float | None = None,
+) -> np.ndarray:
     """Recolor masked pixels while preserving satin specular sheen, shading contrast, and dark outlines."""
     if not np.any(mask):
         return img
@@ -250,7 +255,8 @@ def recolor_part(img: np.ndarray, mask: np.ndarray, target_rgb: tuple[int, int, 
 
     new_rgb = np.clip(tgt[None, None, :] * shade[:, :, None], 0.0, 1.0)
     hi = np.clip((lum - (p50 + 0.25 * (p90 - p50))) / max(0.06, p90 - p50), 0.0, 1.0)
-    spec_strength = 0.42 if tgt_l < 0.35 else (0.55 if tgt_l < 0.72 else 0.75)
+    if spec_strength is None:
+        spec_strength = 0.42 if tgt_l < 0.35 else (0.55 if tgt_l < 0.72 else 0.75)
     spec = (hi ** 1.4) * spec_strength
     new_rgb = new_rgb * (1.0 - spec[:, :, None]) + spec[:, :, None]
 
@@ -1285,7 +1291,9 @@ def prepare_inputs(
 
             part_tint_mask = match_colors(part_mat_1024, [HAIR_RGB]) & part_hair_clean
             if hair_rgb is not None:
-                p2_seed_rgb = recolor_part(part_rgb, part_tint_mask, hair_rgb)
+                # Cap white specular lift on dark hair parts so bright Stage A cyan tips stay rich instead of turning pink/orange
+                sp_cap = 0.10 if (0.299 * hair_rgb[0] + 0.587 * hair_rgb[1] + 0.114 * hair_rgb[2]) < 105 else None
+                p2_seed_rgb = recolor_part(part_rgb, part_tint_mask, hair_rgb, spec_strength=sp_cap)
             else:
                 p2_gray = cv2.cvtColor(part_rgb, cv2.COLOR_RGB2GRAY)
                 bright_h = not any(k in hp_low for k in ("black", "dark", "navy", "brown", "brunette"))
@@ -1303,6 +1311,9 @@ def prepare_inputs(
             p2_hair_patch = (part_hair_clean | ((cv2.dilate(part_hair_clean.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~skin_raw))) & p2_inpaint
             p2_canny_src = part_canny
             p2_hair_zone_out = part_region
+            tie_guard = cv2.dilate((match_colors(part_mat_1024, [HAIR_TIE_RGB]) & part_hair_clean).astype(np.uint8), np.ones((17, 17), np.uint8)) > 0
+            p2_chroma_mask = (cv2.dilate(part_tint_mask.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0) & p2_inpaint & (~tie_guard) & (~skin_raw) & (~gloves_raw) & (~eye_box_protect) if hair_rgb is not None else np.zeros_like(part_hair_clean)
+            p2_chroma_seed = part_tint_mask & (~tie_guard) if hair_rgb is not None else np.zeros_like(part_hair_clean)
         else:
             p2_inpaint = hair_inpaint_only & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw) & (~(body_inpaint & (~hair_clean)))
             p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
@@ -1322,6 +1333,8 @@ def prepare_inputs(
             p2_seed_rgb = base_for_inpaint
             p2_canny_src = canny_edges
             p2_hair_zone_out = hair_inpaint_only
+            p2_chroma_mask = np.zeros_like(hair_only)
+            p2_chroma_seed = np.zeros_like(hair_only)
         ctx["split"] = {
             "p1_has_work": bool(np.any(p1_soft > 10)),
             "p1_base": p1_base,
@@ -1332,6 +1345,8 @@ def prepare_inputs(
             "p2_hair_patch": p2_hair_patch,
             "p2_canny_hair": p2_canny_src,
             "p2_hair_zone": p2_hair_zone_out,
+            "p2_chroma_mask": p2_chroma_mask,
+            "p2_chroma_seed": p2_chroma_seed,
         }
     return base_fn, mask_fn, canny_fn, ctx
 
@@ -1559,7 +1574,7 @@ def run_comfy(
             neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
         lora_str = args.lora_strength
         has_part = bool(getattr(args, "hair_part", "") or getattr(args, "hair_sub", ""))
-        denoise_val = min(args.denoise, (0.75 if has_part else (0.85 if seed_hair_match else 1.0)) if has_eyes else (0.78 if has_part else 0.92))
+        denoise_val = min(args.denoise, (0.64 if has_part else (0.85 if seed_hair_match else 1.0)) if has_eyes else (0.68 if has_part else 0.92))
 
     prefix = f"BloomBlowAutoTmp/{frame}"
     wf = {
@@ -2363,6 +2378,20 @@ def run_split_frame(
     with Image.open(p2_out) as im2:
         p2_crop = np.asarray(im2.convert("RGB").resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS))
     t_p2 = time.perf_counter() - t1
+
+    cm_crop = sp["p2_chroma_mask"][y0:y1, x0:x1]
+    if np.any(cm_crop) and np.any(sp["p2_chroma_seed"]):
+        seed_lab = cv2.cvtColor(sp["p2_hair_seed_rgb"], cv2.COLOR_RGB2LAB)
+        tgt_a = float(np.median(seed_lab[sp["p2_chroma_seed"], 1]))
+        tgt_b = float(np.median(seed_lab[sp["p2_chroma_seed"], 2]))
+        crop_lab = cv2.cvtColor(p2_crop, cv2.COLOR_RGB2LAB).astype(np.float32)
+        l_ch = crop_lab[:, :, 0]
+        # Preserve pure black ink (L<=45) and pure studio white (L>=244) while locking hair chroma against glove/tip bleed
+        ink_w = np.clip((l_ch - 45.0) / 30.0, 0.0, 1.0) * np.clip((246.0 - l_ch) / 14.0, 0.0, 1.0)
+        w_ab = cv2.GaussianBlur(np.where(cm_crop, 0.72, 0.0).astype(np.float32), (7, 7), 0) * ink_w
+        crop_lab[:, :, 1] = crop_lab[:, :, 1] * (1.0 - w_ab) + tgt_a * w_ab
+        crop_lab[:, :, 2] = crop_lab[:, :, 2] * (1.0 - w_ab) + tgt_b * w_ab
+        p2_crop = cv2.cvtColor(np.clip(crop_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
 
     alpha_crop = (np.clip(sp["p2_soft"][y0:y1, x0:x1].astype(np.float32) / 140.0, 0.0, 1.0))[:, :, None]
     merged = pass1_rgb.copy()
