@@ -131,6 +131,7 @@ def parse_args():
     p.add_argument("--ip-combine", default="concat", choices=("concat", "norm average", "average"))
     p.add_argument("--out-dir", default=os.path.join(COMFY_OUTPUT, "BloomBlowAuto"))
     p.add_argument("--split-passes", action="store_true", help="Experimental 2-pass split: bald body/outfit pass first, cropped head/hair pass second")
+    p.add_argument("--hair-part", default="", help="Optional separated hair-part folder or name under _hair_parts/ aligned to --style body")
     p.add_argument("--skip-existing", action="store_true", help="Skip frames whose output PNG already exists")
     p.add_argument("--no-gif", action="store_true", help="Skip writing per-motion animated GIFs into _motion_gifs")
     return p.parse_args()
@@ -607,6 +608,44 @@ def _seed_style_matches_hair(style: str, hair_prompt: str) -> bool:
     return False
 
 
+def _resolve_hair_part_files(hair_part: str, frame: str) -> tuple[str, str]:
+    """Resolve (hair_rgba_path, hair_mat_path) from a folder path or name under `<SEED_ROOT>/_hair_parts/`."""
+    hp_dir = hair_part if os.path.isdir(hair_part) else os.path.join(SEED_ROOT, "_hair_parts", hair_part)
+    part_name = os.path.basename(os.path.normpath(hp_dir))
+    for stem in (f"hair-{part_name}-{frame}", f"hair-{frame}", f"seed-{part_name}-{frame}"):
+        rp = os.path.join(hp_dir, f"{stem}.png")
+        mp = os.path.join(hp_dir, f"{stem}-material.png")
+        if os.path.isfile(rp) and os.path.isfile(mp):
+            return rp, mp
+    raise FileNotFoundError(f"Missing hair-part frame '{frame}' in {hp_dir}")
+
+
+def extract_hair_part_pack(src_dir: str, out_dir: str, part_name: str, style_prefix: str = "") -> list[str]:
+    """Extract lightweight hair-only RGBA + HAIR/HAIR_TIE material PNGs from aligned sprite+material files."""
+    os.makedirs(out_dir, exist_ok=True)
+    pfx = f"seed-{style_prefix or part_name}-"
+    written = []
+    for fn in sorted(os.listdir(src_dir)):
+        if not (fn.startswith(pfx) and fn.endswith(".png") and not fn.endswith("-material.png")):
+            continue
+        fr = fn[len(pfx) : -4]
+        mp = os.path.join(src_dir, f"{pfx}{fr}-material.png")
+        if not os.path.isfile(mp):
+            continue
+        with Image.open(os.path.join(src_dir, fn)) as im_s, Image.open(mp) as im_m:
+            rgba = np.asarray(im_s.convert("RGBA")).copy()
+            mat = np.asarray(im_m.convert("RGB")).copy()
+        keep = _filter_min_area(match_colors(mat, [HAIR_RGB, HAIR_TIE_RGB]) & (rgba[:, :, 3] > 20), 30)
+        rgba[~keep] = 0
+        mat[~keep] = 0
+        out_r = os.path.join(out_dir, f"hair-{part_name}-{fr}.png")
+        out_m = os.path.join(out_dir, f"hair-{part_name}-{fr}-material.png")
+        Image.fromarray(rgba, mode="RGBA").save(out_r)
+        Image.fromarray(mat, mode="RGB").save(out_m)
+        written.append(fr)
+    return written
+
+
 def prepare_inputs(
     style: str,
     frame: str,
@@ -626,6 +665,7 @@ def prepare_inputs(
     sole_rgb: tuple[int, int, int] | None = None,
     extra_prompt: str = "",
     split_passes: bool = False,
+    hair_part: str = "",
 ) -> tuple[str, str, str, dict]:
     stem = f"seed-{style}-{frame}"
     sprite_path = os.path.join(SEED_ROOT, style, f"{stem}.png")
@@ -939,31 +979,75 @@ def prepare_inputs(
             p1_canny_erase |= cv2.dilate(bra_full.astype(np.uint8), np.ones((17, 17), np.uint8)) > 0
         p1_canny[p1_canny_erase] = 0
 
-        p2_inpaint = hair_inpaint_only & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw) & (~(body_inpaint & (~hair_clean)))
-        p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
-        if seed_hair_match:
-            p2_soft[p2_inpaint] = np.minimum(p2_soft[p2_inpaint], 165)
-            p2_soft[hair_clean & (~eye_seam) & (~gloves_raw)] = 165
-        else:
-            p2_soft[hair_clean & (~eye_seam) & (~gloves_raw)] = 255
-        p2_soft[eye_box_protect | thigh_protect | gloves_raw | (body_inpaint & (~hair_clean))] = 0
+        if hair_part:
+            hp_rgba_p, hp_mat_p = _resolve_hair_part_files(hair_part, frame)
+            with Image.open(hp_rgba_p) as im_hr, Image.open(hp_mat_p) as im_hm:
+                part_rgba_1024 = np.asarray(im_hr.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS))
+                part_mat_1024 = np.asarray(im_hm.convert("RGB").resize((size, size), Image.Resampling.NEAREST))
+            part_hair_raw = match_colors(part_mat_1024, [HAIR_RGB, HAIR_TIE_RGB]) & (part_rgba_1024[:, :, 3] > 60)
+            part_hair_clean = part_hair_raw & (~eye_box_protect) & (~gloves_raw)
+            part_exp = cv2.dilate(part_hair_clean.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))) > 0
+            part_region = part_hair_clean | (part_exp & (~body_solid) & (~glove_shield))
+            p2_inpaint = part_region & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw) & (~(body_inpaint & (~part_hair_clean)))
+            ctx["inpaint_mask_768"] = inpaint_mask | (part_region & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw))
+            ctx["seed_hair_match"] = True
 
-        p2_hair_patch = np.zeros_like(hair_only)
-        p2_hair_patch[hair_tint & p2_inpaint] = True
-        if np.any(twin_tuft_mask):
-            p2_hair_patch |= (twin_tuft_mask & p2_inpaint)
-        if np.any(twin_tie_mask):
-            p2_hair_patch |= (twin_tie_mask & p2_inpaint)
+            part_white_bg = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+            part_rgba_masked = part_rgba_1024.copy()
+            part_rgba_masked[~part_hair_clean] = 0
+            part_white_bg.alpha_composite(Image.fromarray(part_rgba_masked, mode="RGBA"))
+            part_rgb = np.asarray(part_white_bg.convert("RGB"))
+            part_canny = cv2.Canny(cv2.cvtColor(part_rgb, cv2.COLOR_RGB2GRAY), 80, 180)
+            part_canny[~(cv2.dilate(part_hair_clean.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)] = 0
+
+            part_tint_mask = match_colors(part_mat_1024, [HAIR_RGB]) & part_hair_clean
+            if hair_rgb is not None:
+                p2_seed_rgb = recolor_part(part_rgb, part_tint_mask, hair_rgb)
+            else:
+                p2_gray = cv2.cvtColor(part_rgb, cv2.COLOR_RGB2GRAY)
+                bright_h = not any(k in hp_low for k in ("black", "dark", "navy", "brown", "brunette"))
+                silv_h = np.clip(p2_gray.astype(np.float32) * 0.72 + (80.0 if bright_h else 25.0), 20, 248).astype(np.uint8)
+                p2_seed_rgb = part_rgb.copy()
+                p2_seed_rgb[part_tint_mask] = np.stack([silv_h] * 3, axis=-1)[part_tint_mask]
+            if tie_rgb is not None:
+                p2_seed_rgb = recolor_part(p2_seed_rgb, match_colors(part_mat_1024, [HAIR_TIE_RGB]) & part_hair_clean, tie_rgb)
+
+            p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
+            p2_soft[p2_inpaint] = np.minimum(p2_soft[p2_inpaint], 195)
+            p2_soft[part_hair_clean & (~eye_seam) & (~gloves_raw)] = 195
+            p2_soft[eye_box_protect | thigh_protect | gloves_raw | (body_inpaint & (~part_hair_clean))] = 0
+            p2_hair_patch = (part_hair_clean | ((cv2.dilate(part_hair_clean.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~skin_raw))) & p2_inpaint
+            p2_canny_src = part_canny
+            p2_hair_zone_out = part_region
+        else:
+            p2_inpaint = hair_inpaint_only & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw) & (~(body_inpaint & (~hair_clean)))
+            p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
+            if seed_hair_match:
+                p2_soft[p2_inpaint] = np.minimum(p2_soft[p2_inpaint], 165)
+                p2_soft[hair_clean & (~eye_seam) & (~gloves_raw)] = 165
+            else:
+                p2_soft[hair_clean & (~eye_seam) & (~gloves_raw)] = 255
+            p2_soft[eye_box_protect | thigh_protect | gloves_raw | (body_inpaint & (~hair_clean))] = 0
+
+            p2_hair_patch = np.zeros_like(hair_only)
+            p2_hair_patch[hair_tint & p2_inpaint] = True
+            if np.any(twin_tuft_mask):
+                p2_hair_patch |= (twin_tuft_mask & p2_inpaint)
+            if np.any(twin_tie_mask):
+                p2_hair_patch |= (twin_tie_mask & p2_inpaint)
+            p2_seed_rgb = base_for_inpaint
+            p2_canny_src = canny_edges
+            p2_hair_zone_out = hair_inpaint_only
         ctx["split"] = {
             "p1_has_work": bool(np.any(p1_soft > 10)),
             "p1_base": p1_base,
             "p1_soft": p1_soft,
             "p1_canny": np.stack([p1_canny] * 3, axis=-1),
             "p2_soft": p2_soft,
-            "p2_hair_seed_rgb": base_for_inpaint,
+            "p2_hair_seed_rgb": p2_seed_rgb,
             "p2_hair_patch": p2_hair_patch,
-            "p2_canny_hair": canny_edges,
-            "p2_hair_zone": hair_inpaint_only,
+            "p2_canny_hair": p2_canny_src,
+            "p2_hair_zone": p2_hair_zone_out,
         }
     return base_fn, mask_fn, canny_fn, ctx
 
@@ -1190,7 +1274,7 @@ def run_comfy(
         if not has_eyes:
             neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
         lora_str = args.lora_strength
-        denoise_val = min(args.denoise, (0.78 if seed_hair_match else 0.90) if has_eyes else 0.85)
+        denoise_val = min(args.denoise, (0.85 if seed_hair_match else 0.90) if has_eyes else 0.85)
 
     prefix = f"BloomBlowAutoTmp/{frame}"
     wf = {
@@ -1939,6 +2023,7 @@ def run_split_frame(
         shorts_rgb=colors["shorts_rgb"], trim_rgb=colors["trim_rgb"],
         sole_rgb=colors["sole_rgb"], extra_prompt=getattr(args, "extra", ""),
         split_passes=True,
+        hair_part=getattr(args, "hair_part", ""),
     )
     sp = ctx["split"]
     stem = f"seed-{args.style}-{fr}"
@@ -2025,7 +2110,7 @@ def main():
     if args.ref_image:
         assert os.path.exists(args.ref_image), f"Missing --ref-image: {args.ref_image}"
         ref_fn = stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
-        if getattr(args, "split_passes", False):
+        if getattr(args, "split_passes", False) or getattr(args, "hair_part", ""):
             head_ref_fn = stage_head_crop_ref(args.ref_image, f"{work_prefix}_headref.png")
     anchor_arg = getattr(args, "anchor_ref", "")
     anchor_fn = ""
@@ -2041,7 +2126,7 @@ def main():
         if args.skip_existing and os.path.exists(out_png):
             print(f"[{i}/{len(frames)}] Skip existing {fr}", flush=True)
             continue
-        if getattr(args, "split_passes", False):
+        if getattr(args, "split_passes", False) or getattr(args, "hair_part", ""):
             gen_path, anc_p1, anc_p2, ctx, t_p1, t_p2 = run_split_frame(
                 args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,
             )
