@@ -13,7 +13,7 @@ import zipfile
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageChops
 
 import generate_motion_frames as gmf
 
@@ -1751,9 +1751,13 @@ def build_bbpack(
                     rgba = im.convert("RGBA")
                     if rgba.size != (1254, 1254):
                         rgba = rgba.resize((1254, 1254), Image.Resampling.LANCZOS)
-                    bbox = rgba.getchannel("A").getbbox()
-                    assert bbox, f"{mot}-{order_i} 투명 이외 픽셀이 없습니다."
-                    left, top, right, bottom = bbox
+                    assert rgba.getchannel("A").getbbox(), f"{mot}-{order_i} 투명 이외 픽셀이 없습니다."
+                    red, green, blue, alpha = rgba.split()
+                    storage = ImageChops.lighter(ImageChops.lighter(red, green), ImageChops.lighter(blue, alpha))
+                    left, top, right, _ = storage.getbbox()
+                    # Fight clients anchor atlas cells to the bottom and ignore trim.y; keep padding down to Y=1254.
+                    bottom = rgba.height
+                    bbox = (left, top, right, bottom)
                     w, h = right - left, bottom - top
                     if x + w + 2 > 4096:
                         x, y, row_h = 2, y + row_h + 2, 0
