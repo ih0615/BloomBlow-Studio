@@ -466,8 +466,56 @@ def _resolve_rembg_models(comfy_dir: str = "") -> tuple[str | None, str | None]:
     return biref, isnet
 
 
+def _refine_head_fg_prob(
+    rgb_im: Image.Image,
+    rgb: np.ndarray,
+    pb: np.ndarray,
+    biref_p: str,
+) -> tuple[np.ndarray, tuple[int, int, int, int]]:
+    """Run a 2nd-pass BiRefNet-ToonOut inference on the cropped head/hair region to resolve tight hair pockets."""
+    h, w = rgb.shape[:2]
+    fbox = _detect_face_box(rgb)
+    if fbox:
+        fx0, fy0, fx1, fy1 = fbox
+        side = min(w, h, max(int(h * 0.50), int((fy1 - fy0) * 2.8)))
+        hx0 = max(0, min(w - side, (fx0 + fx1) // 2 - side // 2))
+        hy0 = max(0, min(h - side, fy0 - int(side * 0.35)))
+    else:
+        side = min(w, int(h * 0.55))
+        hx0 = max(0, (w - side) // 2)
+        hy0 = 0
+    hx1, hy1 = hx0 + side, hy0 + side
+    if side < 128:
+        return pb, (hx0, hy0, hx1, hy1)
+
+    try:
+        pb_head = gmf.predict_fg_prob(rgb_im.crop((hx0, hy0, hx1, hy1)), biref_p, std_norm=True, use_sigmoid=True)
+    except Exception:
+        return pb, (hx0, hy0, hx1, hy1)
+
+    # Feather crop borders so 2nd-pass edges blend without seams into the full-frame mask
+    m = max(12, side // 16)
+    wx = np.ones(side, dtype=np.float32)
+    wy = np.ones(side, dtype=np.float32)
+    ramp = np.linspace(0.0, 1.0, m, dtype=np.float32)
+    if hx0 > 0:
+        wx[:m] = ramp
+    if hx1 < w:
+        wx[-m:] = ramp[::-1]
+    if hy0 > 0:
+        wy[:m] = ramp
+    if hy1 < h:
+        wy[-m:] = ramp[::-1]
+    weight = wy[:, None] * wx[None, :]
+
+    out = pb.copy()
+    sub = out[hy0:hy1, hx0:hx1]
+    out[hy0:hy1, hx0:hx1] = sub * (1.0 - weight) + np.minimum(sub, pb_head) * weight
+    return out, (hx0, hy0, hx1, hy1)
+
+
 def cutout_portrait_clean(im: Image.Image, comfy_dir: str = "") -> Image.Image:
-    """Clean full-body standing/fighting portrait: exterior flood-fill, trapped pocket removal, and halo defringing."""
+    """Clean full-body standing/fighting portrait: exterior flood-fill, head 2-pass pocket removal, and halo defringing."""
     base = cutout_solid_bg(im, cut_bottom=True)
     rgb = np.asarray(base)[:, :, :3]
     alpha = np.asarray(base)[:, :, 3].astype(np.float32) / 255.0
@@ -483,6 +531,7 @@ def cutout_portrait_clean(im: Image.Image, comfy_dir: str = "") -> Image.Image:
 
     biref_p, isnet_p = _resolve_rembg_models(comfy_dir)
     pb = pi = None
+    head_box = None
     rgb_im = Image.fromarray(rgb, mode="RGB")
     if biref_p:
         try:
@@ -495,16 +544,35 @@ def cutout_portrait_clean(im: Image.Image, comfy_dir: str = "") -> Image.Image:
         except Exception:
             pi = None
 
-    # Erase enclosed studio-white/cool pockets (between hair/arms/legs) where AI consensus says background.
+    # Restore interior white gear/boots mistakenly breached by RGB flood-fill when AI confidently predicts foreground
+    if pb is not None:
+        pi_ok = (pi >= 0.80) if pi is not None else False
+        recover = (alpha <= 0.05) & ((pb >= 0.85) | ((pb >= 0.65) & pi_ok))
+        recover[0, :] = recover[-1, :] = recover[:, 0] = recover[:, -1] = False
+        if np.any(recover):
+            alpha[recover] = np.clip((pb[recover] - 0.15) / 0.70, 0.0, 1.0)
+
+    # 2nd-pass high-res crop on head/hair so tight enclosed background pockets inside curls/strands are resolved
+    if biref_p and pb is not None and min(w, h) >= 384:
+        pb, head_box = _refine_head_fg_prob(rgb_im, rgb, pb, biref_p)
+
+    # Erase enclosed studio-white/cool pockets and non-white studio gradients where AI predicts background.
     # Never run AI-ignoring dark-ring removal on full-body portraits, or white boot toes/skirts/gloves get holed.
     if pb is not None and pi is not None:
-        bg_ai = is_bg_tone & (alpha > 0.05) & (pb < 0.48) & (pi < 0.48)
+        in_head = np.zeros((h, w), dtype=bool)
+        if head_box:
+            hx0, hy0, hx1, hy1 = head_box
+            in_head[hy0:hy1, hx0:hx1] = True
+        hair_bg = in_head & is_bg_tone & (pb < 0.48) & (pi < 0.88)
+        grad_bg = (pb < 0.22) & (pi < 0.35)
+        bg_ai = (alpha > 0.05) & ((is_bg_tone & (pb < 0.48) & (pi < 0.48)) | hair_bg | grad_bg)
         ncc, lbl, st, _ = cv2.connectedComponentsWithStats(bg_ai.astype(np.uint8), connectivity=8)
         for cid in range(1, ncc):
-            if int(st[cid, cv2.CC_STAT_AREA]) >= 12:
+            if int(st[cid, cv2.CC_STAT_AREA]) >= 6:
                 m = lbl == cid
-                p_min = np.minimum(pb[m], pi[m])
-                alpha[m] = np.minimum(alpha[m], np.clip((p_min - 0.30) / 0.18, 0.0, 1.0))
+                # Use pb directly for head pockets since ISNet misses tight gaps inside hair
+                p_ref = np.where(in_head[m], pb[m], np.minimum(pb[m], pi[m]))
+                alpha[m] = np.minimum(alpha[m], np.clip((p_ref - 0.30) / 0.18, 0.0, 1.0))
     elif (pb is not None) or (pi is not None):
         p_one = pb if pb is not None else pi
         bg_ai = is_bg_tone & (alpha > 0.05) & (p_one < 0.30)

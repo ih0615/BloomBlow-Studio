@@ -712,6 +712,16 @@
           <label>소체 스타일 (--style)</label>
           <select id="motStyle" onchange="loadProject(); updateExtractSummary();"></select>
         </div>
+        <div class="grid2" style="margin-top:6px;">
+          <div class="field">
+            <label>뒷머리 파츠 (모듈 · --hair-part)</label>
+            <select id="motHairPart" onchange="onModularHairChange()"></select>
+          </div>
+          <div class="field">
+            <label>앞머리 파츠 (모듈 · --hair-sub)</label>
+            <select id="motHairBangs" onchange="onModularHairChange()"></select>
+          </div>
+        </div>
         <div class="field" style="margin-top:6px;">
           <label>추출된 헤어 프롬프트 (--hair-prompt)</label>
           <textarea id="motHair" oninput="updateExtractSummary()">blonde hair, wavy hair, medium hair, shoulder-length hair, side-swept bangs</textarea>
@@ -1346,7 +1356,7 @@ const FIGHT_POSE_PRESETS = {
 const PROJECT_FIELD_IDS = [
   'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
   'illSeed', 'standLora', 'standPosePre', 'derSeed', 'derIp', 'fightPosePreset', 'fightPosePre', 'exprSeed', 'exprIp', 'exprPosePre',
-  'motStyle', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
+  'motStyle', 'motHairPart', 'motHairBangs', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
   'motMatchOutfit', 'bbFamily', 'bbGiven', 'bbNameOrder', 'bbAge', 'bbCountry', 'bbClass', 'bbArch', 'bbGrowth',
   'bbRange', 'bbOffense', 'bbDefense', 'bbMotif', 'bbCatch', 'bbProfile', 'bbSns', 'bbHashJp', 'bbHashEn',
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
@@ -1425,8 +1435,50 @@ function applyProjectState(stData, fallbackDefaults=false) {
     if (mr) state.viewFighting = mr;
   }
   syncPartTopState();
+  syncModularHairUi();
   updateExtractSummary();
   updatePromptPreviews();
+}
+
+const HAIR_PART_LABELS = {
+  slickback_base: 'slickback_base (올백 베이스)',
+  back_long: 'back_long (긴 생머리)',
+  back_twintail: 'back_twintail (트윈테일)',
+  back_ponytail: 'back_ponytail (하이 포니테일)',
+  back_bob: 'back_bob (단발 보브)',
+  back_braid: 'back_braid (외갈래 땋음)',
+  back_low_pony: 'back_low_pony (로우 포니테일)',
+  back_bun: 'back_bun (올림머리 번)',
+  back_wolf: 'back_wolf (울프컷)',
+  back_twinbraid: 'back_twinbraid (양갈래 땋음)',
+  bangs_parted: 'bangs_parted (가르마)',
+  bangs_blunt: 'bangs_blunt (일자 풀뱅)',
+  bangs_sideswept: 'bangs_sideswept (사선 옆머리)',
+  bangs_messy: 'bangs_messy (부스스 메쉬)',
+  bangs_hime: 'bangs_hime (히메컷)',
+  bangs_center: 'bangs_center (센터 커튼뱅)',
+};
+
+function effectiveMotionStyle() {
+  return document.getElementById('motHairPart')?.value ? '_bald_base' : (document.getElementById('motStyle')?.value || 'medium');
+}
+
+function syncModularHairUi() {
+  const hpEl = document.getElementById('motHairPart');
+  const hbEl = document.getElementById('motHairBangs');
+  const stEl = document.getElementById('motStyle');
+  if (!hpEl || !hbEl) return;
+  const active = !!hpEl.value;
+  hbEl.disabled = !active;
+  if (!active) hbEl.value = '';
+  if (stEl) stEl.style.opacity = active ? '0.55' : '';
+}
+
+function onModularHairChange() {
+  syncModularHairUi();
+  loadProject();
+  updateExtractSummary();
+  scheduleSaveProjectState();
 }
 
 function scheduleSaveProjectState() {
@@ -1446,10 +1498,21 @@ async function saveProjectStateNow() {
 async function init() {
   const st = await api('/api/status');
   state.styles = st.styles;
+  state.hairParts = st.hair_parts || { bald_base: false, back: [], bangs: [] };
   state.colors = st.colors;
   const stSel = document.getElementById('motStyle');
   stSel.innerHTML = st.styles.map(s => `<option value="${s}">${s}</option>`).join('');
   stSel.value = st.styles.includes('medium') ? 'medium' : st.styles[0];
+  const hpSel = document.getElementById('motHairPart');
+  const hbSel = document.getElementById('motHairBangs');
+  if (hpSel && hbSel) {
+    hpSel.innerHTML = '<option value="">사용 안 함 (기본 소체)</option>' +
+      state.hairParts.back.map(p => `<option value="${p}">${HAIR_PART_LABELS[p] || p}</option>`).join('');
+    hbSel.innerHTML = '<option value="">없음 (이마 노출)</option>' +
+      state.hairParts.bangs.map(p => `<option value="${p}">${HAIR_PART_LABELS[p] || p}</option>`).join('');
+    hpSel.disabled = !state.hairParts.bald_base;
+    syncModularHairUi();
+  }
 
   fillColorSelect('motAccent', false, 'black');
   fillColorSelect('motShorts', true, 'keep');
@@ -1598,7 +1661,7 @@ async function loadProject(persist=false) {
   const pdir = document.getElementById('projectDir').value.trim();
   const pname = pdir ? pdir.split(/[/\\]/).filter(Boolean).pop() : '-';
   document.getElementById('hdrProjPill').textContent = `작업: ${pname}`;
-  const style = document.getElementById('motStyle').value || 'medium';
+  const style = effectiveMotionStyle();
   try {
     const isFirstLoad = !state.loadedProjectDir;
     const switched = state.loadedProjectDir && state.loadedProjectDir !== pdir;
@@ -1621,7 +1684,7 @@ async function loadProject(persist=false) {
     if (switched || isFirstLoad) {
       if (state.project?.project_state) {
         applyProjectState(state.project.project_state, false);
-        const curStyle = document.getElementById('motStyle').value || 'medium';
+        const curStyle = effectiveMotionStyle();
         if (curStyle !== style) {
           state.project = await api(`/api/project?project_dir=${encodeURIComponent(pdir)}&style=${encodeURIComponent(curStyle)}`);
         }
@@ -1950,6 +2013,8 @@ function updatePromptPreviews() {
 
 function updateExtractSummary(sourceNote='') {
   const st = document.getElementById('motStyle').value;
+  const hp = document.getElementById('motHairPart')?.value || '';
+  const hb = hp ? (document.getElementById('motHairBangs')?.value || '') : '';
   const { body_type: body, topless, skirt: skirtOn } = readMotionFlags();
   const hair = document.getElementById('motHair').value.trim();
   const acc = readColorValue('motAccent', 'motAccentHex') || 'black';
@@ -1959,16 +2024,40 @@ function updateExtractSummary(sourceNote='') {
   const eye = readColorValue('motEye', 'motEyeHex') || '원본';
   const cuff = readColorValue('motCuff', 'motCuffHex') || '원본';
   const refName = (document.getElementById('motRef').value.trim().split(/[/\\]/).pop()) || '미지정';
+  const bodyLabel = hp
+    ? `<code>_bald_base</code> · <code>${hp}</code>${hb ? ` + <code>${hb}</code>` : ' (이마 노출)'}`
+    : `<code>${st}</code>`;
   document.getElementById('extractSummary').innerHTML =
     `<b>기준:</b> ${refName} ${sourceNote ? `<span style="color:var(--muted);font-size:11px;">(${sourceNote})</span>` : ''}<br/>` +
-    `<b>소체:</b> <code>${st}</code>${body !== 'standard' ? ` · <code>${body}</code>` : ''}${topless ? ' · <code>topless</code>' : ''}${skirtOn ? ' · <code>skirt</code>' : ''} · <b>상의:</b> <code>${acc}</code> · <b>하의:</b> <code>${shortsCol}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
+    `<b>소체:</b> ${bodyLabel}${body !== 'standard' ? ` · <code>${body}</code>` : ''}${topless ? ' · <code>topless</code>' : ''}${skirtOn ? ' · <code>skirt</code>' : ''} · <b>상의:</b> <code>${acc}</code> · <b>하의:</b> <code>${shortsCol}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
     `<b>헤어:</b> <span style="color:#cbd5e1;">${hair || '(없음)'}</span>`;
   const hl = hair.toLowerCase();
-  const isCustomNonPreset =
-    ['blunt', 'hime', 'drill', 'two-side up', 'two side up', 'half twin', 'half-twin', 'half up', 'half-up',
-     'twin braid', 'double braid', 'twin bun', 'double bun', 'two bun'].some(k => hl.includes(k)) ||
+  const hasLongTwin = (hl.includes('twintail') || hl.includes('twin tail') || hl.includes('twin-tail')) && ['very long', 'waist-length', 'waist length', 'hip-length', 'long hair', 'long twin'].some(k => hl.includes(k));
+  const hasBaseSub = ['very_long', 'wolf_cut', 'long', 'medium', 'short', 'bob'].includes(st) && (
+    [
+      'two-side up', 'two side up', 'half twin', 'half-twin',
+      'twin bun', 'twin buns', 'double bun', 'two bun',
+      'twin drill', 'twin drills', 'drill hair',
+      'twin braid', 'twin braids', 'double braid',
+      'low twintail', 'low twintails', 'low twin tail', 'low twin tails', 'low twin-tail', 'low pigtails',
+      'short ponytail', 'short pony tail', 'short pony',
+    ].some(k => hl.includes(k)) || hasLongTwin
+  );
+  const hasTopBun = st !== 'bun' && ['top bun', 'topknot', 'top knot', 'half bun', 'half-up bun', 'half up bun'].some(k => hl.includes(k));
+  const hasSideBraid = st !== 'braid' && ['side braid', 'single side braid', 'shoulder braid', 'ribbon braid'].some(k => hl.includes(k));
+  const hasAccSub = [
+    'ahoge', 'cowlick', 'antenna hair', 'hair intakes', 'hair intake',
+    'hime cut', 'hime', 'sidelocks', 'blunt sidelocks',
+    'hair over one eye', 'one eye covered', 'one-eye bangs', 'one eye bangs', 'peekaboo bangs',
+    'cornrows', 'cornrow', 'crown braid', 'braided scalp',
+    'hairband', 'headband', 'alice band', 'hair band', 'circlet', 'tiara',
+  ].some(k => hl.includes(k));
+  const hasSubPart = hasBaseSub || hasTopBun || hasSideBraid || hasAccSub;
+  const isCustomNonPreset = !hp && (
+    (!hasSubPart && st !== 'half_up' && ['drill', 'half twin', 'half-twin', 'half up', 'half-up', 'twin braid', 'double braid', 'twin bun', 'double bun', 'two bun', 'blunt', 'two-side up', 'two side up'].some(k => hl.includes(k))) ||
     (st === 'short_twin' && (hl.includes('long') || hl.includes('waist-length'))) ||
-    ((hl.includes('twintail') || hl.includes('twin tail') || hl.includes('pigtail')) && st !== 'short_twin');
+    ((hl.includes('twintail') || hl.includes('twin tail') || hl.includes('pigtail')) && st !== 'short_twin' && !hasSubPart)
+  );
   if (isCustomNonPreset) {
     document.getElementById('extractSummary').insertAdjacentHTML(
       'beforeend',
@@ -1981,10 +2070,23 @@ function updateExtractSummary(sourceNote='') {
 function inferStyleFromText(text, hairText='') {
   const hlow = (hairText || text || '').toLowerCase();
   const low = (text || '').toLowerCase();
-  const isLong = ['very long', 'waist-length', 'long hair'].some(k => hlow.includes(k)) || /\blong\b/.test(hlow);
-  const halfUp = ['two-side up', 'two side up', 'half twin', 'half-twin', 'half up', 'half-up'].some(k => low.includes(k));
+  const isVeryLong = ['very long', 'waist-length', 'waist length', 'thigh-length', 'absurdly long', 'hip-length'].some(k => hlow.includes(k) || low.includes(k));
+  const isLong = isVeryLong || ['long hair'].some(k => hlow.includes(k)) || /\blong\b/.test(hlow);
+  const subKeys = [
+    'two-side up', 'two side up', 'half twin', 'half-twin',
+    'twin bun', 'twin buns', 'double bun', 'two bun',
+    'twin drill', 'twin drills', 'drill hair',
+    'twin braid', 'twin braids', 'double braid',
+    'low twintail', 'low twintails', 'low twin tail', 'low twin tails', 'low twin-tail', 'low pigtails',
+    'short ponytail', 'short pony tail', 'short pony',
+    'top bun', 'topknot', 'top knot', 'half bun', 'half-up bun', 'half up bun',
+    'side braid', 'single side braid', 'shoulder braid', 'ribbon braid',
+  ];
+  const usesSubPart = subKeys.some(k => low.includes(k)) || ((low.includes('twintail') || low.includes('twin tail')) && isLong);
+  const halfUp = ['two-side up', 'two side up', 'half twin', 'half-twin'].some(k => low.includes(k));
   const rules = [
-    [['twintail', 'twin tail', 'twin drill', 'pigtail'], 'short_twin'],
+    [['half up', 'half-up'], 'half_up'],
+    [['twintail', 'twin tail', 'pigtail'], 'short_twin'],
     [['high pony'], 'high_pony'],
     [['side pony'], 'side_pony'],
     [['low pony'], 'low_pony'],
@@ -1992,14 +2094,19 @@ function inferStyleFromText(text, hairText='') {
     [['braid'], 'braid'],
     [['bun', 'odango'], 'bun'],
   ];
-  for (const [keys, st] of rules) {
-    if (keys.some(k => low.includes(k))) return st;
+  if (!usesSubPart) {
+    for (const [keys, st] of rules) {
+      if (keys.some(k => low.includes(k))) return st;
+    }
   }
+  if (['wolf cut', 'wolf_cut', 'wolfcut', 'mullet', 'shaggy hair'].some(k => hlow.includes(k) || low.includes(k))) return 'wolf_cut';
+  if (isVeryLong) return 'very_long';
   if (isLong) return 'long';
   if (hlow.includes('bob') || low.includes('bob')) return 'bob';
   if (['medium', 'shoulder-length'].some(k => low.includes(k))) return 'medium';
+  if (['very short', 'pixie cut', 'pixie', 'short hair'].some(k => hlow.includes(k) || low.includes(k)) || /\bshort\b/.test(hlow)) return 'short';
+  if (usesSubPart) return 'medium';
   if (halfUp) return 'short_twin';
-  if (hlow.includes('short hair') || /\bshort\b/.test(hlow)) return 'short';
   return 'medium';
 }
 
@@ -2504,9 +2611,13 @@ function openFrameModal(f) {
 }
 
 function motionPayload(framesList, overrides={}) {
+  const hp = document.getElementById('motHairPart')?.value || '';
+  const hb = hp ? (document.getElementById('motHairBangs')?.value || '') : '';
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
-    style: document.getElementById('motStyle').value,
+    style: effectiveMotionStyle(),
+    hair_part: hp,
+    hair_sub: hb,
     frames: framesList,
     hair_prompt: overrides.hair_prompt || document.getElementById('motHair').value.trim(),
     extra: document.getElementById('partExtra')?.value.trim() || '',
@@ -2678,7 +2789,7 @@ function buildAiScopePayload(scope) {
   return {
     project_dir: pdir,
     target: 'motion',
-    style: document.getElementById('motStyle').value,
+    style: effectiveMotionStyle(),
     skirt,
     topless,
     body_type,
