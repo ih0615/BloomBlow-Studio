@@ -132,8 +132,11 @@ def parse_args():
     p.add_argument("--ip-combine", default="concat", choices=("concat", "norm average", "average"))
     p.add_argument("--out-dir", default=os.path.join(COMFY_OUTPUT, "BloomBlowAuto"))
     p.add_argument("--split-passes", action="store_true", help="Experimental 2-pass split: bald body/outfit pass first, cropped head/hair pass second")
-    p.add_argument("--hair-part", default="", help="Optional separated main hair-part folder or name under _hair_parts/ aligned to --style body")
-    p.add_argument("--hair-sub", default="", help="Optional sub hair attachment pack overlaid onto main hair (e.g. side_up, bun, two_side_up_sub)")
+    p.add_argument("--hair-back", default="", help="Modular back hair part under _hair_parts/ (e.g. back_wolf, back_bun)")
+    p.add_argument("--hair-bangs", default="", help="Modular bangs part under _hair_parts/ (e.g. bangs_messy, bangs_blunt)")
+    p.add_argument("--hair-part", default="", help="Legacy alias for --hair-back (separated main hair-part under _hair_parts/)")
+    p.add_argument("--hair-sub", default="", help="Optional sub hair accessory pack (e.g. ahoge, headband) or legacy bangs pack")
+    p.add_argument("--hair-autonomy", default="auto", choices=("auto", "fixed", "free"), help="Hair autonomy for _bald_base modular parts")
     p.add_argument("--skip-existing", action="store_true", help="Skip frames whose output PNG already exists")
     p.add_argument("--no-gif", action="store_true", help="Skip writing per-motion animated GIFs into _motion_gifs")
     return p.parse_args()
@@ -154,6 +157,8 @@ SKIRT_COLORS = {
     "orange": (225, 122, 36),
     "brown": (128, 76, 48),
     "gray": (136, 142, 152),
+    "silver": (200, 206, 218),
+    "yellow": (228, 198, 48),
     "white": (238, 238, 240),
 }
 
@@ -198,6 +203,8 @@ CLOTH_COLOR_ALIASES = {
     "silver": (200, 206, 218),
     "grey": (136, 142, 152),
     "yellow": (228, 198, 48),
+    "golden": (218, 165, 42),
+    "hazel": (152, 112, 56),
     "magenta": (206, 66, 152),
     "crimson": (176, 28, 42),
     "scarlet": (204, 38, 42),
@@ -366,8 +373,8 @@ def resolve_outfit_colors(args) -> dict:
     if shorts_rgb is None and getattr(args, "skirt", False):
         shorts_rgb = skirt_col_txt or pick_skirt_color(skirt_prompt)
 
-    bottom_txt = skirt_prompt or str(ref_parts.get("bottom") or "")
-    trim_rgb = _infer_secondary_color(bottom_txt, shorts_rgb or skirt_rgb)
+    bottom_txt = (skirt_prompt if getattr(args, "skirt", False) else "") or str(ref_parts.get("bottom") or "")
+    trim_rgb = _infer_secondary_color(bottom_txt, shorts_rgb or skirt_rgb) or _infer_secondary_color(str(ref_parts.get("top") or ""), skirt_rgb)
 
     boots_txt = str(ref_parts.get("boots") or "")
     eff_boot_main = boot_rgb if boot_rgb is not None else (232, 236, 240)
@@ -958,8 +965,82 @@ def default_frame_anchors(mat_1254: np.ndarray) -> dict:
     }
 
 
-def _load_seed_rgba_mat(style: str, frame: str, hair_part: str = "", hair_sub: str = "") -> tuple[np.ndarray, np.ndarray, str, str]:
+MODULAR_BACK_TAGS = {
+    "slickback_base": "very short hair, slicked back hair, close-cropped hair",
+    "back_long": "long hair, straight hair",
+    "back_twintail": "twintails, long hair",
+    "back_ponytail": "high ponytail, long hair",
+    "back_bob": "short bob, bob cut, chin-length hair",
+    "back_braid": "single braid, long braided hair",
+    "back_low_pony": "low ponytail",
+    "back_bun": "high hair bun, single tight topknot bun, hair pulled back",
+    "back_wolf": "medium hair, shoulder-length hair, layered spiky hair, shaggy hair, flipped out ends",
+    "back_twinbraid": "twin braids, long braided hair",
+}
+MODULAR_BANGS_TAGS = {
+    "": "bare forehead, no bangs",
+    "bangs_parted": "parted bangs",
+    "bangs_blunt": "blunt bangs",
+    "bangs_sideswept": "side-swept bangs",
+    "bangs_messy": "messy bangs, spiky bangs",
+    "bangs_hime": "blunt bangs, hime cut, blunt sidelocks",
+    "bangs_center": "center part, curtain bangs",
+}
+
+
+def compose_modular_hair_prompt(free_hair: str, hair_back: str = "", hair_bangs: str = "") -> str:
+    """Ensure a modular character's hair prompt carries the canonical back length/shape and bangs tags."""
+    chunks = [c.strip() for c in (free_hair or "").split(",") if c.strip()]
+    low = ", ".join(chunks).lower()
+    back_tag = MODULAR_BACK_TAGS.get((hair_back or "").strip(), "")
+    bangs_tag = MODULAR_BANGS_TAGS.get((hair_bangs or "").strip(), "")
+    for tag_group in (back_tag, bangs_tag):
+        for tok in (t.strip() for t in tag_group.split(",") if t.strip()):
+            tl = tok.lower()
+            if tl not in low:
+                chunks.append(tok)
+                low = f"{low}, {tl}" if low else tl
+    return ", ".join(chunks)
+
+
+def _normalize_modular_args(
+    hair_part: str = "",
+    hair_sub: str = "",
+    hair_back: str = "",
+    hair_bangs: str = "",
+) -> tuple[str, str, str]:
+    """Resolve explicit hair_back / hair_bangs alongside legacy hair_part / hair_sub aliases."""
+    back = (hair_back or "").strip() or (hair_part or "").strip()
+    bangs = (hair_bangs or "").strip()
+    rem_subs: list[str] = []
+    for tok in (t.strip() for t in (hair_sub or "").split(",") if t.strip()):
+        if not bangs and tok.startswith("bangs_"):
+            bangs = tok
+        elif tok != bangs and tok not in rem_subs:
+            rem_subs.append(tok)
+    return back, bangs, ",".join(rem_subs)
+
+
+def _merge_bangs_sub(bangs: str = "", sub: str = "") -> str:
+    items: list[str] = []
+    for tok in [bangs, *(sub or "").split(",")]:
+        t = (tok or "").strip()
+        if t and t not in items:
+            items.append(t)
+    return ",".join(items)
+
+
+def _load_seed_rgba_mat(
+    style: str,
+    frame: str,
+    hair_part: str = "",
+    hair_sub: str = "",
+    hair_back: str = "",
+    hair_bangs: str = "",
+) -> tuple[np.ndarray, np.ndarray, str, str]:
     """Load sprite+material; for _bald_base, pre-composite _hair_parts layers directly onto the bald sprite."""
+    hair_part, hair_bangs, hair_sub = _normalize_modular_args(hair_part, hair_sub, hair_back, hair_bangs)
+    eff_sub = _merge_bangs_sub(hair_bangs, hair_sub)
     if style == "_bald_base":
         sprite_path = os.path.join(SEED_ROOT, "_bald_base", f"bald-{frame}.png")
         mat_path = os.path.join(SEED_ROOT, "_bald_base", f"bald-{frame}-material.png")
@@ -973,13 +1054,13 @@ def _load_seed_rgba_mat(style: str, frame: str, hair_part: str = "", hair_sub: s
         orig_1254 = np.asarray(im_s.convert("RGBA")).copy()
         mat_1254 = np.asarray(im_m.convert("RGB")).copy()
     if style != "_bald_base":
-        return orig_1254, mat_1254, hair_part, hair_sub
+        return orig_1254, mat_1254, hair_part, eff_sub
 
     layer_names: list[str] = []
     if hair_part:
         layer_names.append(hair_part)
     rem_subs: list[str] = []
-    for sub_item in [s.strip() for s in (hair_sub or "").split(",") if s.strip()]:
+    for sub_item in [s.strip() for s in eff_sub.split(",") if s.strip()]:
         cand_sub = sub_item if os.path.isdir(sub_item) else os.path.join(SEED_ROOT, "_sub_parts", sub_item)
         if os.path.isfile(os.path.join(cand_sub, "meta.json")):
             rem_subs.append(sub_item)
@@ -1436,6 +1517,24 @@ def stamp_lr_sub_frame(templates: dict, frame_anchors: dict, tier: str = "mid", 
     return canvas_r, canvas_m
 
 
+_FIXED_HAIR_BACKS = frozenset({"back_twinbraid", "back_braid", "back_twintail", "back_ponytail", "back_low_pony"})
+
+
+def resolve_seed_hair_match(style: str, hair_prompt: str, orig_hair_part: str = "", hair_autonomy: str = "auto") -> bool:
+    """Decide whether to lock hair to the seed/part Canny (True=fixed) or let it follow standing ref (False=free)."""
+    hp_low = (hair_prompt or "").lower()
+    if style == "_bald_base" and orig_hair_part:
+        mode = (hair_autonomy or "auto").strip().lower()
+        if mode == "free":
+            return False
+        if any(k in hp_low for k in ("wavy", "curly", "curls", "drill")):
+            return False
+        if mode == "fixed":
+            return True
+        return orig_hair_part in _FIXED_HAIR_BACKS
+    return _seed_style_matches_hair(style, hair_prompt)
+
+
 def prepare_inputs(
     style: str,
     frame: str,
@@ -1457,13 +1556,19 @@ def prepare_inputs(
     split_passes: bool = False,
     hair_part: str = "",
     hair_sub: str = "",
+    hair_back: str = "",
+    hair_bangs: str = "",
+    hair_autonomy: str = "auto",
 ) -> tuple[str, str, str, dict]:
     stem = f"seed-{style}-{frame}"
     forehead_open = is_forehead_open(hair_prompt)
     fh_base_applied = False
     size = 1024
+    hair_part, hair_bangs, hair_sub = _normalize_modular_args(hair_part, hair_sub, hair_back, hair_bangs)
     orig_hair_part = hair_part
-    orig_1254, mat_1254, hair_part, hair_sub = _load_seed_rgba_mat(style, frame, hair_part, hair_sub)
+    orig_1254, mat_1254, hair_part, hair_sub = _load_seed_rgba_mat(
+        style, frame, hair_part, hair_sub, hair_back=hair_part, hair_bangs=hair_bangs,
+    )
     if forehead_open and style != "_bald_base":
         orig_1254, mat_1254, fh_base_applied = apply_forehead_base(orig_1254, mat_1254, style, frame)
     slim_px = resolve_slim_px(body_type)
@@ -1506,11 +1611,7 @@ def prepare_inputs(
     is_twin_tails = ("twintail" in hp_low or "twin tail" in hp_low or ("twin" in hp_low and "braid" not in hp_low))
     is_twin_up = is_twin_tails or any(k in hp_low for k in ("two-side up", "two side up", "half twin", "half-twin", "half up", "half-up", "pigtail"))
     is_tied_up = is_twin_up or any(k in hp_low for k in ("pony", "bun", "updo"))
-    if style == "_bald_base" and orig_hair_part:
-        # Pre-composited _hair_parts already animate the exact silhouette unless wavy/curly transformation is requested
-        seed_hair_match = not any(k in hp_low for k in ("wavy", "curly", "curls", "drill"))
-    else:
-        seed_hair_match = _seed_style_matches_hair(style, hair_prompt)
+    seed_hair_match = resolve_seed_hair_match(style, hair_prompt, orig_hair_part, hair_autonomy)
 
     if seed_hair_match:
         # Preserve frame-by-frame animated seed silhouette using a tight halo instead of wide empty-space hair expansion
@@ -2192,9 +2293,29 @@ def run_comfy(
         neg += ", both eyes visible, eye visible through hair, visible eyeball, translucent hair"
     if "cornrows" in hs:
         hair_pos += ", (cornrows, braided scalp, swept back hair:1.30)"
-    forehead_open = any(k in hp_low for k in FOREHEAD_OPEN_KEYS)
-    if forehead_open:
-        no_bangs_req = any(k in hp_low for k in ("no bangs", "swept back", "pulled back", "all back", "slicked back"))
+    explicit_back = getattr(args, "hair_back", "") or getattr(args, "hair_part", "") or ""
+    explicit_bangs = getattr(args, "hair_bangs", "") or next((s.strip() for s in hs.split(",") if s.strip().startswith("bangs_")), "")
+    if explicit_back:
+        hair_pos = compose_modular_hair_prompt(hair_pos, explicit_back, explicit_bangs)
+        raw_hp = args.hair_prompt or ""
+        hp_low = raw_hp.lower() if not explicit_bangs else f"{raw_hp} {MODULAR_BANGS_TAGS.get(explicit_bangs, '')}".lower()
+    if "animal" not in hp_low and "cat ear" not in hp_low and "fox ear" not in hp_low and "wolf ear" not in hp_low and "horn" not in hp_low:
+        neg += ", animal ears, wolf ears, fox ears, cat ears, tail"
+    if getattr(args, "style", "") == "_bald_base" and explicit_back and not explicit_bangs:
+        no_bangs_req = True
+        forehead_open = True
+    else:
+        forehead_open = any(k in hp_low for k in FOREHEAD_OPEN_KEYS) and not (explicit_bangs in ("bangs_blunt", "bangs_sideswept", "bangs_messy", "bangs_hime"))
+        no_bangs_req = any(k in hp_low for k in ("no bangs", "swept back", "pulled back", "all back", "slicked back")) and not explicit_bangs
+    if explicit_bangs in ("bangs_center", "bangs_parted"):
+        b_tag = MODULAR_BANGS_TAGS.get(explicit_bangs, "parted bangs")
+        hair_pos += f", ({b_tag}:1.25)"
+        neg += ", blunt bangs, thick bangs, hair over eyes"
+    elif explicit_bangs:
+        b_tag = MODULAR_BANGS_TAGS.get(explicit_bangs, "")
+        if b_tag:
+            hair_pos += f", ({b_tag}:1.25)"
+    elif forehead_open:
         if no_bangs_req:
             hair_pos = re.sub(r"\bparted\s+bangs\b,?\s*", "", hair_pos, flags=re.IGNORECASE).strip(" ,")
             hair_pos += ", (bare forehead, forehead, hair pulled back, clean hairline:1.30)"
@@ -3108,6 +3229,9 @@ def run_split_frame(
         split_passes=True,
         hair_part=getattr(args, "hair_part", ""),
         hair_sub=getattr(args, "hair_sub", ""),
+        hair_back=getattr(args, "hair_back", ""),
+        hair_bangs=getattr(args, "hair_bangs", ""),
+        hair_autonomy=getattr(args, "hair_autonomy", "auto"),
     )
     sp = ctx["split"]
     stem = f"seed-{args.style}-{fr}"
@@ -3291,6 +3415,72 @@ def resolve_default_hair_sub(hair_prompt: str, style: str = "") -> str:
     return ",".join(subs)
 
 
+def _has_hair_part_asset(name: str) -> bool:
+    return bool(name) and os.path.isfile(os.path.join(SEED_ROOT, "_hair_parts", name, f"hair-{name}-idle-1.png"))
+
+
+_MODULAR_BACK_RULES = (
+    ("back_twinbraid", ("twin braid", "twin braids", "double braid", "double braids", "braided pigtails", "pigtail braids", "two braids")),
+    ("back_braid", ("braid", "braided", "french braid", "single braid", "side braid")),
+    ("back_twintail", ("twintail", "twin tail", "twin-tail", "pigtail", "two-side up", "two side up", "half twin", "half-twin", "twin drill", "drill hair")),
+    ("back_low_pony", ("low pony", "low-pony", "low ponytail", "nape pony")),
+    ("back_ponytail", ("ponytail", "pony tail", "high pony", "side pony", "short pony")),
+    ("back_bun", ("hair bun", "single bun", "high bun", "top bun", "topknot", "top knot", "chignon", "odango", "double bun", "twin bun")),
+    ("back_wolf", ("wolf cut", "wolf_cut", "wolfcut", "mullet", "shaggy")),
+    ("back_bob", ("bob", "chin-length", "chin length", "medium", "shoulder-length", "shoulder length")),
+    ("back_long", ("very long", "waist-length", "waist length", "thigh-length", "hip-length", "long hair", "hime")),
+    ("slickback_base", ("slicked back", "slick back", "slickback", "pixie", "very short", "buzz", "cropped", "short hair")),
+)
+_MODULAR_BANGS_RULES = (
+    ("bangs_hime", ("hime cut", "hime", "blunt sidelocks", "princess cut", "hime locks")),
+    ("bangs_center", ("center part", "center-part", "centre part", "curtain bangs", "middle part", "middle-part", "m-shaped bangs")),
+    ("bangs_blunt", ("blunt bangs", "straight bangs", "full bangs", "heavy bangs", "thick bangs", "flat bangs")),
+    ("bangs_sideswept", ("side-swept", "side swept", "sideswept", "swept bangs", "diagonal bangs", "asymmetrical bangs", "side bangs")),
+    ("bangs_messy", ("messy bangs", "spiky bangs", "layered bangs", "wispy bangs", "choppy bangs", "feathered bangs", "shaggy bangs", "hair between eyes")),
+    ("bangs_parted", ("parted bangs", "split bangs")),
+)
+_MODULAR_BARE_KEYS = (
+    "forehead", "swept back", "slicked back", "slick back", "slickback", "hair pulled back", "bangs pinned back",
+)
+
+
+def infer_modular_hair(hair_prompt: str, full_text: str = "") -> tuple[str, str]:
+    """Infer (_bald_base) modular (back_part, bangs_part) from hair prompt; returns ('', '') if assets missing."""
+    if not os.path.isfile(os.path.join(SEED_ROOT, "_bald_base", "bald-idle-1.png")):
+        return "", ""
+    hlow = (hair_prompt or "").lower()
+    low = (full_text or hair_prompt or "").lower()
+
+    back = ""
+    for name, keys in _MODULAR_BACK_RULES:
+        if any(k in hlow or k in low for k in keys):
+            back = name
+            break
+        if name == "back_bun" and re.search(r"\bbun\b", hlow or low):
+            back = name
+            break
+        if name == "back_long" and re.search(r"\blong\b", hlow):
+            back = name
+            break
+        if name == "slickback_base" and re.search(r"\bshort\b", hlow):
+            back = name
+            break
+    if not back:
+        back = "back_long"
+    if not _has_hair_part_asset(back):
+        return "", ""
+
+    if "no bangs" in hlow:
+        bangs = ""
+    else:
+        bangs = next((name for name, keys in _MODULAR_BANGS_RULES if any(k in hlow for k in keys)), None)
+        if bangs is None:
+            bangs = "" if any(k in hlow for k in _MODULAR_BARE_KEYS) else "bangs_parted"
+    if bangs and not _has_hair_part_asset(bangs):
+        bangs = ""
+    return back, bangs
+
+
 def resolve_default_hair_part(style: str, hair_prompt: str) -> str:
     """Fallback to `_hair_parts/<style>_two_side_up` only if `_sub_parts/two_side_up` is unavailable."""
     if resolve_default_hair_sub(hair_prompt, style):
@@ -3305,7 +3495,15 @@ def resolve_default_hair_part(style: str, hair_prompt: str) -> str:
 
 def main():
     args = parse_args()
-    if not getattr(args, "hair_part", "") and not getattr(args, "hair_sub", ""):
+    hb, hbg, hsb = _normalize_modular_args(
+        getattr(args, "hair_part", ""), getattr(args, "hair_sub", ""),
+        getattr(args, "hair_back", ""), getattr(args, "hair_bangs", ""),
+    )
+    args.hair_back = hb
+    args.hair_bangs = hbg
+    args.hair_part = hb
+    args.hair_sub = hsb
+    if args.style != "_bald_base" and not args.hair_part and not args.hair_bangs and not args.hair_sub:
         args.hair_sub = resolve_default_hair_sub(args.hair_prompt, args.style)
         if not args.hair_sub:
             args.hair_part = resolve_default_hair_part(args.style, args.hair_prompt)
@@ -3321,7 +3519,7 @@ def main():
     if args.ref_image:
         assert os.path.exists(args.ref_image), f"Missing --ref-image: {args.ref_image}"
         ref_fn = stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
-        if getattr(args, "split_passes", False) or getattr(args, "hair_part", "") or getattr(args, "hair_sub", ""):
+        if getattr(args, "split_passes", False) or getattr(args, "hair_part", "") or getattr(args, "hair_bangs", "") or getattr(args, "hair_sub", ""):
             hp_crop = 0.46 if any(k in (args.hair_prompt or "").lower() for k in ("very long", "waist", "hip", "long hair")) else 0.35
             head_ref_fn = stage_head_crop_ref(args.ref_image, f"{work_prefix}_headref.png", crop_frac=hp_crop)
     anchor_arg = getattr(args, "anchor_ref", "")
@@ -3338,7 +3536,7 @@ def main():
         if args.skip_existing and os.path.exists(out_png):
             print(f"[{i}/{len(frames)}] Skip existing {fr}", flush=True)
             continue
-        if getattr(args, "split_passes", False) or getattr(args, "hair_part", "") or getattr(args, "hair_sub", ""):
+        if getattr(args, "split_passes", False) or getattr(args, "hair_part", "") or getattr(args, "hair_bangs", "") or getattr(args, "hair_sub", ""):
             gen_path, anc_p1, anc_p2, ctx, t_p1, t_p2 = run_split_frame(
                 args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,
             )

@@ -927,8 +927,15 @@ def _run_motion_job(params: dict):
         req_frames = params.get("frames") or ["all"]
         frames = gmf.order_frames_anchor_first(gmf.list_all_frames(style) if req_frames == ["all"] else list(req_frames))
         skip_existing = bool(params.get("skip_existing", False))
-        hair_part = _validate_hair_tokens((params.get("hair_part") or "").strip(), allow_sub=False)
+        hair_back_raw = (params.get("hair_back") or params.get("hair_part") or "").strip()
+        hair_bangs_raw = (params.get("hair_bangs") or "").strip()
+        hair_part = _validate_hair_tokens(hair_back_raw, allow_sub=False)
+        hair_bangs = _validate_hair_tokens(hair_bangs_raw, allow_sub=False)
         hair_sub = _validate_hair_tokens((params.get("hair_sub") or "").strip(), allow_sub=True)
+        hair_part, hair_bangs, hair_sub = gmf._normalize_modular_args(hair_part, hair_sub, hair_part, hair_bangs)
+        hair_autonomy = (params.get("hair_autonomy") or "auto").strip().lower()
+        if hair_autonomy not in ("auto", "fixed", "free"):
+            hair_autonomy = "auto"
 
         args = argparse.Namespace(
             style=style,
@@ -953,15 +960,18 @@ def _run_motion_job(params: dict):
             canny_strength=float(params.get("canny_strength", 0.55)),
             denoise=float(params.get("denoise", 1.0)),
             seed=int(params.get("seed", 42)),
+            hair_back=hair_part,
+            hair_bangs=hair_bangs,
             hair_part=hair_part,
             hair_sub=hair_sub,
+            hair_autonomy=hair_autonomy,
             split_passes=bool(params.get("split_passes", False)),
         )
-        if style != "_bald_base" and not args.hair_part and not args.hair_sub:
+        if style != "_bald_base" and not args.hair_part and not args.hair_bangs and not args.hair_sub:
             args.hair_sub = gmf.resolve_default_hair_sub(params.get("hair_prompt", ""), style)
             if not args.hair_sub:
                 args.hair_part = gmf.resolve_default_hair_part(style, params.get("hair_prompt", ""))
-        if args.hair_part or args.hair_sub:
+        if args.hair_part or args.hair_bangs or args.hair_sub:
             args.split_passes = True
         colors = gmf.resolve_outfit_colors(args)
 
@@ -996,8 +1006,9 @@ def _run_motion_job(params: dict):
                 _log(f"[{idx}/{len(frames)}] 스킵: {fr}")
                 continue
             if args.split_passes:
-                _hp_tag = "+".join(x for x in (args.hair_part, args.hair_sub) if x)
-                _log(f"[{idx}/{len(frames)}] 워크플로우 2(2-Pass{f' · {_hp_tag}' if _hp_tag else ''}) 실행 중: {fr} (seed={args.seed})")
+                _hp_tag = "+".join(x for x in (args.hair_part, args.hair_bangs, args.hair_sub) if x)
+                _auto_tag = f" · {args.hair_autonomy}" if (style == "_bald_base" and args.hair_part) else ""
+                _log(f"[{idx}/{len(frames)}] 워크플로우 2(2-Pass{f' · {_hp_tag}' if _hp_tag else ''}{_auto_tag}) 실행 중: {fr} (seed={args.seed})")
                 try:
                     gen_path, anc_p1, anc_p2, ctx, _, _ = gmf.run_split_frame(
                         args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,

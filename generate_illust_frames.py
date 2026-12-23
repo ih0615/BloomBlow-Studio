@@ -100,6 +100,8 @@ def parse_custom_parts(custom_prompt: str = "", raw_parts: dict | None = None) -
     """Normalize structured character parts or split a legacy flat prompt into named parts."""
     if isinstance(raw_parts, dict) and (any(str(raw_parts.get(k) or "").strip() for k in CUSTOM_PART_KEYS) or "topless" in raw_parts or "body" in raw_parts):
         out = {k: str(raw_parts.get(k) or "").strip() for k in CUSTOM_PART_KEYS}
+        out["hair_back"] = str(raw_parts.get("hair_back") or "").strip()
+        out["hair_bangs"] = str(raw_parts.get("hair_bangs") or "").strip()
         out["topless"] = bool(raw_parts.get("topless", False)) or gmf.detect_topless(out["top"])
         if out["topless"] and gmf.detect_topless(out["top"]):
             out["top"] = ""
@@ -179,7 +181,10 @@ def join_custom_parts(
 ) -> str:
     """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
-    hair = gmf.normalize_hair_prompt(parts.get("hair", ""))
+    raw_hair = parts.get("hair", "")
+    if (parts.get("hair_back") or "").strip():
+        raw_hair = gmf.compose_modular_hair_prompt(raw_hair, parts.get("hair_back", ""), parts.get("hair_bangs", ""))
+    hair = gmf.normalize_hair_prompt(raw_hair)
     if emphasize_parts and hair:
         if ":" not in hair:
             hair = re.sub(
@@ -230,6 +235,8 @@ def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bo
     negs = []
     if "choker" not in cust_low and "collar" not in cust_low:
         negs.append("choker, neck ribbon, collar")
+    if not any(k in cust_low for k in ("animal ear", "cat ear", "fox ear", "wolf ear", "bunny ear", "dog ear", "horns")):
+        negs.append("animal ears, wolf ears, fox ears, cat ears, tail")
     # Put direct hair-color conflicts in Chunk 1 before longer outfit/skirt guards
     hair_txt = (parts_obj.get("hair") or "").strip().lower()
     hair_col = gmf.first_color_name(hair_txt, gmf.EXTRA_HAIR_COLORS)
@@ -1313,13 +1320,13 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            # Dual style transfer (full standing + 2x2 head/gear collage) locks cuffs/waistband/boots/props without linear washout
-            use_ip = min(ip_weight, 0.38)
-            use_end = 0.58
+            # Dual style transfer (full standing + 2x2 head/gear collage) locks hair length/silhouette, cuffs, waistband, boots
+            use_ip = min(max(ip_weight, 0.38), 0.48)
+            use_end = 0.74
             use_wt = "style transfer"
-            use_face_ref = "" if no_bra else fight_gear_ref_fn
-            use_face_ip = 0.0 if no_bra else min(ip_weight, 0.32)
-            use_face_end = 0.58
+            use_face_ref = face_ref_fn if no_bra else fight_gear_ref_fn
+            use_face_ip = 0.28 if no_bra else min(max(ip_weight, 0.32), 0.38)
+            use_face_end = 0.74
             use_face_wt = "style transfer"
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
@@ -1351,8 +1358,9 @@ def run_derived(
                 use_ip = min(ip_weight, 0.34 if sid == "02_talk" else (0.40 if sid == "05_flat" else 0.38))
                 init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "style transfer", 0.52
             else:
-                use_lora = max(0.45, lora_str * 0.65)
-                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(ip_weight, 0.36), "style transfer", 0.38
+                # Lock 01_neutral's hair length/bangs to Standing via bust style-transfer (avoid face_ref linear crop which leaks raised gloves)
+                use_lora = max(0.55, lora_str * 0.72)
+                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(max(ip_weight, 0.44), 0.54), "style transfer", 0.72
 
         # Decouple derived slots from standing's exact noise layout while keeping custom user seeds and stable all/expr_all offsets.
         if ref_seed is not None and seed_base == int(ref_seed):
@@ -1387,8 +1395,8 @@ def run_derived(
                         log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 자연스러운 약 3/4 각도 재시도 (seed={slot_seed + 31})...")
                     src2 = _exec_slot(
                         pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
-                        ref_fn=expr_face_ref_fn, ip_weight=min(ip_weight, 0.32), ip_end=0.35, ip_weight_type="linear",
-                        face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=0.72,
+                        ref_fn=expr_face_ref_fn, ip_weight=min(max(ip_weight, 0.42), 0.50), ip_end=0.72, ip_weight_type="style transfer",
+                        face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=0.62, face_weight_type=use_face_wt,
                         init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
                         canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
                         prefix=f"BloomBlowAutoTmp/{sid}_r", is_cancelled=is_cancelled,
@@ -1587,15 +1595,28 @@ def _describe_hair_hex(hair_hex: str) -> str:
     return "brown hair"
 
 
+_COLOR_SYNONYMS = {"golden": "gold", "grey": "gray"}
+
+
+def _normalize_extracted_color(name: str) -> str:
+    c = _COLOR_SYNONYMS.get((name or "").strip().lower(), (name or "").strip().lower())
+    if not c:
+        return ""
+    if c in gmf.SKIRT_COLORS:
+        return c
+    rgb = gmf.CLOTH_COLOR_ALIASES.get(c)
+    return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}" if rgb else ""
+
+
 def _extract_part_color(cl: str, part_re: str) -> str:
     """Extract color word closest to the target part (handles 'black boxing gloves with white cuffs')."""
-    color_alt = "|".join(re.escape(c) for c in gmf.SKIRT_COLORS)
+    color_alt = "|".join(re.escape(c) for c in gmf.CLOTH_COLOR_ALIASES)
     matches = re.findall(rf"\b({color_alt})(?:\s+\w+){{0,2}}\s+{part_re}", cl)
     if matches:
-        return matches[-1]
+        return _normalize_extracted_color(matches[-1])
     if "glove" in part_re and " with " in cl:
-        return gmf.first_color_name(cl.split(" with ", 1)[0])
-    return gmf.first_color_name(cl)
+        return _normalize_extracted_color(gmf.first_color_name(cl.split(" with ", 1)[0], gmf.CLOTH_COLOR_ALIASES))
+    return _normalize_extracted_color(gmf.first_color_name(cl, gmf.CLOTH_COLOR_ALIASES))
 
 
 def extract_from_ref(ref_path: str) -> dict:
@@ -1651,11 +1672,16 @@ def extract_from_ref(ref_path: str) -> dict:
             body_type = parts_obj["body"]
         parts_obj["body"] = body_type
         cp = join_custom_parts(parts_obj, include_lower=True) or cp
-        hair_prompt = parts_obj["hair"]
+        hair_prompt = gmf.compose_modular_hair_prompt(
+            parts_obj["hair"], parts_obj.get("hair_back", ""), parts_obj.get("hair_bangs", ""),
+        ) if parts_obj.get("hair_back") else parts_obj["hair"]
         style = infer_style_from_text(cp, hair_prompt)
         if parts_obj["eyes"]:
             eye_color = _extract_part_color(parts_obj["eyes"].lower(), r"eyes?\b")
-        top_bot_col = gmf.first_color_name((parts_obj["top"] or "").lower()) or gmf.first_color_name((parts_obj["bottom"] or "").lower())
+        top_bot_col = _normalize_extracted_color(
+            gmf.first_color_name((parts_obj["top"] or "").lower(), gmf.CLOTH_COLOR_ALIASES)
+            or gmf.first_color_name((parts_obj["bottom"] or "").lower(), gmf.CLOTH_COLOR_ALIASES)
+        )
         if top_bot_col:
             accent_color = top_bot_col
         if parts_obj["bottom"]:
@@ -1676,8 +1702,18 @@ def extract_from_ref(ref_path: str) -> dict:
         hword = _describe_hair_hex(hair_hex) or "brown hair"
         hair_prompt = f"{hword}, {style} hair, side-swept bangs"
 
+    exp_back = str(parts_obj.get("hair_back") or "").strip() if parts_obj else ""
+    exp_bangs = str(parts_obj.get("hair_bangs") or "").strip() if parts_obj else ""
+    if exp_back:
+        hair_back, hair_bangs = exp_back, exp_bangs
+    else:
+        hair_back, hair_bangs = gmf.infer_modular_hair(hair_prompt, cp)
     return {
         "style": style,
+        "hair_back": hair_back,
+        "hair_bangs": hair_bangs,
+        "hair_part": hair_back,
+        "hair_sub": hair_bangs,
         "body_type": body_type,
         "hair_prompt": hair_prompt,
         "hair_hex": hair_hex,
