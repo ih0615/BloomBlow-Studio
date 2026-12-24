@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.1
+- **스튜디오 UI·편집 기능 강화**: 줌·배경 토글·마술봉(`Magic Wand`) 색상 선택을 지원하는 알파 지우개 에디터, `.bbpack` 불러오기 및 인게임 프리뷰, 표정 시드/IP 컨트롤 및 모션 시드 표시, 프로젝트 상태 자동 복구·비프리셋 헤어 안내 추가
+- **파이팅 포즈·표정 8종 품질 및 일관성 개선**: 4종 파이팅 스탠스 프리셋(`high_guard`·`low_guard`·`compact_guard`·`lead_guard`) 분리, 스탠딩 기준 `DualIP`·색상·Lab 피부톤 정렬, `01_neutral` 3/4 흉상 기준 `02..08` 표정 정합, `BiRefNet-ToonOut + isnet-anime` 합의 기반 누끼 전환 및 외곽·하이라이트 보존
+- **모션 생성(`1280` 업스케일)·헤어·의상 안정화**: `prepare_inputs` `1280` 작업 해상도 상향, 감은 눈·정수리 프레임(`backfall`·`canvas_rise`·`getup`·`lose`·`sway`) 보정, `wavy hair`·`one-side up` 방향 제어·앞머리/머리끈 보호, 내부 trapped-white 제거(`clean_trapped_hair_white`), `topless` IP-Adapter/LoRA 균형 및 치마 허리밴드·하의 색상 일관성 유지
+- **`.bbpack` 최신 툴킷(`v0.1.24`) 규격 반영**: `build_bbpack` 아틀라스 셀 RGB+A 저장 bbox 및 하단 투명 패딩(`Y=1254`) 보존으로 인게임 하단 앵커 정렬·`unpack`/`import_bbpack` 왕복 호환성 확보
+
 ## v1.2.0
 - **체형 옵션(`standard` / `slim` / `slender`) 도입**: `cv2.distanceTransform` 법선 방향 `cv2.remap`으로 머리·글러브·부츠 크기는 유지하면서 소체 몸통·팔·다리 먹선과 의상 트림을 안쪽으로 축소(2단계 파트 입력·파이팅 Canny·모션 일괄 연동)
 - **파트별 캐릭터 입력 & 자동 연동 일원화**: `머리카락`·`눈`·`상의(topless)`·`하의(skirt 자동 감지)`·`글러브·커프`·`신발`·`체형`·`기타` 분리 입력, 한 줄 붙여넣기 분배, 5단계 `하의 색(--shorts-color)` 독립 지원
