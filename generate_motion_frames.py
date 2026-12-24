@@ -4,6 +4,7 @@ import argparse
 import gc
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -130,6 +131,12 @@ def parse_args():
     p.add_argument("--anchor-ref", default="", help="Optional motion anchor frame PNG (e.g. idle-1)")
     p.add_argument("--ip-combine", default="concat", choices=("concat", "norm average", "average"))
     p.add_argument("--out-dir", default=os.path.join(COMFY_OUTPUT, "BloomBlowAuto"))
+    p.add_argument("--split-passes", action="store_true", help="Experimental 2-pass split: bald body/outfit pass first, cropped head/hair pass second")
+    p.add_argument("--hair-back", default="", help="Modular back hair part under _hair_parts/ (e.g. back_wolf, back_bun)")
+    p.add_argument("--hair-bangs", default="", help="Modular bangs part under _hair_parts/ (e.g. bangs_messy, bangs_blunt)")
+    p.add_argument("--hair-part", default="", help="Legacy alias for --hair-back (separated main hair-part under _hair_parts/)")
+    p.add_argument("--hair-sub", default="", help="Optional sub hair accessory pack (e.g. ahoge, headband) or legacy bangs pack")
+    p.add_argument("--hair-autonomy", default="auto", choices=("auto", "fixed", "free"), help="Hair autonomy for _bald_base modular parts")
     p.add_argument("--skip-existing", action="store_true", help="Skip frames whose output PNG already exists")
     p.add_argument("--no-gif", action="store_true", help="Skip writing per-motion animated GIFs into _motion_gifs")
     return p.parse_args()
@@ -150,6 +157,8 @@ SKIRT_COLORS = {
     "orange": (225, 122, 36),
     "brown": (128, 76, 48),
     "gray": (136, 142, 152),
+    "silver": (200, 206, 218),
+    "yellow": (228, 198, 48),
     "white": (238, 238, 240),
 }
 
@@ -194,6 +203,8 @@ CLOTH_COLOR_ALIASES = {
     "silver": (200, 206, 218),
     "grey": (136, 142, 152),
     "yellow": (228, 198, 48),
+    "golden": (218, 165, 42),
+    "hazel": (152, 112, 56),
     "magenta": (206, 66, 152),
     "crimson": (176, 28, 42),
     "scarlet": (204, 38, 42),
@@ -220,7 +231,12 @@ def pick_skirt_color(prompt: str) -> tuple[int, int, int]:
     return parse_color(prompt) or (42, 46, 54)
 
 
-def recolor_part(img: np.ndarray, mask: np.ndarray, target_rgb: tuple[int, int, int]) -> np.ndarray:
+def recolor_part(
+    img: np.ndarray,
+    mask: np.ndarray,
+    target_rgb: tuple[int, int, int],
+    spec_strength: float | None = None,
+) -> np.ndarray:
     """Recolor masked pixels while preserving satin specular sheen, shading contrast, and dark outlines."""
     if not np.any(mask):
         return img
@@ -247,7 +263,8 @@ def recolor_part(img: np.ndarray, mask: np.ndarray, target_rgb: tuple[int, int, 
 
     new_rgb = np.clip(tgt[None, None, :] * shade[:, :, None], 0.0, 1.0)
     hi = np.clip((lum - (p50 + 0.25 * (p90 - p50))) / max(0.06, p90 - p50), 0.0, 1.0)
-    spec_strength = 0.42 if tgt_l < 0.35 else (0.55 if tgt_l < 0.72 else 0.75)
+    if spec_strength is None:
+        spec_strength = 0.42 if tgt_l < 0.35 else (0.55 if tgt_l < 0.72 else 0.75)
     spec = (hi ** 1.4) * spec_strength
     new_rgb = new_rgb * (1.0 - spec[:, :, None]) + spec[:, :, None]
 
@@ -357,8 +374,8 @@ def resolve_outfit_colors(args) -> dict:
     if shorts_rgb is None and getattr(args, "skirt", False):
         shorts_rgb = skirt_col_txt or pick_skirt_color(skirt_prompt)
 
-    bottom_txt = skirt_prompt or str(ref_parts.get("bottom") or "")
-    trim_rgb = _infer_secondary_color(bottom_txt, shorts_rgb or skirt_rgb)
+    bottom_txt = (skirt_prompt if getattr(args, "skirt", False) else "") or str(ref_parts.get("bottom") or "")
+    trim_rgb = _infer_secondary_color(bottom_txt, shorts_rgb or skirt_rgb) or _infer_secondary_color(str(ref_parts.get("top") or ""), skirt_rgb)
 
     boots_txt = str(ref_parts.get("boots") or "")
     eff_boot_main = boot_rgb if boot_rgb is not None else (232, 236, 240)
@@ -427,18 +444,257 @@ def build_face_hair_masks(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.n
     return hair_raw, hair_zone, eye_protect, bool(np.any(eye_raw))
 
 
-def _extract_tie_color(hair_prompt: str) -> str:
-    """Return explicit ribbon/tie color name from hair prompt (e.g. 'white' from 'white ribbon')."""
+MULTI_HAIR_KEYS = (
+    "multicolor", "rainbow", "two-tone", "two tone", "gradient", "ombre",
+    "colored inner", "inner hair", "streaked", "hair streak", "streaks", "streak", "highlight",
+)
+FOREHEAD_OPEN_KEYS = (
+    "no bangs", "forehead", "parted bangs", "center part",
+    "swept back", "slicked back", "hair pulled back",
+)
+_FOREHEAD_META_CACHE: dict | None = None
+_FOREHEAD_ANC_KEYS = ("high_L", "high_R", "mid_L", "mid_R", "low_L", "low_R")
+
+
+def is_forehead_open(hair_prompt: str) -> bool:
+    """Return True when hair_prompt requests an exposed/parted forehead without heavy front bangs."""
     hp = (hair_prompt or "").lower()
-    m = re.search(r"\b([a-z]+)\s+(?:hair\s+)?(?:ribbons?|bows?|hairbands?|hair\s+ties?|ties?)\b", hp)
-    if m and m.group(1) in CLOTH_COLOR_ALIASES:
-        return m.group(1)
-    return ""
+    return any(k in hp for k in FOREHEAD_OPEN_KEYS)
+
+
+def _load_forehead_meta() -> dict | None:
+    global _FOREHEAD_META_CACHE
+    if _FOREHEAD_META_CACHE is None:
+        meta_p = os.path.join(SEED_ROOT, "_forehead_base", "meta.json")
+        if os.path.isfile(meta_p):
+            with open(meta_p, "r", encoding="utf-8") as f:
+                _FOREHEAD_META_CACHE = json.load(f)
+    return _FOREHEAD_META_CACHE
+
+
+def apply_forehead_base(
+    orig_1254: np.ndarray,
+    mat_1254: np.ndarray,
+    style: str,
+    frame: str,
+) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Composite pre-baked bare forehead + eyebrows onto any seed style for forehead_open prompts."""
+    fb_dir = os.path.join(SEED_ROOT, "_forehead_base")
+    fb_r_p = os.path.join(fb_dir, f"{frame}.png")
+    fb_m_p = os.path.join(fb_dir, f"{frame}-material.png")
+    meta = _load_forehead_meta()
+    if not (meta and os.path.isfile(fb_r_p) and os.path.isfile(fb_m_p)):
+        return orig_1254, mat_1254, False
+    if meta.get("is_bald"):
+        return orig_1254, mat_1254, False
+    fr_info = meta.get("frames", {}).get(frame)
+    src_style = (meta.get("source_style") or "short").strip()
+    vs_m_p = os.path.join(SEED_ROOT, src_style, f"seed-{src_style}-{frame}-material.png")
+    if not fr_info or not os.path.isfile(vs_m_p):
+        return orig_1254, mat_1254, False
+
+    h, w = orig_1254.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in fr_info["box"]]
+    with Image.open(fb_r_p) as im_fr, Image.open(fb_m_p) as im_fm, Image.open(vs_m_p) as im_vm:
+        fb_crop_r = np.asarray(im_fr.convert("RGBA"))
+        fb_crop_m = np.asarray(im_fm.convert("RGB"))
+        vs_m_full = np.asarray(im_vm.convert("RGB").resize((w, h), Image.Resampling.NEAREST))
+
+    fb_r = np.zeros_like(orig_1254)
+    fb_m = np.zeros_like(mat_1254)
+    fb_r[y0:y1, x0:x1] = fb_crop_r
+    fb_m[y0:y1, x0:x1] = fb_crop_m
+    fb_raw_skin = match_colors(fb_m, [SKIN_RGB]) & (fb_r[:, :, 3] > 60)
+    vs_hair_full = match_colors(vs_m_full, [HAIR_RGB, HAIR_TIE_RGB])
+    vs_anc, _ = load_or_init_anchors(src_style)
+    u_shift = 0.0
+    if meta.get("is_bald") and vs_anc.get("frames", {}).get(frame):
+        va_cap = vs_anc["frames"][frame]
+        hm_c = 0.5 * (np.array(va_cap["high_L"], np.float32) + np.array(va_cap["high_R"], np.float32))
+        lm_c = 0.5 * (np.array(va_cap["low_L"], np.float32) + np.array(va_cap["low_R"], np.float32))
+        vv_c = lm_c - hm_c
+        vn_c = max(1e-4, float(np.linalg.norm(vv_c)))
+        u_up_c = -(vv_c / vn_c)
+        u_rt_c = np.array([-u_up_c[1], u_up_c[0]], dtype=np.float32)
+        yy_c, xx_c = np.mgrid[0:h, 0:w].astype(np.float32)
+        face_right = bool(fr_info.get("face_right", frame not in ("hit_hook_big-2", "hit_hook_small-2")))
+        f_sgn = (1.0 if u_rt_c[0] >= 0.0 else -1.0) * (1.0 if face_right else -1.0)
+        du_raw = (xx_c - lm_c[0]) * u_up_c[0] + (yy_c - lm_c[1]) * u_up_c[1]
+        df_raw = ((xx_c - lm_c[0]) * u_rt_c[0] + (yy_c - lm_c[1]) * u_rt_c[1]) * f_sgn
+        hc_c = 0.5 * (hm_c + lm_c)
+        skull_m = fb_raw_skin & (((xx_c - hc_c[0]) ** 2 + (yy_c - hc_c[1]) ** 2) <= 115.0 ** 2)
+        if int(skull_m.sum()) >= 200:
+            u_top = float(np.percentile(du_raw[skull_m], 99))
+            sk_u = skull_m & (du_raw >= u_top - 65.0)
+            if int(sk_u.sum()) >= 50:
+                f_front = float(np.percentile(df_raw[sk_u], 99))
+                f_back = float(np.percentile(df_raw[sk_u], 1))
+                f_mid = 0.5 * (f_front + f_back)
+                r_head = float(np.clip(0.5 * (f_front - f_back), 60.0, 90.0))
+            else:
+                f_mid, r_head = -15.0, 76.0
+        else:
+            u_top, f_mid, r_head = 115.0, -15.0, 76.0
+        u_c = u_top - r_head
+        lm_yu = (0.0 - u_c) / r_head
+        u_shift = float(np.clip(lm_yu + 0.20, 0.0, 0.22))
+        xf = (df_raw - f_mid) / r_head
+        yu = (du_raw - u_c) / r_head
+        r_sk = np.hypot(xf, yu)
+        th_sk = np.degrees(np.arctan2(yu, xf))
+        yu_ref = -0.04 + u_shift
+        du_floor = -6.0 if u_shift > 0.15 else -26.0
+        dx_f = np.minimum(xf - 0.85, 0.0)
+        dy_top = np.maximum(yu - yu_ref, 0.0)
+        dy_bot = np.maximum(yu_ref - yu, 0.0)
+        fh_top = (yu >= yu_ref) & (((dx_f / 0.58) ** 2 + (dy_top / 0.58) ** 2) <= 1.0)
+        fh_bot = (yu < yu_ref) & (((dx_f / 0.64) ** 2 + (dy_bot / 0.78) ** 2) <= 1.0)
+        fh_cap = (fh_top | fh_bot) & (r_sk <= 1.08) & (du_raw >= du_floor)
+        fb_dome = fb_raw_skin & fh_cap
+        fb_dome |= (cv2.dilate(fb_dome.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (fb_r[:, :, 3] > 60) & (fb_m.sum(axis=-1) == 0) & fh_cap
+        th_join = 34.0 + u_shift * 30.0
+        t_ang = np.clip((th_sk - th_join) / 28.0, 0.0, 1.0)
+        r_allow = 1.00 + 0.38 * (t_ang ** 1.4)
+        sky_bot_ok = (yu >= -0.45 + u_shift) | ((yu >= -0.75 + u_shift) & (r_sk <= 1.22) & (xf >= 0.62))
+        sky_wedge = sky_bot_ok & (du_raw >= du_floor) & (xf >= 0.40) & (r_sk <= 1.95) & (
+            (th_sk <= th_join) | ((th_sk < th_join + 28.0) & (r_sk > r_allow))
+        )
+        fb_sky_zone = np.zeros((h, w), dtype=bool)
+        fb_sky_zone[y0:y1, x0:x1] = (fb_crop_r[:, :, 3] < 40) & sky_wedge[y0:y1, x0:x1]
+    else:
+        exposed_only = fb_raw_skin & vs_hair_full
+        fb_dome = (
+            (cv2.morphologyEx(exposed_only.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8)) > 0)
+            | (cv2.dilate(exposed_only.astype(np.uint8), np.ones((13, 13), np.uint8)) > 0)
+        ) & fb_raw_skin
+        fb_sky_zone = np.zeros((h, w), dtype=bool)
+        fb_sky_zone[y0:y1, x0:x1] = (fb_crop_r[:, :, 3] < 40) & (cv2.dilate(fb_dome[y0:y1, x0:x1].astype(np.uint8), np.ones((21, 21), np.uint8)) > 0)
+
+    identical_face = style == src_style
+    if not identical_face:
+        st_anc, _ = load_or_init_anchors(style)
+        va = vs_anc.get("frames", {}).get(frame)
+        sa = st_anc.get("frames", {}).get(frame)
+        if va and sa:
+            hm_v = 0.5 * (np.array(va["high_L"]) + np.array(va["high_R"]))
+            lm_v = 0.5 * (np.array(va["low_L"]) + np.array(va["low_R"]))
+            hm_s = 0.5 * (np.array(sa["high_L"]) + np.array(sa["high_R"]))
+            lm_s = 0.5 * (np.array(sa["low_L"]) + np.array(sa["low_R"]))
+            vv, vs = lm_v - hm_v, lm_s - hm_s
+            sc = float(np.clip(np.linalg.norm(vs) / max(1e-4, np.linalg.norm(vv)), 0.94, 1.06))
+            ang = float(np.clip(np.degrees(np.arctan2(vs[1], vs[0]) - np.arctan2(vv[1], vv[0])), -4.0, 4.0))
+            M = cv2.getRotationMatrix2D((float(lm_v[0]), float(lm_v[1])), -ang, sc)
+            M[0, 2] += float(lm_s[0] - lm_v[0])
+            M[1, 2] += float(lm_s[1] - lm_v[1])
+            eye_v = match_colors(vs_m_full, [EYE_RGB])
+            eye_s_m = match_colors(mat_1254, [EYE_RGB])
+            if np.any(eye_v) and np.any(eye_s_m):
+                ey_v, ex_v = np.where(eye_v)
+                ey_s, ex_s = np.where(eye_s_m)
+                v_pt = (M @ np.array([ex_v.mean(), ey_v.mean(), 1.0])).astype(np.float32)
+                M[0, 2] += float(ex_s.mean() - v_pt[0])
+                M[1, 2] += float(ey_s.mean() - v_pt[1])
+            else:
+                vs_r_p = os.path.join(SEED_ROOT, src_style, f"seed-{src_style}-{frame}.png")
+                if os.path.isfile(vs_r_p):
+                    with Image.open(vs_r_p) as im_vsr:
+                        vs_r_full = np.asarray(im_vsr.convert("RGBA").resize((w, h), Image.Resampling.NEAREST))
+                    yy_s, xx_s = np.mgrid[0:h, 0:w].astype(np.float32)
+                    face_win = (((xx_s - lm_s[0]) ** 2 + (yy_s - lm_s[1]) ** 2) <= 130.0 ** 2)
+                    sk_s = match_colors(mat_1254, [SKIN_RGB]) & face_win
+                    vs_g = cv2.cvtColor(vs_r_full[:, :, :3], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+                    st_g = cv2.cvtColor(orig_1254[:, :, :3], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+                    vs_w = cv2.warpAffine(vs_g, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=1.0)
+                    bx0, bx1 = max(0, int(lm_s[0] - 140)), min(w, int(lm_s[0] + 140))
+                    by0, by1 = max(0, int(lm_s[1] - 140)), min(h, int(lm_s[1] + 140))
+                    fit_m = np.where(sk_s[by0:by1, bx0:bx1], 255, 0).astype(np.uint8)
+                    if int(fit_m.sum()) > 100:
+                        try:
+                            w_tr = np.eye(2, 3, dtype=np.float32)
+                            _, w_tr = cv2.findTransformECC(
+                                st_g[by0:by1, bx0:bx1], vs_w[by0:by1, bx0:bx1], w_tr,
+                                cv2.MOTION_TRANSLATION, (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 100, 1e-4), fit_m,
+                            )
+                            M[0, 2] -= float(np.clip(w_tr[0, 2], -18.0, 18.0))
+                            M[1, 2] -= float(np.clip(w_tr[1, 2], -18.0, 18.0))
+                        except Exception:
+                            sk_v95 = match_colors(vs_m_full, [SKIN_RGB]) & (((xx_s - lm_v[0]) ** 2 + (yy_s - lm_v[1]) ** 2) <= 95.0 ** 2)
+                            sk_s95 = match_colors(mat_1254, [SKIN_RGB]) & (((xx_s - lm_s[0]) ** 2 + (yy_s - lm_s[1]) ** 2) <= 95.0 ** 2)
+                            if np.any(sk_v95) and np.any(sk_s95):
+                                dv_c = np.array([xx_s[sk_v95].mean(), yy_s[sk_v95].mean()]) - lm_v
+                                ds_c = np.array([xx_s[sk_s95].mean(), yy_s[sk_s95].mean()]) - lm_s
+                                M[0, 2] += float(np.clip(ds_c[0] - dv_c[0], -14.0, 14.0))
+                                M[1, 2] += float(np.clip(ds_c[1] - dv_c[1], -14.0, 14.0))
+            yy_s, xx_s = np.mgrid[0:h, 0:w].astype(np.float32)
+            vn_s = max(1e-4, float(np.linalg.norm(vs)))
+            sc_head = vn_s / 64.0
+            u_up_s = -(vs / vn_s)
+            u_rt_s = np.array([-u_up_s[1], u_up_s[0]], dtype=np.float32)
+            du_s = (xx_s - lm_s[0]) * u_up_s[0] + (yy_s - lm_s[1]) * u_up_s[1]
+            ds_s = (xx_s - lm_s[0]) * u_rt_s[0] + (yy_s - lm_s[1]) * u_rt_s[1]
+            # Strictly bound cross-style swap to upper forehead+brows dome between temples (never bite ears or sidelocks)
+            dome_roi_s = (du_s >= (-6.0 if u_shift > 0.15 else -32.0) * sc_head) if meta.get("is_bald") else ((du_s >= -2.0 * sc_head) & (np.abs(ds_s) <= 56.0 * sc_head))
+            fb_r = cv2.warpAffine(fb_r, M, (w, h), flags=cv2.INTER_LANCZOS4, borderValue=(0, 0, 0, 0))
+            fb_m = cv2.warpAffine(fb_m, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
+            fb_dome = (cv2.warpAffine(fb_dome.astype(np.uint8) * 255, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=0) > 127) & dome_roi_s
+            fb_sky_zone = (cv2.warpAffine(fb_sky_zone.astype(np.uint8) * 255, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=0) > 127) & dome_roi_s
+
+    fb_skin = fb_dome & (fb_r[:, :, 3] > 60)
+    eye_s = cv2.dilate(match_colors(mat_1254, [EYE_RGB]).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    body_prot = match_colors(mat_1254, [
+        GLOVE_MAIN_RGB, GLOVE_CUFF_RGB, BRA_MAIN_RGB, BRA_TRIM_RGB,
+        SHORTS_MAIN_RGB, SHORTS_TRIM_RGB, BOOT_MAIN_RGB, BOOT_SOLE_RGB,
+    ])
+    st_hair = match_colors(mat_1254, [HAIR_RGB, HAIR_TIE_RGB])
+    st_blue = (
+        (orig_1254[:, :, 3] > 60) & (~eye_s)
+        & ((orig_1254[:, :, 2].astype(np.int16) - orig_1254[:, :, 0].astype(np.int16)) >= 30)
+        & ((orig_1254[:, :, 2].astype(np.int16) - orig_1254[:, :, 1].astype(np.int16)) >= 20)
+    )
+    st_hair_all = st_hair | st_blue
+    if identical_face:
+        if meta.get("is_bald"):
+            swap = fb_skin & (~eye_s) & (~body_prot)
+        else:
+            hair_rim = np.any(fb_m != vs_m_full, axis=-1) & (fb_r[:, :, 3] > 60)
+            swap = (fb_skin | hair_rim) & (~eye_s) & (~body_prot)
+    else:
+        st_hair_exp = cv2.morphologyEx(st_hair_all.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8)) > 0
+        swap = fb_skin & (st_hair_exp | (cv2.dilate(st_hair_all.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)) & (~eye_s) & (~body_prot)
+    st_skin_orig = match_colors(mat_1254, [SKIN_RGB])
+    clear_sky_bangs = fb_sky_zone & (orig_1254[:, :, 3] > 0) & (~st_skin_orig) & (~fb_dome) & (~eye_s) & (~body_prot)
+
+    out_r = orig_1254.copy()
+    out_m = mat_1254.copy()
+    fb_src = fb_r
+    if (not identical_face) and np.any(swap):
+        st_skin_m = match_colors(mat_1254, [SKIN_RGB]) & (orig_1254[:, :, 3] > 128) & (~fb_skin)
+        if np.any(st_skin_m):
+            delta = np.clip(np.median(orig_1254[st_skin_m, :3], axis=0) - np.median(fb_r[swap, :3], axis=0), -18, 18)
+            fb_adj = fb_r.copy()
+            sk_body = swap & (fb_r[:, :, :3].mean(axis=-1) >= 120)
+            fb_adj[sk_body, :3] = np.clip(fb_r[sk_body, :3].astype(np.float32) + delta * 0.65, 0, 255).astype(np.uint8)
+            fb_src = fb_adj
+    out_r[swap] = fb_src[swap]
+    out_m[swap] = fb_m[swap]
+    out_r[clear_sky_bangs] = 0
+    out_m[clear_sky_bangs] = (0, 0, 0)
+    return out_r, out_m, True
+
+
+def _extract_tie_color(hair_prompt: str) -> str:
+    """Return explicit ribbon/tie/headband color name from hair prompt (e.g. 'white' from 'white headband')."""
+    hp = (hair_prompt or "").lower()
+    m = re.search(r"\b([a-z]+)\s+(?:hair\s+)?(?:ribbons?|bows?|hairbands?|headbands?|circlets?|tiaras?|hair\s+ties?|ties?)\b", hp)
+    if not m:
+        return ""
+    col = "gold" if m.group(1) == "golden" else m.group(1)
+    return col if col in CLOTH_COLOR_ALIASES else ""
 
 
 def _infer_hair_rgb(hair_prompt: str) -> tuple[int, int, int] | None:
     hp = (hair_prompt or "").lower()
-    if any(k in hp for k in ("multicolor", "rainbow", "two-tone", "two tone", "gradient", "ombre")):
+    if any(k in hp for k in ("multicolor", "rainbow")):
         return None
     # Prefer the color word attached directly to 'hair' (e.g. 'black hair'), else earliest extended color
     m = re.search(r"\b([a-z]+)\s+hair\b", hp)
@@ -653,10 +909,10 @@ def _seed_style_matches_hair(style: str, hair_prompt: str) -> bool:
     """Return True when the chosen seed style already animates the target hair silhouette."""
     st = (style or "").strip().lower()
     hp = (hair_prompt or "").strip().lower()
+    tied_presets = ("half_up", "high_pony", "low_pony", "side_pony", "short_twin", "braid", "bun")
     if _has_textured_hair_prompt(hp) or _is_one_side_up_prompt(hp) or any(
         k in hp
         for k in (
-            "blunt",
             "hime",
             "drill",
             "two-side up",
@@ -666,9 +922,11 @@ def _seed_style_matches_hair(style: str, hair_prompt: str) -> bool:
             "half up",
             "half-up",
         )
-    ):
+    ) or (st not in tied_presets and "blunt" in hp):
         return False
     is_twin_word = any(k in hp for k in ("twintail", "twin tail", "pigtail", "twin braid", "double braid", "twin bun", "double bun", "two bun"))
+    if st == "half_up":
+        return any(k in hp for k in ("half up", "half-up"))
     if st == "high_pony":
         return "pony" in hp and not any(k in hp for k in ("low pony", "side pony", "twin"))
     if st == "low_pony":
@@ -681,17 +939,728 @@ def _seed_style_matches_hair(style: str, hair_prompt: str) -> bool:
         return "braid" in hp and "pony" not in hp and not is_twin_word
     if st == "bun":
         return any(k in hp for k in ("bun", "odango")) and "pony" not in hp and not is_twin_word
-    if any(k in hp for k in ("pony", "braid", "bun", "odango")) or is_twin_word:
+    if any(k in hp for k in ("pony", "braid", "bun", "odango", "chignon")) or is_twin_word:
         return False
+    if st == "wolf_cut":
+        return any(k in hp for k in ("wolf cut", "wolf_cut", "wolfcut", "mullet", "shaggy hair"))
+    if st == "very_long":
+        return any(k in hp for k in ("very long", "waist-length", "waist length", "thigh-length", "absurdly long", "hip-length"))
     if st == "bob":
         return "bob" in hp and "long" not in hp
     if st == "short":
-        return ("short" in hp or "bob" in hp or not hp) and "long" not in hp
+        return ("short" in hp or "bob" in hp or "pixie" in hp or not hp) and "long" not in hp
     if st == "long":
-        return "long" in hp
+        return "long" in hp and not any(
+            k in hp for k in ("very long", "waist-length", "waist length", "thigh-length", "absurdly long", "hip-length", "wavy", "curly", "curls")
+        )
     if st == "medium":
-        return not any(k in hp for k in ("long hair", "very long", "waist-length", "short hair"))
+        return not any(k in hp for k in ("long hair", "very long", "waist-length", "thigh-length", "absurdly long", "hip-length", "short hair"))
     return False
+
+
+def _resolve_hair_part_files(hair_part: str, frame: str) -> tuple[str, str]:
+    """Resolve (hair_rgba_path, hair_mat_path) from a folder path or name under `<SEED_ROOT>/_hair_parts/`."""
+    hp_dir = hair_part if os.path.isdir(hair_part) else os.path.join(SEED_ROOT, "_hair_parts", hair_part)
+    part_name = os.path.basename(os.path.normpath(hp_dir))
+    for stem in (f"hair-{part_name}-{frame}", f"hair-{frame}", f"seed-{part_name}-{frame}"):
+        rp = os.path.join(hp_dir, f"{stem}.png")
+        mp = os.path.join(hp_dir, f"{stem}-material.png")
+        if os.path.isfile(rp) and os.path.isfile(mp):
+            return rp, mp
+    if os.path.isdir(hp_dir):
+        suf = f"-{frame}-material.png"
+        for fn in sorted(os.listdir(hp_dir)):
+            if fn.endswith(suf) and (fn.startswith("hair-") or fn.startswith("seed-")) and not fn.startswith("hair-sub_under-"):
+                mp = os.path.join(hp_dir, fn)
+                rp = os.path.join(hp_dir, fn[: -len("-material.png")] + ".png")
+                if os.path.isfile(rp):
+                    return rp, mp
+    raise FileNotFoundError(f"Missing hair-part frame '{frame}' in {hp_dir}")
+
+
+def extract_hair_part_pack(src_dir: str, out_dir: str, part_name: str, style_prefix: str = "") -> list[str]:
+    """Extract lightweight hair-only RGBA + HAIR/HAIR_TIE material PNGs from aligned sprite+material files."""
+    os.makedirs(out_dir, exist_ok=True)
+    pfx = f"seed-{style_prefix or part_name}-"
+    written = []
+    for fn in sorted(os.listdir(src_dir)):
+        if not (fn.startswith(pfx) and fn.endswith(".png") and not fn.endswith("-material.png")):
+            continue
+        fr = fn[len(pfx) : -4]
+        mp = os.path.join(src_dir, f"{pfx}{fr}-material.png")
+        if not os.path.isfile(mp):
+            continue
+        with Image.open(os.path.join(src_dir, fn)) as im_s, Image.open(mp) as im_m:
+            rgba = np.asarray(im_s.convert("RGBA")).copy()
+            mat = np.asarray(im_m.convert("RGB")).copy()
+        keep = _filter_min_area(match_colors(mat, [HAIR_RGB, HAIR_TIE_RGB]) & (rgba[:, :, 3] > 20), 30)
+        rgba[~keep] = 0
+        mat[~keep] = 0
+        out_r = os.path.join(out_dir, f"hair-{part_name}-{fr}.png")
+        out_m = os.path.join(out_dir, f"hair-{part_name}-{fr}-material.png")
+        Image.fromarray(rgba, mode="RGBA").save(out_r)
+        Image.fromarray(mat, mode="RGB").save(out_m)
+        written.append(fr)
+    return written
+
+
+ANCHOR_KEYS = ("high_L", "high_R", "mid_L", "mid_R", "low_L", "low_R")
+
+
+def default_frame_anchors(mat_1254: np.ndarray) -> dict:
+    """Estimate initial 6 hair-attachment anchors (high/mid/low x L/R) + head angle for one frame."""
+    h, w = mat_1254.shape[:2]
+    m1024 = np.asarray(Image.fromarray(mat_1254).resize((1024, 1024), Image.Resampling.NEAREST))
+    hair = match_colors(m1024, [HAIR_RGB, HAIR_TIE_RGB])
+    skin = match_colors(m1024, [SKIN_RGB])
+    eye = match_colors(m1024, [EYE_RGB])
+    # Restrict skull centroid to within 75px of eyes/face-skin so long back hair does not tilt u_up
+    if np.any(eye) and np.any(hair):
+        ey, ex = np.where(eye)
+        fc = np.array([float(ex.mean()), float(ey.mean())], dtype=np.float32)
+        hy, hx = np.where(hair)
+        hpts = np.column_stack([hx.astype(np.float32), hy.astype(np.float32)])
+        tight_skull = hpts[np.linalg.norm(hpts - fc, axis=1) <= 72.0]
+        tight_mask = np.zeros_like(hair)
+        if len(tight_skull) >= 20:
+            ts = tight_skull.astype(np.int32)
+            tight_mask[ts[:, 1], ts[:, 0]] = True
+            hf = _compute_head_hair_frame(m1024, tight_mask, skin)
+        else:
+            hf = _compute_head_hair_frame(m1024, hair, skin)
+    else:
+        hf = _compute_head_hair_frame(m1024, hair, skin)
+    if hf is None:
+        return {"ang": 0.0, **{k: [round(w * 0.5, 1), round(h * 0.2, 1)] for k in ANCHOR_KEYS}}
+    sc, u_up, u_side, cd = hf["sc"], hf["u_up"], hf["u_side"], min(float(hf["crown_d"]), 68.0)
+    # Blend tilted hair-to-face axis slightly back toward vertical on upright poses so R points sit cleanly outside brow
+    s = w / 1024.0
+    ang = float(np.degrees(np.arctan2(u_up[0], -u_up[1]))) * 0.65
+    rad = np.radians(ang)
+    u_a = np.array([np.sin(rad), -np.cos(rad)], dtype=np.float32)
+    s_a = np.array([np.cos(rad), np.sin(rad)], dtype=np.float32)
+    return {
+        "ang": round(ang, 1),
+        "high_L": [round(float(v), 1) for v in (sc + cd * 0.72 * u_a - 46.0 * s_a) * s],
+        "high_R": [round(float(v), 1) for v in (sc + cd * 0.74 * u_a + 44.0 * s_a) * s],
+        "mid_L":  [round(float(v), 1) for v in (sc + cd * 0.16 * u_a - 56.0 * s_a) * s],
+        "mid_R":  [round(float(v), 1) for v in (sc + cd * 0.18 * u_a + 52.0 * s_a) * s],
+        "low_L":  [round(float(v), 1) for v in (sc - cd * 0.52 * u_a - 56.0 * s_a) * s],
+        "low_R":  [round(float(v), 1) for v in (sc - cd * 0.45 * u_a + 46.0 * s_a) * s],
+    }
+
+
+MODULAR_BACK_TAGS = {
+    "slickback_base": "very short hair, slicked back hair, close-cropped hair",
+    "back_long": "long hair, straight hair",
+    "back_twintail": "twintails, long hair",
+    "back_ponytail": "high ponytail, long hair",
+    "back_bob": "short bob, bob cut, chin-length hair",
+    "back_medium": "medium hair, shoulder-length hair",
+    "back_very_long": "very long hair, waist-length hair, straight hair",
+    "back_braid": "single braid, long braided hair",
+    "back_low_pony": "low ponytail",
+    "back_bun": "high hair bun, single tight topknot bun, hair pulled back",
+    "back_wolf": "medium hair, shoulder-length hair, layered spiky hair, shaggy hair, flipped out ends",
+    "back_twinbraid": "twin braids, long braided hair",
+    "back_half_up": "half up, long hair, half-up half-down hair",
+    "back_twin_bun": "double bun, twin hair buns, odango, hair pulled back",
+    "back_two_side_up": "two-side up, long hair, half-up twin tails",
+}
+MODULAR_BANGS_TAGS = {
+    "": "bare forehead, no bangs",
+    "bangs_parted": "parted bangs",
+    "bangs_blunt": "blunt bangs",
+    "bangs_sideswept": "side-swept bangs",
+    "bangs_messy": "messy bangs, spiky bangs",
+    "bangs_hime": "blunt bangs, hime cut, blunt sidelocks",
+    "bangs_center": "center part, curtain bangs",
+    "bangs_sidelocks": "parted bangs, long sidelocks, face-framing hair",
+    "bangs_one_eye": "hair over one eye, asymmetrical bangs, diagonal bangs",
+}
+MODULAR_SUB_TAGS = {
+    "sub_side_up_L": "one-side up",
+    "sub_side_up_R": "one-side up",
+    "sub_side_up_long_L": "side ponytail, long hair",
+    "sub_side_up_long_R": "side ponytail, long hair",
+    "sub_bun_L": "side hair bun",
+    "sub_bun_R": "side hair bun",
+    "sub_braid_L": "side braid, braided hair",
+    "sub_braid_R": "side braid, braided hair",
+    "sub_twin_drill": "twin drills, drill hair, ringlets",
+    "sub_top_bun": "top bun, half bun",
+    "sub_half_up": "half up",
+    "sub_ahoge": "ahoge",
+}
+
+
+def _is_under_sub_part(name: str) -> bool:
+    return name.startswith("sub_") and name.endswith("_R")
+
+
+def compose_modular_hair_prompt(free_hair: str, hair_back: str = "", hair_bangs: str = "", hair_sub: str = "") -> str:
+    """Ensure a modular character's hair prompt carries canonical back, bangs, and 69-frame sub tags."""
+    chunks = [c.strip() for c in (free_hair or "").split(",") if c.strip()]
+    low = ", ".join(chunks).lower()
+    back_tag = MODULAR_BACK_TAGS.get((hair_back or "").strip(), "")
+    bangs_tag = MODULAR_BANGS_TAGS.get((hair_bangs or "").strip(), "")
+    subs = [s.strip() for s in (hair_sub or "").split(",") if s.strip() and s.strip().startswith("sub_")]
+    pair_tags = (
+        ("sub_side_up_L", "sub_side_up_R", "two-side up"),
+        ("sub_side_up_long_L", "sub_side_up_long_R", "twintails, long hair"),
+        ("sub_bun_L", "sub_bun_R", "double bun, twin hair buns, odango"),
+        ("sub_braid_L", "sub_braid_R", "twin braids, long braided hair"),
+    )
+    paired: set[str] = set()
+    sub_tags: list[str] = []
+    for lk, rk, tag in pair_tags:
+        if lk in subs and rk in subs:
+            sub_tags.append(tag)
+            paired.update((lk, rk))
+    for tok in subs:
+        if tok not in paired and tok in MODULAR_SUB_TAGS:
+            sub_tags.append(MODULAR_SUB_TAGS[tok])
+    for tag_group in (back_tag, bangs_tag, *sub_tags):
+        for tok in (t.strip() for t in tag_group.split(",") if t.strip()):
+            tl = tok.lower()
+            if tl not in low:
+                chunks.append(tok)
+                low = f"{low}, {tl}" if low else tl
+    return ", ".join(chunks)
+
+
+def _normalize_modular_args(
+    hair_part: str = "",
+    hair_sub: str = "",
+    hair_back: str = "",
+    hair_bangs: str = "",
+) -> tuple[str, str, str]:
+    """Resolve explicit hair_back / hair_bangs alongside legacy hair_part / hair_sub aliases."""
+    back = (hair_back or "").strip() or (hair_part or "").strip()
+    bangs = (hair_bangs or "").strip()
+    rem_subs: list[str] = []
+    for tok in (t.strip() for t in (hair_sub or "").split(",") if t.strip()):
+        if not bangs and tok.startswith("bangs_"):
+            bangs = tok
+        elif tok != bangs and tok not in rem_subs:
+            rem_subs.append(tok)
+    return back, bangs, ",".join(rem_subs)
+
+
+def _merge_bangs_sub(bangs: str = "", sub: str = "") -> str:
+    items: list[str] = []
+    for tok in [bangs, *(sub or "").split(",")]:
+        t = (tok or "").strip()
+        if t and t not in items:
+            items.append(t)
+    return ",".join(items)
+
+
+def _load_seed_rgba_mat(
+    style: str,
+    frame: str,
+    hair_part: str = "",
+    hair_sub: str = "",
+    hair_back: str = "",
+    hair_bangs: str = "",
+) -> tuple[np.ndarray, np.ndarray, str, str]:
+    """Load sprite+material; for _bald_base, pre-composite _hair_parts layers directly onto the bald sprite."""
+    hair_part, hair_bangs, hair_sub = _normalize_modular_args(hair_part, hair_sub, hair_back, hair_bangs)
+    eff_sub = _merge_bangs_sub(hair_bangs, hair_sub)
+    if style == "_bald_base":
+        sprite_path = os.path.join(SEED_ROOT, "_bald_base", f"bald-{frame}.png")
+        mat_path = os.path.join(SEED_ROOT, "_bald_base", f"bald-{frame}-material.png")
+    else:
+        stem = f"seed-{style}-{frame}"
+        sprite_path = os.path.join(SEED_ROOT, style, f"{stem}.png")
+        mat_path = os.path.join(SEED_ROOT, style, f"{stem}-material.png")
+    if not os.path.exists(sprite_path) or not os.path.exists(mat_path):
+        raise FileNotFoundError(f"Missing sprite/material for style='{style}' frame='{frame}'")
+    with Image.open(sprite_path) as im_s, Image.open(mat_path) as im_m:
+        orig_1254 = np.asarray(im_s.convert("RGBA")).copy()
+        mat_1254 = np.asarray(im_m.convert("RGB")).copy()
+    if style != "_bald_base":
+        return orig_1254, mat_1254, hair_part, eff_sub
+
+    under_names: list[str] = []
+    over_names: list[str] = []
+    rem_subs: list[str] = []
+    for sub_item in [s.strip() for s in eff_sub.split(",") if s.strip()]:
+        cand_sub = sub_item if os.path.isdir(sub_item) else os.path.join(SEED_ROOT, "_sub_parts", sub_item)
+        if os.path.isfile(os.path.join(cand_sub, "meta.json")):
+            rem_subs.append(sub_item)
+        elif _is_under_sub_part(sub_item):
+            under_names.append(sub_item)
+        else:
+            over_names.append(sub_item)
+    layer_names: list[str] = under_names + ([hair_part] if hair_part else []) + over_names
+
+    if layer_names:
+        guard_cols = [
+            EYE_RGB, GLOVE_MAIN_RGB, GLOVE_CUFF_RGB,
+            BRA_MAIN_RGB, BRA_TRIM_RGB, SHORTS_MAIN_RGB, SHORTS_TRIM_RGB,
+            BOOT_MAIN_RGB, BOOT_SOLE_RGB,
+        ]
+        body_guard = match_colors(mat_1254, guard_cols)
+        for lname in layer_names:
+            rp, mp = _resolve_hair_part_files(lname, frame)
+            with Image.open(rp) as im_lr, Image.open(mp) as im_lm:
+                lay_r = np.asarray(im_lr.convert("RGBA"))
+                lay_m = np.asarray(im_lm.convert("RGB"))
+            if lay_r.shape[:2] != orig_1254.shape[:2]:
+                lay_r = np.asarray(Image.fromarray(lay_r, "RGBA").resize((orig_1254.shape[1], orig_1254.shape[0]), Image.Resampling.LANCZOS))
+                lay_m = np.asarray(Image.fromarray(lay_m, "RGB").resize((mat_1254.shape[1], mat_1254.shape[0]), Image.Resampling.NEAREST))
+            la = (lay_r[:, :, 3:4].astype(np.float32) / 255.0) * (~body_guard[:, :, None]).astype(np.float32)
+            bg_a = orig_1254[:, :, 3:4].astype(np.float32) / 255.0
+            out_a = la + bg_a * (1.0 - la)
+            safe_a = np.where(out_a > 1e-4, out_a, 1.0)
+            out_rgb = (lay_r[:, :, :3].astype(np.float32) * la + orig_1254[:, :, :3].astype(np.float32) * bg_a * (1.0 - la)) / safe_a
+            orig_1254[:, :, :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
+            orig_1254[:, :, 3:4] = np.clip(out_a * 255.0, 0, 255).astype(np.uint8)
+            is_tie = match_colors(lay_m, [HAIR_TIE_RGB]) & (lay_r[:, :, 3] > 90) & (~body_guard)
+            is_hair = (lay_r[:, :, 3] > 90) & (~body_guard) & (~is_tie)
+            mat_1254[is_hair] = HAIR_RGB
+            mat_1254[is_tie] = HAIR_TIE_RGB
+    return orig_1254, mat_1254, "", ",".join(rem_subs)
+
+
+def load_or_init_anchors(style: str, anchors_path: str = "") -> tuple[dict, str]:
+    """Load `<SEED_ROOT>/_anchors/<style>.json` (or anchors_path), auto-filling missing frames cleanly."""
+    if style == "_bald_base":
+        style = "short"
+    path = anchors_path or os.path.join(SEED_ROOT, "_anchors", f"{style}.json")
+    data = {"style": style, "size": [1254, 1254], "frames": {}}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict) and isinstance(loaded.get("frames"), dict):
+            data = loaded
+    frames_map = data.setdefault("frames", {})
+    for fr in list_all_frames(style):
+        if fr not in frames_map:
+            mp = os.path.join(SEED_ROOT, style, f"seed-{style}-{fr}-material.png")
+            if os.path.isfile(mp):
+                with Image.open(mp) as im_m:
+                    mat = np.asarray(im_m.convert("RGB"))
+                data["size"] = [int(mat.shape[1]), int(mat.shape[0])]
+                frames_map[fr] = default_frame_anchors(mat)
+    return data, path
+
+
+def extract_lr_sub_templates(
+    src_rgba_path: str,
+    src_mat_path: str,
+    base_mat_path: str = "",
+    ang_0: float = 5.0,
+    anchor_pts: dict | None = None,
+    tier: str = "mid",
+) -> dict:
+    """Split a reference sprite into independent Left & Right sub templates, anchored by pose points when given."""
+    with Image.open(src_rgba_path) as im_r, Image.open(src_mat_path) as im_m:
+        rgba = np.asarray(im_r.convert("RGBA"))
+        mat = np.asarray(im_m.convert("RGB"))
+    ties = match_colors(mat, [HAIR_TIE_RGB])
+    hair = match_colors(mat, [HAIR_RGB])
+    n_lbl, lbl, st, cent = cv2.connectedComponentsWithStats(ties.astype(np.uint8))
+    comps = [(int(st[i, cv2.CC_STAT_AREA]), i, (float(cent[i][0]), float(cent[i][1]))) for i in range(1, n_lbl) if int(st[i, cv2.CC_STAT_AREA]) >= 15]
+    assert len(comps) >= 2, f"Need >=2 tie components to split L/R templates, found {len(comps)}"
+    if anchor_pts and f"{tier}_L" in anchor_pts and f"{tier}_R" in anchor_pts:
+        cand = [c for c in comps if c[0] >= 220] or [c for c in comps if c[0] >= 40] or comps
+        al, ar = anchor_pts[f"{tier}_L"], anchor_pts[f"{tier}_R"]
+        c_L = min(cand, key=lambda c: (c[2][0] - al[0]) ** 2 + (c[2][1] - al[1]) ** 2)
+        rem = [c for c in cand if c[1] != c_L[1]] or cand
+        c_R = min(rem, key=lambda c: (c[2][0] - ar[0]) ** 2 + (c[2][1] - ar[1]) ** 2)
+    else:
+        top2 = sorted(sorted(comps, reverse=True)[:2], key=lambda t: t[2][0])
+        c_L, c_R = top2[0], top2[1]
+    ties_L = lbl == c_L[1]
+    ties_R = lbl == c_R[1]
+    ties = ties_L | ties_R
+    pt_L, pt_R = c_L[2], c_R[2]
+
+    face_guard = np.zeros_like(ties)
+    base_hair = np.zeros_like(ties)
+    if base_mat_path and os.path.isfile(base_mat_path):
+        with Image.open(base_mat_path) as im_b:
+            bm = np.asarray(im_b.convert("RGB"))
+        skin_b = match_colors(bm, [SKIN_RGB])
+        face_guard = cv2.dilate(skin_b.astype(np.uint8), np.ones((23, 23), np.uint8)) > 0
+        base_hair = cv2.dilate(match_colors(bm, [HAIR_RGB, HAIR_TIE_RGB]).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    r_L = int(np.clip(2.0 * (c_L[0] ** 0.5), 36, 95)) | 1
+    r_R = int(np.clip(1.9 * (c_R[0] ** 0.5), 30, 75)) | 1
+    reach_L = cv2.dilate(ties_L.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_L + 1, 2 * r_L + 1))) > 0
+    reach_R = cv2.dilate(ties_R.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_R + 1, 2 * r_R + 1))) > 0
+    sub_cand = _filter_min_area((ties | (hair & (reach_L | reach_R) & (~face_guard) & (~base_hair))) & (rgba[:, :, 3] > 90), 60) | ties
+    tie_seed = cv2.dilate(ties.astype(np.uint8), np.ones((19, 19), np.uint8)) > 0
+    n_sc, s_lbl, _, _ = cv2.connectedComponentsWithStats(sub_cand.astype(np.uint8))
+    keep_ids = set(np.unique(s_lbl[tie_seed])) - {0}
+    sub_all = np.isin(s_lbl, list(keep_ids)) | ties
+
+    ys, xs = np.where(sub_all)
+    d2_L = (xs - pt_L[0]) ** 2 + (ys - pt_L[1]) ** 2
+    d2_R = (xs - pt_R[0]) ** 2 + (ys - pt_R[1]) ** 2
+    mask_L = np.zeros_like(ties)
+    mask_R = np.zeros_like(ties)
+    sel_L = d2_L <= d2_R
+    mask_L[ys[sel_L], xs[sel_L]] = True
+    mask_R[ys[~sel_L], xs[~sel_L]] = True
+    out = {"ang_0": float(ang_0)}
+    for side, m_s, pt in (("L", mask_L, pt_L), ("R", mask_R, pt_R)):
+        out[side] = (
+            np.where(m_s[:, :, None], rgba, 0),
+            np.where(m_s[:, :, None], mat, 0),
+            pt,
+        )
+    return out
+
+
+def select_sub_pose_group(frame: str, ang: float) -> str:
+    """Bucket a motion frame into upright/lying/prone so each pose uses a physics-matched sub template."""
+    if frame.startswith("backfall-") or ang <= -10.0:
+        return "lying"
+    if frame.startswith(("getup-1", "getup-2", "goesdown-", "canvas_rise-4", "hit_body-1")) or ang >= 28.0:
+        return "prone"
+    return "upright"
+
+
+def load_standalone_sub_pack(sub_dir: str) -> dict:
+    """Load standalone `<group>_L/R.png` + `meta.json` sprites generated under `assets/the-seed/_sub_parts/<name>`."""
+    sd = sub_dir if os.path.isdir(sub_dir) else os.path.join(SEED_ROOT, "_sub_parts", sub_dir)
+    with open(os.path.join(sd, "meta.json"), encoding="utf-8") as mf:
+        meta = json.load(mf)
+    groups = {}
+    for grp, info in meta.items():
+        if grp == "placement" or not isinstance(info, dict) or "ang_0" not in info:
+            continue
+        g_entry = {"ang_0": float(info["ang_0"])}
+        for side in ("L", "R", "C"):
+            p_r = os.path.join(sd, f"{grp}_{side}.png")
+            p_m = os.path.join(sd, f"{grp}_{side}-material.png")
+            if not (os.path.isfile(p_r) and os.path.isfile(p_m) and side in info):
+                continue
+            with Image.open(p_r) as ir, Image.open(p_m) as im:
+                g_entry[side] = (
+                    np.asarray(ir.convert("RGBA")),
+                    np.asarray(im.convert("RGB")),
+                    (float(info[side][0]), float(info[side][1])),
+                )
+        groups[grp] = g_entry
+    return {
+        "default": "upright" if "upright" in groups else next(iter(groups)),
+        "groups": groups,
+        "placement": meta.get("placement", {}),
+    }
+
+
+def stamp_lr_sub_zorder(
+    templates: dict,
+    frame_anchors: dict,
+    base_rgba: np.ndarray,
+    base_mat: np.ndarray,
+    frame: str = "",
+    r_scale: float = 0.85,
+    l_scale: float = 0.92,
+) -> tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]:
+    """Warp L/R sub parts onto `(underlay, overlay)` layers using eye/head facing direction so far-side parts stay behind bangs."""
+    h, w = base_rgba.shape[:2]
+    pl = templates.get("placement", {})
+    ang = float(frame_anchors.get("ang", templates.get("ang_0", 5.0)))
+    grp = "upright" if pl.get("skull_rigid") else (select_sub_pose_group(frame, ang) if ("groups" in templates and frame) else templates.get("default", "upright"))
+    tpl = (templates["groups"].get(grp) or next(iter(templates["groups"].values()))) if "groups" in templates else templates
+    if pl.get("skull_axis") == "hm_lm" and all(k in frame_anchors for k in ("high_L", "high_R", "low_L", "low_R")):
+        hm_p = 0.5 * (np.array(frame_anchors["high_L"], np.float32) + np.array(frame_anchors["high_R"], np.float32))
+        lm_p = 0.5 * (np.array(frame_anchors["low_L"], np.float32) + np.array(frame_anchors["low_R"], np.float32))
+        v_up = hm_p - lm_p
+        ang = math.degrees(math.atan2(float(v_up[0]), float(-v_up[1])))
+    elif pl.get("skull_rigid") and "high_L" in frame_anchors and "high_R" in frame_anchors:
+        hl_a, hr_a = frame_anchors["high_L"], frame_anchors["high_R"]
+        ang = math.degrees(math.atan2(float(hr_a[1]) - float(hl_a[1]), float(hr_a[0]) - float(hl_a[0])))
+    da = ang - float(tpl["ang_0"])
+
+    eye_m = match_colors(base_mat, [EYE_RGB])
+    hair_m = match_colors(base_mat, [HAIR_RGB])
+    face_left = (frame == "hit_hook_big-2") or (
+        int(eye_m.sum()) >= 30 and np.any(hair_m) and float(np.where(eye_m)[1].mean()) < float(np.where(hair_m)[1].mean()) - 15.0
+    )
+    under_side = "L" if face_left else "R"
+    over_side = "R" if face_left else "L"
+    fg_gear = cv2.dilate(
+        match_colors(base_mat, [BRA_MAIN_RGB, BRA_TRIM_RGB, GLOVE_MAIN_RGB, GLOVE_CUFF_RGB]).astype(np.uint8),
+        np.ones((5, 5), np.uint8),
+    ) > 0
+    face_body = fg_gear | (
+        cv2.dilate(match_colors(base_mat, [SKIN_RGB, EYE_RGB]).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    )
+
+    main_h = match_colors(base_mat, [HAIR_RGB]) & (base_rgba[:, :, 3] > 128)
+    main_rgb = base_rgba[:, :, :3].astype(np.float32) / 255.0
+    main_lum = 0.299 * main_rgb[:, :, 0] + 0.587 * main_rgb[:, :, 1] + 0.114 * main_rgb[:, :, 2]
+    body_h = main_h & (main_lum >= 0.22) & (main_lum <= 0.68)
+    if not np.any(body_h):
+        body_h = main_h
+    main_hair_rgb = tuple(int(v) for v in np.median(base_rgba[body_h, :3], axis=0)) if np.any(body_h) else None
+
+    def _warp_at(
+        pr: np.ndarray,
+        pm: np.ndarray,
+        px: float,
+        py: float,
+        tx: float,
+        ty: float,
+        scale: float,
+        rot: float,
+        sx_val: float = 1.0,
+        flip_x: bool = False,
+        clip_face: bool = True,
+        clip_hair: bool = False,
+        clip_hair_strict: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        if flip_x:
+            pr = pr[:, ::-1, :].copy()
+            pm = pm[:, ::-1, :].copy()
+            px = float(pr.shape[1] - 1) - px
+        if sx_val != 1.0:
+            Ms = np.array([[sx_val, 0.0, px * (1.0 - sx_val)], [0.0, 1.0, 0.0]], dtype=np.float32)
+            pr = cv2.warpAffine(pr, Ms, (pr.shape[1], pr.shape[0]), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+            pm = cv2.warpAffine(pm, Ms, (pm.shape[1], pm.shape[0]), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
+        M = cv2.getRotationMatrix2D((px, py), rot, scale)
+        M[0, 2] += tx - px
+        M[1, 2] += ty - py
+        wr = cv2.warpAffine(pr, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+        wm = cv2.warpAffine(pm, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
+        clip_mask = face_body if clip_face else fg_gear
+        keep = match_colors(wm, [HAIR_RGB, HAIR_TIE_RGB]) & (wr[:, :, 3] > 60) & (~clip_mask)
+        if clip_face and not clip_hair and pl.get("over_face"):
+            keep = _filter_min_area(keep, 120)
+        if clip_hair:
+            keep &= hair_m if clip_hair_strict else (cv2.dilate(hair_m.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        wr_c = np.where(keep[:, :, None], wr, 0)
+        wm_c = np.where(keep[:, :, None], wm, 0)
+        if main_hair_rgb is not None:
+            sub_h_m = match_colors(wm_c, [HAIR_RGB]) & keep
+            wr_c = recolor_part(wr_c, sub_h_m, main_hair_rgb, spec_strength=0.22)
+        return wr_c, wm_c
+
+    def _warp(
+        side: str,
+        w_mid: float,
+        scale: float,
+        rot_override: float | None = None,
+        sx_val: float = 1.0,
+        dx_shift: float = 0.0,
+        dy_shift: float = 0.0,
+        use_tpl: dict | None = None,
+        clip_face: bool = True,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        pr, pm, (px, py) = (use_tpl or tpl)[side]
+        hx, hy = frame_anchors[f"high_{side}"]
+        mx, my = frame_anchors[f"mid_{side}"]
+        tx, ty = hx * (1.0 - w_mid) + mx * w_mid + dx_shift, hy * (1.0 - w_mid) + my * w_mid + dy_shift
+        rot = -da if rot_override is None else rot_override
+        return _warp_at(pr, pm, px, py, tx, ty, scale, rot, sx_val=sx_val, clip_face=clip_face)
+
+    mode = pl.get("mode", "lr")
+    r_sc = float(pl.get("r_scale", r_scale))
+    l_sc = float(pl.get("l_scale", l_scale))
+    empty_lay = (np.zeros((h, w, 4), dtype=np.uint8), np.zeros((h, w, 3), dtype=np.uint8))
+
+    if mode == "crown":
+        key_c = "C" if "C" in tpl else ("L" if "L" in tpl else "R")
+        pr, pm, (px, py) = tpl[key_c]
+        hl, hr = frame_anchors["high_L"], frame_anchors["high_R"]
+        ll, lr = frame_anchors["low_L"], frame_anchors["low_R"]
+        if pl.get("up_crown"):
+            # Orient headband from true skull up vector (hm - lm) so tilted poses never flip or overhang forehead
+            hm_u = 0.5 * (np.array(hl, np.float32) + np.array(hr, np.float32))
+            lm_u = 0.5 * (np.array(ll, np.float32) + np.array(lr, np.float32))
+            vu = hm_u - lm_u
+            vn_u = max(1e-4, float(np.linalg.norm(vu)))
+            ux, uy = float(vu[0]) / vn_u, float(vu[1]) / vn_u
+            ang_up = math.degrees(math.atan2(ux, -uy))
+            w_part = 0.62 if face_left else 0.38
+            mx = float(hl[0]) * (1.0 - w_part) + float(hr[0]) * w_part
+            my = float(hl[1]) * (1.0 - w_part) + float(hr[1]) * w_part
+            crown_t = 40.0
+            for step_t in range(12, 95, 2):
+                sx_i, sy_i = int(round(mx + ux * step_t)), int(round(my + uy * step_t))
+                if 0 <= sx_i < w and 0 <= sy_i < h and hair_m[sy_i, sx_i]:
+                    crown_t = float(step_t)
+            sink = float(pl.get("crown_sink", 26.0))
+            tx, ty = mx + ux * (crown_t - sink), my + uy * (crown_t - sink)
+            hw_u = float(np.linalg.norm(np.array(hr, np.float32) - np.array(hl, np.float32)))
+            band_sc = l_sc * max(0.84, min(1.02, hw_u / 110.0))
+            rot_c = -(ang_up + (10.0 if face_left else -10.0))
+            return empty_lay, _warp_at(
+                pr, pm, px, py, tx, ty, band_sc, rot_c, flip_x=face_left,
+                clip_hair=bool(pl.get("clip_hair", True)),
+                clip_hair_strict=bool(pl.get("clip_hair_strict", False)),
+            )
+        # Use frame's calibrated head tilt `ang` and anchor on the top crown crest
+        rad_a = math.radians(ang)
+        ux, uy = math.sin(rad_a), -math.cos(rad_a)
+        w_part = 0.58 if face_left else 0.42
+        mx = float(hl[0]) * (1.0 - w_part) + float(hr[0]) * w_part
+        my = float(hl[1]) * (1.0 - w_part) + float(hr[1]) * w_part
+        crown_t = 40.0
+        for step_t in range(16, 95, 2):
+            sx_i, sy_i = int(round(mx + ux * step_t)), int(round(my + uy * step_t))
+            if 0 <= sx_i < w and 0 <= sy_i < h and hair_m[sy_i, sx_i]:
+                crown_t = float(step_t)
+        if "crown_max" in pl:
+            crown_t = min(crown_t, float(pl["crown_max"]))
+        sink = float(pl.get("crown_sink", 5.0))
+        tx, ty = mx + ux * (crown_t - sink), my + uy * (crown_t - sink)
+        eff_ang0 = -float(tpl["ang_0"]) if (face_left and pl.get("skull_axis")) else float(tpl["ang_0"])
+        rot_c = -(ang - eff_ang0)
+        return empty_lay, _warp_at(
+            pr, pm, px, py, tx, ty, l_sc, rot_c, flip_x=face_left,
+            clip_hair=bool(pl.get("clip_hair", False)),
+            clip_hair_strict=bool(pl.get("clip_hair_strict", False)),
+        )
+
+    if mode == "eye_cover":
+        key_c = "C" if "C" in tpl else next(iter(tpl))
+        pr, pm, (px, py) = tpl[key_c]
+        hl, hr = frame_anchors["high_L"], frame_anchors["high_R"]
+        ll, lr = frame_anchors["low_L"], frame_anchors["low_R"]
+        vr_e = np.array([float(hr[0] - hl[0]), float(hr[1] - hl[1])], dtype=np.float32)
+        ur_e = vr_e / max(1e-4, float(np.linalg.norm(vr_e)))
+        rot_e = -math.degrees(math.atan2(float(vr_e[1]), float(vr_e[0])))
+        pts: list = []
+        if np.any(eye_m):
+            n_e, _, est, ecen = cv2.connectedComponentsWithStats(eye_m.astype(np.uint8))
+            pts = sorted(
+                [ecen[k] for k in range(1, n_e) if est[k, cv2.CC_STAT_AREA] >= 10],
+                key=lambda c: float(c[0] * ur_e[0] + c[1] * ur_e[1]),
+            )
+        if not pts:
+            # Closed-eye poses: detect interior closed eyelash strokes strictly inside face skin so any head tilt hits the near eye
+            hm_e = 0.25 * (np.array(hl, np.float32) + np.array(hr, np.float32) + np.array(ll, np.float32) + np.array(lr, np.float32))
+            yy_e, xx_e = np.mgrid[0:h, 0:w].astype(np.float32)
+            hb_e = ((xx_e - hm_e[0]) ** 2 + (yy_e - hm_e[1]) ** 2) < (115.0 * l_sc) ** 2
+            sk_e = match_colors(base_mat, [SKIN_RGB]) & (base_rgba[:, :, 3] > 60) & hb_e
+            hull_e = cv2.morphologyEx(sk_e.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8)) > 0
+            fd_e = (cv2.erode(hull_e.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0) & (base_rgba[:, :, :3].max(axis=-1) < 105) & (base_rgba[:, :, 3] > 60) & (~hair_m)
+            if np.any(fd_e):
+                vx_e = 0.5 * ((np.array(hr, float) - np.array(hl, float)) + (np.array(lr, float) - np.array(ll, float)))
+                vy_e = 0.5 * ((np.array(ll, float) - np.array(hl, float)) + (np.array(lr, float) - np.array(hr, float)))
+                M_inv = np.linalg.pinv(np.column_stack([vx_e, vy_e]))
+                n_d, _, dst, dcen = cv2.connectedComponentsWithStats(fd_e.astype(np.uint8))
+                for k in range(1, n_d):
+                    if dst[k, cv2.CC_STAT_AREA] < 18:
+                        continue
+                    ab_k = (dcen[k] - np.array(hl, float)) @ M_inv.T
+                    if 0.10 <= float(ab_k[0]) <= 1.55 and 0.25 <= float(ab_k[1]) <= 1.20:
+                        pts.append(dcen[k])
+                pts.sort(key=lambda c: float(c[0] * ur_e[0] + c[1] * ur_e[1]))
+        if pts:
+            target_e = pts[-1] if face_left else pts[0]
+            rad_e = math.radians(-rot_e)
+            # Offset 18px above eye center along brow normal so bang root tucks into hairline and tips cover lower lash
+            tx = float(target_e[0]) + math.sin(rad_e) * 18.0 + float(pl.get("dx_e", 0.0)) * (-1.0 if face_left else 1.0)
+            ty = float(target_e[1]) - math.cos(rad_e) * 18.0 + float(pl.get("dy_e", 0.0))
+            return empty_lay, _warp_at(pr, pm, px, py, tx, ty, l_sc, rot_e, flip_x=face_left, clip_face=False)
+        # Fallback if neither open eye nor interior closed-eye stroke was found
+        w_side = 0.50 if face_left else 0.47
+        bx = float(hl[0]) * (1.0 - w_side) + float(hr[0]) * w_side
+        by = float(hl[1]) * (1.0 - w_side) + float(hr[1]) * w_side
+        cx_s = float(ll[0]) * (1.0 - w_side) + float(lr[0]) * w_side
+        cy_s = float(ll[1]) * (1.0 - w_side) + float(lr[1]) * w_side
+        tx = 0.45 * bx + 0.55 * cx_s + float(pl.get("dx_e", 0.0)) * (-1.0 if face_left else 1.0)
+        ty = 0.45 * by + 0.55 * cy_s + float(pl.get("dy_e", 0.0))
+        return empty_lay, _warp_at(pr, pm, px, py, tx, ty, l_sc, rot_e, flip_x=face_left, clip_face=False)
+
+    if mode == "back":
+        use_tpl = (templates["groups"].get("lying") or tpl) if (frame == "hit_hook_big-2" and pl.get("hhb_whip", True) and "groups" in templates) else tpl
+        key_b = "C" if "C" in use_tpl else ("L" if "L" in use_tpl else "R")
+        pr, pm, (px, py) = use_tpl[key_b]
+        w_grp = float(pl.get("w_grp", 0.55))
+        w_o = float(pl.get("w_o", 0.80)) if grp == "upright" else w_grp
+        dx_b = float(pl.get("dx_b", 6.0)) * (1.0 if face_left else -1.0)
+        dy_b = float(pl.get("dy_b", 4.0))
+        if frame == "hit_hook_big-2" and pl.get("hhb_whip", True):
+            hx, hy = frame_anchors["high_R"]
+            mx, my = frame_anchors["mid_R"]
+            tx, ty = hx * 0.05 + mx * 0.95 + 2.0, hy * 0.05 + my * 0.95 + 8.0
+            return empty_lay, _warp_at(pr, pm, px, py, tx, ty, l_sc, 64.0, flip_x=True)
+        hx, hy = frame_anchors[f"high_{over_side}"]
+        mx, my = frame_anchors[f"mid_{over_side}"]
+        tx, ty = hx * (1.0 - w_o) + mx * w_o + dx_b, hy * (1.0 - w_o) + my * w_o + dy_b
+        return empty_lay, _warp_at(pr, pm, px, py, tx, ty, l_sc, -da, flip_x=face_left)
+
+    if frame == "hit_hook_big-2" and pl.get("hhb_whip", True):
+        # Left-facing whip pose: tuck far L behind left brow and sweep near R rightward with lying template
+        tpl_r = templates["groups"].get("lying") or tpl if "groups" in templates else tpl
+        return _warp("L", 1.0, 0.68, 18.0, 0.42, 14.0, 20.0), _warp("R", 0.95, 0.90, 66.0, 1.0, 2.0, 8.0, tpl_r)
+
+    if pl.get("skull_rigid"):
+        # Rigid skull attachment (e.g. twin_bun): align to skull axis & pull far bun inward along skull tangent across all poses
+        sx_u = float(pl.get("sx_u", 0.78))
+        dx_val = float(pl.get("dx_u", 7.0))
+        dx_s = dx_val if face_left else -dx_val
+        rad_sk = math.radians(ang)
+        w_u = float(pl.get("w_u", 0.08))
+        w_o = float(pl.get("w_o", 0.16))
+        is_prone = bool(frame and select_sub_pose_group(frame, ang) == "prone")
+        over_cf = True if (pl.get("over_face") and is_prone) else (not bool(pl.get("over_face", False)))
+        return _warp(under_side, w_u, r_sc, -da, sx_u, dx_s * math.cos(rad_sk), dx_s * math.sin(rad_sk)), _warp(over_side, w_o, l_sc, -da, clip_face=over_cf)
+
+    # Align both sides with -da; foreshorten & tuck upright far-side tail tightly behind bangs
+    tuck_val = float(pl.get("tuck", 30.0))
+    tuck = (tuck_val if face_left else -tuck_val) if grp == "upright" else 0.0
+    sx_u = float(pl.get("sx_u", 0.42)) if grp == "upright" else 1.0
+    dx_val = float(pl.get("dx_u", 9.0))
+    dx_u = (dx_val if face_left else -dx_val) if grp == "upright" else 0.0
+    w_grp = float(pl.get("w_grp", 0.55))
+    w_u = float(pl.get("w_u", 0.45)) if grp == "upright" else w_grp
+    w_o = float(pl.get("w_o", 0.85)) if grp == "upright" else w_grp
+    return _warp(under_side, w_u, r_sc, -da + tuck, sx_u, dx_u), _warp(over_side, w_o, l_sc, -da)
+
+
+def stamp_lr_sub_frame(templates: dict, frame_anchors: dict, tier: str = "mid", size: tuple[int, int] = (1254, 1254), r_scale: float = 0.90, frame: str = "") -> tuple[np.ndarray, np.ndarray]:
+    """Stamp L and R sub templates independently onto one frame's `<tier>_L` & `<tier>_R` anchor points."""
+    ang = float(frame_anchors.get("ang", templates.get("ang_0", 5.0)))
+    if "groups" in templates:
+        grp = select_sub_pose_group(frame, ang) if frame else templates.get("default", "upright")
+        templates = templates["groups"].get(grp) or next(iter(templates["groups"].values()))
+    w, h = size
+    ang = float(frame_anchors.get("ang", templates["ang_0"]))
+    da = ang - float(templates["ang_0"])
+    canvas_r = np.zeros((h, w, 4), dtype=np.uint8)
+    canvas_m = np.zeros((h, w, 3), dtype=np.uint8)
+    for side, scale in (("R", r_scale), ("L", 1.0)):
+        key = f"{tier}_{side}"
+        if key not in frame_anchors:
+            continue
+        tx, ty = float(frame_anchors[key][0]), float(frame_anchors[key][1])
+        tpl_r, tpl_m, (px, py) = templates[side]
+        M = cv2.getRotationMatrix2D((px, py), -da, scale)
+        M[0, 2] += tx - px
+        M[1, 2] += ty - py
+        wr = cv2.warpAffine(tpl_r, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+        wm = cv2.warpAffine(tpl_m, M, (w, h), flags=cv2.INTER_NEAREST, borderValue=(0, 0, 0))
+        keep = match_colors(wm, [HAIR_RGB, HAIR_TIE_RGB]) & (wr[:, :, 3] > 40)
+        canvas_r[keep] = wr[keep]
+        canvas_m[keep] = wm[keep]
+    return canvas_r, canvas_m
+
+
+_FIXED_HAIR_BACKS = frozenset({"back_twinbraid", "back_braid", "back_twintail", "back_ponytail", "back_low_pony", "back_half_up", "back_twin_bun", "back_two_side_up"})
+
+
+def resolve_seed_hair_match(style: str, hair_prompt: str, orig_hair_part: str = "", hair_autonomy: str = "auto") -> bool:
+    """Decide whether to lock hair to the seed/part Canny (True=fixed) or let it follow standing ref (False=free)."""
+    hp_low = (hair_prompt or "").lower()
+    if style == "_bald_base" and orig_hair_part:
+        mode = (hair_autonomy or "auto").strip().lower()
+        if mode == "free":
+            return False
+        if any(k in hp_low for k in ("wavy", "curly", "curls", "drill")):
+            return False
+        if mode == "fixed":
+            return True
+        return orig_hair_part in _FIXED_HAIR_BACKS
+    return _seed_style_matches_hair(style, hair_prompt)
 
 
 def prepare_inputs(
@@ -712,41 +1681,47 @@ def prepare_inputs(
     trim_rgb: tuple[int, int, int] | None = None,
     sole_rgb: tuple[int, int, int] | None = None,
     extra_prompt: str = "",
+    split_passes: bool = False,
+    hair_part: str = "",
+    hair_sub: str = "",
+    hair_back: str = "",
+    hair_bangs: str = "",
+    hair_autonomy: str = "auto",
 ) -> tuple[str, str, str, dict]:
     stem = f"seed-{style}-{frame}"
-    sprite_path = os.path.join(SEED_ROOT, style, f"{stem}.png")
-    mat_path = os.path.join(SEED_ROOT, style, f"{stem}-material.png")
-    if not os.path.exists(sprite_path) or not os.path.exists(mat_path):
-        raise FileNotFoundError(f"Missing {stem} sprite/material in {SEED_ROOT}/{style}")
-
-    size = 1280
+    forehead_open = is_forehead_open(hair_prompt)
+    fh_base_applied = False
+    size = 1024
     sc_k = size / 1024.0
     def _ks(val: int) -> int:
         return max(3, int(round(val * sc_k)) | 1)
-
-    with Image.open(sprite_path) as im_s, Image.open(mat_path) as im_m:
-        orig_1254 = np.asarray(im_s.convert("RGBA"))
-        mat_1254 = np.asarray(im_m.convert("RGB"))
-        slim_px = resolve_slim_px(body_type)
-        if slim_px > 0:
-            orig_1254, mat_1254 = apply_slender_body(orig_1254, mat_1254, slim_px)
-        if match_outfit:
-            orig_1254 = recolor_outfit(
-                orig_1254, mat_1254, skirt_rgb, include_shorts=True,
-                eye_rgb=eye_rgb, cuff_rgb=cuff_rgb, glove_rgb=glove_rgb, boot_rgb=boot_rgb,
-                shorts_rgb=shorts_rgb, trim_rgb=trim_rgb, sole_rgb=sole_rgb,
-            )
-        elif eye_rgb is not None or cuff_rgb is not None or glove_rgb is not None or boot_rgb is not None:
-            if glove_rgb is not None:
-                orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [GLOVE_MAIN_RGB]), glove_rgb)
-            if cuff_rgb is not None:
-                orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [GLOVE_CUFF_RGB]), cuff_rgb)
-            if boot_rgb is not None:
-                orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [BOOT_MAIN_RGB]), boot_rgb)
-            if eye_rgb is not None:
-                orig_1254 = recolor_part(orig_1254, _iris_mask(orig_1254, mat_1254), eye_rgb)
-        rgba_work = np.asarray(Image.fromarray(orig_1254, mode="RGBA").resize((size, size), Image.Resampling.LANCZOS))
-        mat_work = np.asarray(Image.fromarray(mat_1254, mode="RGB").resize((size, size), Image.Resampling.NEAREST))
+    hair_part, hair_bangs, hair_sub = _normalize_modular_args(hair_part, hair_sub, hair_back, hair_bangs)
+    orig_hair_part = hair_part
+    orig_1254, mat_1254, hair_part, hair_sub = _load_seed_rgba_mat(
+        style, frame, hair_part, hair_sub, hair_back=hair_part, hair_bangs=hair_bangs,
+    )
+    if forehead_open and style != "_bald_base":
+        orig_1254, mat_1254, fh_base_applied = apply_forehead_base(orig_1254, mat_1254, style, frame)
+    slim_px = resolve_slim_px(body_type)
+    if slim_px > 0:
+        orig_1254, mat_1254 = apply_slender_body(orig_1254, mat_1254, slim_px)
+    if match_outfit:
+        orig_1254 = recolor_outfit(
+            orig_1254, mat_1254, skirt_rgb, include_shorts=True,
+            eye_rgb=eye_rgb, cuff_rgb=cuff_rgb, glove_rgb=glove_rgb, boot_rgb=boot_rgb,
+            shorts_rgb=shorts_rgb, trim_rgb=trim_rgb, sole_rgb=sole_rgb,
+        )
+    elif eye_rgb is not None or cuff_rgb is not None or glove_rgb is not None or boot_rgb is not None:
+        if glove_rgb is not None:
+            orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [GLOVE_MAIN_RGB]), glove_rgb)
+        if cuff_rgb is not None:
+            orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [GLOVE_CUFF_RGB]), cuff_rgb)
+        if boot_rgb is not None:
+            orig_1254 = recolor_part(orig_1254, match_colors(mat_1254, [BOOT_MAIN_RGB]), boot_rgb)
+        if eye_rgb is not None:
+            orig_1254 = recolor_part(orig_1254, _iris_mask(orig_1254, mat_1254), eye_rgb)
+    rgba_work = np.asarray(Image.fromarray(orig_1254, mode="RGBA").resize((size, size), Image.Resampling.LANCZOS))
+    mat_work = np.asarray(Image.fromarray(mat_1254, mode="RGB").resize((size, size), Image.Resampling.NEAREST))
 
     # White background composite at SDXL 1280 resolution (avoids 1024->1254 upscale blur)
     white = Image.new("RGBA", (size, size), (255, 255, 255, 255))
@@ -771,7 +1746,7 @@ def prepare_inputs(
     is_one_side_up = _is_one_side_up_prompt(hp_low)
     one_side_sign = _resolve_one_side_sign(hp_low)
     is_tied_up = is_twin_up or is_one_side_up or any(k in hp_low for k in ("pony", "bun", "updo"))
-    seed_hair_match = _seed_style_matches_hair(style, hair_prompt)
+    seed_hair_match = resolve_seed_hair_match(style, hair_prompt, orig_hair_part, hair_autonomy)
 
     if seed_hair_match:
         # Preserve frame-by-frame animated seed silhouette using a tight halo instead of wide empty-space hair expansion
@@ -831,16 +1806,19 @@ def prepare_inputs(
             crown_headroom = 30.0 if _has_textured_hair_prompt(hp_low) else 24.0
             crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 14.0 * sc_k) & (np.abs(side_proj) <= crown_w * sc_k)
             hair_exp[head_band & (up_proj > crown_d + crown_headroom * sc_k)] = False
+            if any(k in hp_low for k in ("very long", "waist", "hip", "long hair")):
+                # Give long hair an oriented trailing corridor behind back/neck so tilted poses reach waist length
+                hair_exp |= _ellipse_mask((size, size), sc - 175.0 * sc_k * u_up - 75.0 * sc_k * u_side, u_up, u_side, 215.0 * sc_k, 85.0 * sc_k)
         elif has_seed_ties:
             crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 14.0 * sc_k) & (np.abs(side_proj) <= 32.0 * sc_k)
             hair_exp[head_band & (up_proj > max_seed_up + 68.0 * sc_k)] = False
             if is_one_side_up:
                 active_one_side_sign = (1.0 if float(np.median(side_proj[tie_raw])) >= 0.0 else -1.0) if np.any(tie_raw) else one_side_sign
         else:
-            # Lock narrow center apex height while keeping skull ceiling snug (+14px) so only twin/side tufts flare
+            # Lock narrow center apex height while keeping skull ceiling snug (+16px) so only twin/side tufts flare
             crown_lock = hair_raw_edge & head_band & (up_proj >= crown_d - 12.0 * sc_k) & (np.abs(side_proj) <= 18.0 * sc_k)
             hair_exp[head_band & (up_proj > crown_d + 16.0 * sc_k)] = False
-            if is_twin_up or is_one_side_up:
+            if (is_twin_up or is_one_side_up) and not (orig_hair_part or hair_part or hair_sub):
                 if is_one_side_up:
                     active_one_side_sign = one_side_sign
                 hair_center_ok = hair_raw & head_zone_135
@@ -878,9 +1856,7 @@ def prepare_inputs(
                     raw_tie = tie_parts[0] if len(tie_parts) == 1 else (tie_parts[0] | tie_parts[1])
                     twin_tie_mask = raw_tie & (~skin_raw) & (~body_solid)
                     hair_exp |= twin_tie_mask
-        if is_one_side_up and (active_one_side_sign is not None):
-            # Keep untied front temple & forehead snug (25px halo, no empty-space dome) so IP-Adapter
-            # cannot spawn a tie on the front crown, while leaving the tied ponytail side wide open.
+        if is_one_side_up and (active_one_side_sign is not None) and not (orig_hair_part or hair_part or hair_sub):
             untied_side = (active_one_side_sign * side_proj) < -4.0 * sc_k
             crown_lock |= hair_raw_edge & head_band & untied_side & (up_proj >= crown_d - 42.0 * sc_k)
             untied_tight = cv2.dilate(hair_clean.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (_ks(25), _ks(25))), iterations=1) > 0
@@ -897,6 +1873,7 @@ def prepare_inputs(
     n_hc, hc_lbl = cv2.connectedComponents(hair_region.astype(np.uint8))
     touch_ids = set(np.unique(hc_lbl[hair_clean])) - {0}
     inpaint_mask = np.isin(hc_lbl, list(touch_ids)) if touch_ids else hair_clean.copy()
+    hair_inpaint_only = inpaint_mask.copy()
 
     # Shaded hair base: extend tint slightly past hair border so GaussianBlur(7,7) transition never bleeds 255 white into hair/tie joints
     gray_work = cv2.cvtColor(rgb_work, cv2.COLOR_RGB2GRAY)
@@ -923,10 +1900,11 @@ def prepare_inputs(
             tie_w = cv2.GaussianBlur(np.where(twin_tie_mask, 1.0, 0.0).astype(np.float32), (7, 7), 0)[:, :, None]
             base_for_inpaint = np.clip(base_for_inpaint.astype(np.float32) * (1.0 - tie_w) + eff_tie[None, None, :] * tie_w, 0, 255).astype(np.uint8)
 
-    # Preserve interior bang strand Canny near face skin unless prompt asks for a different bang/silhouette style
+    # Preserve interior bang strand Canny near face skin unless prompt asks for a different bang/forehead silhouette
     canny_edges = cv2.Canny(gray_work, 80, 180)
     keep_bangs = not (
         is_twin_tails
+        or forehead_open
         or _has_textured_hair_prompt(hp_low)
         or any(k in hp_low for k in ("blunt", "hime", "drill", "side up", "side-up", "side-swept", "parted"))
     )
@@ -936,8 +1914,17 @@ def prepare_inputs(
         if keep_bangs
         else np.zeros_like(hair_raw)
     )
+    eye_raw_m = match_colors(mat_work, [EYE_RGB])
+    forehead_bang_unlock = np.zeros_like(hair_raw)
+    forehead_skin_hint = np.median(rgb_work[skin_raw], axis=0).astype(np.float32) if np.any(skin_raw) else np.array([242.0, 198.0, 174.0], dtype=np.float32)
+    if (not fh_base_applied) and any(k in hp_low for k in ("blunt", "hime")):
+        bang_unlock = cv2.dilate(skin_raw.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+        if np.any(eye_raw_m):
+            bang_unlock &= (cv2.dilate(eye_raw_m.astype(np.uint8), np.ones((95, 95), np.uint8)) > 0)
+        forehead_bang_unlock = (cv2.dilate(hair_clean.astype(np.uint8), np.ones((7, 7), np.uint8), iterations=1) > 0) & bang_unlock & (~eye_protect)
     if seed_hair_match:
-        canny_erase = np.zeros_like(hair_raw)
+        # Preserve tied/silhouette seed Canny; unlock bangs only when blunt/hime requested
+        canny_erase = forehead_bang_unlock.copy()
     else:
         erase_dil = cv2.dilate(hair_clean.astype(np.uint8), np.ones((_ks(9), _ks(9)), np.uint8), iterations=1) > 0
         if is_tied_up and (head_info is not None):
@@ -1026,7 +2013,7 @@ def prepare_inputs(
     canny_edges[canny_erase] = 0
     canny_rgb = np.stack([canny_edges] * 3, axis=-1)
     skin_core = (cv2.erode(skin_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~hair_clean) & (~bare_body_mask)
-    thigh_protect = skin_core & (~skirt_mask)
+    thigh_protect = skin_core & (~skirt_mask) & (~forehead_bang_unlock)
     inpaint_mask = (inpaint_mask & ((~eye_protect) | bare_body_mask)) & (~eye_box_protect) & (~thigh_protect)
     soft_mask = cv2.GaussianBlur(np.where(inpaint_mask, 255, 0).astype(np.uint8), (9, 9), 0)
     # Keep 100% denoise inside narrow hair strands, skirt & bare-body zones, keeping a tight 5px ramp along eye_box_protect seams
@@ -1074,7 +2061,306 @@ def prepare_inputs(
         "skull_zone_768": tie_guard_zone,
         "protect_white_hair": bool(re.search(r"\b(white|silver|platinum|ash|grey|gray)\s+hair\b", hp_low)),
         "has_eyes": has_open_eye,
+        "seed_hair_match": seed_hair_match,
     }
+    if split_passes:
+        hair_only = hair_clean & (~eye_box_protect) & (~gloves_raw) & (~bra_raw) & (~shorts_raw) & (~boots_raw)
+        hair_rim_mat0 = (cv2.dilate(hair_only.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (mat_work.sum(axis=-1) == 0) & (rgba_work[:, :, 3] > 60) & (~eye_raw_m) & (~gloves_raw) & (~bra_raw)
+        blue_or_bright_rim = hair_rim_mat0 & (((rgb_work[:, :, 2].astype(np.int16) - rgb_work[:, :, 0].astype(np.int16)) >= 12) | (rgb_work.min(axis=-1) >= 180))
+        neck_overlap = (hair_only | blue_or_bright_rim) & (cv2.dilate((skin_raw | bra_raw).astype(np.uint8), np.ones((21, 21), np.uint8)) > 0)
+        p1_base = base_for_inpaint.copy()
+        # Restore body pixels over hair_tint, wipe exterior hair to studio white, and TELEA-fill hair over skin/neck
+        restore_non_hair = hair_tint & (~hair_only)
+        p1_base[restore_non_hair] = rgb_work[restore_non_hair]
+        if topless and np.any(bra_clean_m):
+            p1_base[bra_clean_m & restore_non_hair] = telea_out[bra_clean_m & restore_non_hair]
+        p1_wipe = hair_only | ((twin_tuft_mask | twin_tie_mask) & (~skin_raw) & (~gloves_raw) & (~eye_box_protect))
+        p1_base[p1_wipe & (~neck_overlap)] = 255
+        if np.any(neck_overlap):
+            skin_src = p1_base.copy()
+            skin_halo = cv2.dilate(neck_overlap.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+            skin_med_p1 = np.median(p1_base[skin_raw], axis=0).astype(np.uint8) if np.any(skin_raw) else np.array([242, 198, 174], dtype=np.uint8)
+            skin_src[skin_halo & (~skin_raw) & (~bra_raw)] = skin_med_p1
+            neck_fill = cv2.inpaint(skin_src, neck_overlap.astype(np.uint8) * 255, 11, cv2.INPAINT_TELEA)
+            p1_base[neck_overlap] = neck_fill[neck_overlap]
+        body_inpaint = bare_body_mask | skirt_mask
+        on_upper_head = np.zeros_like(hair_raw)
+        if head_info is not None:
+            yy_h, xx_h = np.mgrid[0:size, 0:size].astype(np.float32)
+            dx_h = xx_h - float(head_info["sc"][0])
+            dy_h = yy_h - float(head_info["sc"][1])
+            on_upper_head = ((dx_h * dx_h + dy_h * dy_h) <= 95.0 ** 2) & ((dx_h * float(head_info["u_up"][0]) + dy_h * float(head_info["u_up"][1])) >= -25.0)
+        if topless and np.any(neck_overlap):
+            body_inpaint = body_inpaint | (cv2.dilate(neck_overlap.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) & (~eye_box_protect) & (~gloves_raw) & (~on_upper_head)
+        if np.any(blue_or_bright_rim & neck_overlap):
+            body_inpaint = body_inpaint | (cv2.dilate((blue_or_bright_rim & neck_overlap).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~eye_box_protect) & (~gloves_raw) & (~on_upper_head)
+        p1_inpaint = body_inpaint & ((~eye_protect) | bare_body_mask) & (~eye_box_protect) & (~thigh_protect)
+        p1_soft = cv2.GaussianBlur(np.where(p1_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
+        if np.any(skirt_paint):
+            p1_soft[(cv2.erode(skirt_paint.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~eye_seam) & (~gloves_raw)] = 245
+        if skirt and np.any(waistband_keep):
+            wb_l = waistband_keep & (~eye_seam) & (~gloves_raw)
+            p1_soft[wb_l] = np.minimum(p1_soft[wb_l], 115)
+        if topless and np.any(bra_full):
+            p1_soft[bra_full & (~gloves_raw)] = 255
+        p1_soft[(thigh_protect | eye_box_protect | gloves_raw | p1_wipe) & (~body_inpaint)] = 0
+        p1_soft[eye_box_protect | gloves_raw | thigh_protect] = 0
+
+        p1_canny = cv2.Canny(cv2.cvtColor(p1_base, cv2.COLOR_RGB2GRAY), 80, 180)
+        p1_canny_erase = (cv2.dilate(p1_wipe.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~eye_protect)
+        if forehead_open and np.any(forehead_bang_unlock):
+            p1_canny_erase |= forehead_bang_unlock
+        if skirt and np.any(lower_shorts):
+            p1_canny_erase |= (cv2.dilate(lower_shorts.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0)
+        if topless and np.any(bra_full):
+            p1_canny_erase |= cv2.dilate(bra_full.astype(np.uint8), np.ones((17, 17), np.uint8)) > 0
+        p1_canny[p1_canny_erase] = 0
+
+        def _chroma_masks(h_m: np.ndarray, t_m: np.ndarray, valid_m: np.ndarray):
+            t_guard = cv2.dilate(t_m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+            skin_guard = cv2.dilate(skin_raw.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+            cm = (cv2.dilate(h_m.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0) & valid_m & (~t_guard) & (~skin_guard) & (~gloves_raw) & (~eye_box_protect) if hair_rgb is not None else np.zeros_like(h_m)
+            cs = h_m & (~t_guard) if hair_rgb is not None else np.zeros_like(h_m)
+            t_core = t_m & valid_m & (~skin_guard) & (~gloves_raw) & (~eye_box_protect)
+            tm = t_core if tie_rgb is not None else np.zeros_like(h_m)
+            ts = (t_m & (~(cv2.dilate(h_m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0))) if tie_rgb is not None else np.zeros_like(h_m)
+            return cm, cs, tm, (ts if np.any(ts) else (t_m if tie_rgb is not None else np.zeros_like(h_m)))
+
+        if hair_part or hair_sub:
+            under_layers: list[tuple[np.ndarray, np.ndarray]] = []
+            over_layers: list[tuple[np.ndarray, np.ndarray]] = []
+            oeb_over_1024 = np.zeros((size, size), dtype=bool)
+            anc_data_sub: dict | None = None
+            for sub_item in [s.strip() for s in (hair_sub or "").split(",") if s.strip()]:
+                cand_sub = sub_item if os.path.isdir(sub_item) else os.path.join(SEED_ROOT, "_sub_parts", sub_item)
+                if os.path.isfile(os.path.join(cand_sub, "meta.json")):
+                    if anc_data_sub is None:
+                        anc_data_sub, _ = load_or_init_anchors(style)
+                    stamped_pair = stamp_lr_sub_zorder(
+                        load_standalone_sub_pack(cand_sub), anc_data_sub["frames"][frame], orig_1254, mat_1254, frame=frame,
+                    )
+                    ur, um = stamped_pair[0]
+                    orr, om = stamped_pair[1]
+                    if np.any(ur[:, :, 3] > 90):
+                        under_layers.append((
+                            np.asarray(Image.fromarray(ur, "RGBA").resize((size, size), Image.Resampling.LANCZOS)),
+                            np.asarray(Image.fromarray(um, "RGB").resize((size, size), Image.Resampling.NEAREST)),
+                        ))
+                    if np.any(orr[:, :, 3] > 90):
+                        o_r_rs = np.asarray(Image.fromarray(orr, "RGBA").resize((size, size), Image.Resampling.LANCZOS))
+                        o_m_rs = np.asarray(Image.fromarray(om, "RGB").resize((size, size), Image.Resampling.NEAREST))
+                        over_layers.append((o_r_rs, o_m_rs))
+                        if "one_eye_bangs" in sub_item:
+                            oeb_over_1024 |= match_colors(o_m_rs, [HAIR_RGB, HAIR_TIE_RGB]) & (o_r_rs[:, :, 3] > 90)
+                else:
+                    sub_dir = sub_item if os.path.isdir(sub_item) else os.path.join(SEED_ROOT, "_hair_parts", sub_item)
+                    u_r = os.path.join(sub_dir, f"hair-sub_under-{frame}.png")
+                    u_m = os.path.join(sub_dir, f"hair-sub_under-{frame}-material.png")
+                    if os.path.isfile(u_r) and os.path.isfile(u_m):
+                        with Image.open(u_r) as im_ur, Image.open(u_m) as im_um:
+                            under_layers.append((
+                                np.asarray(im_ur.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)),
+                                np.asarray(im_um.convert("RGB").resize((size, size), Image.Resampling.NEAREST)),
+                            ))
+                    hs_rgba_p, hs_mat_p = _resolve_hair_part_files(sub_item, frame)
+                    with Image.open(hs_rgba_p) as im_sr, Image.open(hs_mat_p) as im_sm:
+                        pair = (
+                            np.asarray(im_sr.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)),
+                            np.asarray(im_sm.convert("RGB").resize((size, size), Image.Resampling.NEAREST)),
+                        )
+                        if _is_under_sub_part(sub_item):
+                            under_layers.append(pair)
+                        else:
+                            over_layers.append(pair)
+                            if sub_item == "bangs_one_eye":
+                                oeb_over_1024 |= match_colors(pair[1], [HAIR_RGB, HAIR_TIE_RGB]) & (pair[0][:, :, 3] > 90)
+            base_layers: list[tuple[np.ndarray, np.ndarray]] = []
+            if hair_part:
+                hp_rgba_p, hp_mat_p = _resolve_hair_part_files(hair_part, frame)
+                with Image.open(hp_rgba_p) as im_hr, Image.open(hp_mat_p) as im_hm:
+                    base_layers.append((
+                        np.asarray(im_hr.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)),
+                        np.asarray(im_hm.convert("RGB").resize((size, size), Image.Resampling.NEAREST)),
+                    ))
+            else:
+                base_h_mask = match_colors(mat_work, [HAIR_RGB, HAIR_TIE_RGB])
+                base_h_rgba = np.where(base_h_mask[:, :, None], rgba_work, 0)
+                base_h_mat = np.where(base_h_mask[:, :, None], mat_work, 0)
+                base_layers.append((base_h_rgba, base_h_mat))
+            layers = under_layers + base_layers + over_layers
+            part_rgba_1024 = np.zeros((size, size, 4), dtype=np.uint8)
+            part_mat_1024 = np.zeros((size, size, 3), dtype=np.uint8)
+            for lay_rgba, lay_mat in layers:
+                lay_keep = match_colors(lay_mat, [HAIR_RGB, HAIR_TIE_RGB]) & (lay_rgba[:, :, 3] > 90)
+                part_rgba_1024[lay_keep] = lay_rgba[lay_keep]
+                part_mat_1024[lay_keep] = lay_mat[lay_keep]
+            has_bun_sub = any(k in (hair_sub or "") for k in ("twin_bun", "top_bun", "hime_locks", "one_eye_bangs", "bangs_one_eye", "headband"))
+            bun_seam_erase = np.zeros((size, size), dtype=bool)
+            eye_cover_unlock = np.zeros((size, size), dtype=bool)
+            over_h_only = np.zeros((size, size), dtype=bool)
+            if has_bun_sub and over_layers and base_layers:
+                base_h_only = match_colors(base_layers[0][1], [HAIR_RGB]) & (base_layers[0][0][:, :, 3] > 90)
+                for sr, sm in over_layers:
+                    over_h_only |= match_colors(sm, [HAIR_RGB, HAIR_TIE_RGB]) & (sr[:, :, 3] > 90)
+                # Unlock only the razor-thin interior junction of the near sub-part while keeping outer sky & fold Canny intact
+                vis_base = base_h_only & (~over_h_only)
+                sky_near = cv2.dilate((~base_h_only & ~over_h_only).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+                bun_seam_erase = (
+                    (cv2.dilate(over_h_only.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+                    & (cv2.dilate(vis_base.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+                    & (~sky_near)
+                )
+                if np.any(oeb_over_1024):
+                    if has_open_eye and np.any(eye_raw_m):
+                        # Unlock the entire eye component touched by one_eye_bangs so no half-eyeball/sclera remains visible
+                        n_eb, eb_lbl = cv2.connectedComponents(eye_box_protect.astype(np.uint8))
+                        hit_ids = set(np.unique(eb_lbl[oeb_over_1024])) - {0}
+                        eye_cover_unlock = (np.isin(eb_lbl, list(hit_ids)) if hit_ids else np.zeros_like(eye_box_protect)) | oeb_over_1024
+                    else:
+                        # Closed-eye frames: keep opaque hair curtain intact without unlocking closed lashes into white gaps
+                        eye_cover_unlock = oeb_over_1024.copy()
+            cov_eye_inpaint = np.zeros_like(eye_box_protect)
+            if np.any(eye_cover_unlock):
+                eye_box_protect = eye_box_protect & (~eye_cover_unlock)
+                eye_seam = eye_seam & (~eye_cover_unlock)
+                ctx["has_eyes"] = bool(np.any(eye_box_protect & eye_raw_m))
+                if has_open_eye and np.any(eye_raw_m):
+                    # Wipe sclera/iris AND adjacent dark upper eyelash lines in Pass 1 so no ghost eye renders under the curtain
+                    eye_hit_dil = cv2.dilate((eye_cover_unlock & eye_raw_m).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+                    lash_px = (cv2.dilate((eye_cover_unlock & eye_raw_m).astype(np.uint8), np.ones((25, 25), np.uint8)) > 0) & (rgb_work.max(axis=-1) < 125) & (~hair_raw) & (~gloves_raw) & (~eye_box_protect)
+                    cov_eye_px = (eye_cover_unlock & (cv2.dilate(eye_raw_m.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)) | eye_hit_dil | lash_px
+                    cov_eye_px &= (~eye_box_protect) & (~gloves_raw) & (~hair_raw)
+                    if np.any(cov_eye_px):
+                        p1_base[cov_eye_px] = np.clip(forehead_skin_hint, 0, 255).astype(np.uint8)
+                        cov_eye_inpaint = (cv2.dilate(cov_eye_px.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0) & (~gloves_raw) & (~eye_box_protect)
+                        p1_inpaint = p1_inpaint | cov_eye_inpaint
+                        p1_soft = np.maximum(p1_soft, cv2.GaussianBlur(np.where(cov_eye_inpaint, 255, 0).astype(np.uint8), (9, 9), 0))
+                        p1_canny[cv2.dilate(cov_eye_px.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0] = 0
+                ctx["eye_cover_unlock_1254"] = np.asarray(
+                    Image.fromarray(np.where(eye_cover_unlock, 255, 0).astype(np.uint8), mode="L").resize((orig_1254.shape[1], orig_1254.shape[0]), Image.Resampling.NEAREST)
+                ) > 127
+            part_hair_raw = match_colors(part_mat_1024, [HAIR_RGB, HAIR_TIE_RGB]) & (part_rgba_1024[:, :, 3] > 90)
+            head_bang_allow = cv2.dilate(hair_clean.astype(np.uint8), np.ones((21, 21), np.uint8)) > 0
+            if np.any(over_h_only) and any(k in (hair_sub or "") for k in ("hime_locks", "one_eye_bangs", "bangs_one_eye")):
+                # Let foreground hime sidelocks / eye-covering bangs drape naturally over cheek/eye, staying behind shoulders in prone frames
+                is_prone_sub = select_sub_pose_group(frame, float(anc_data_sub["frames"][frame].get("ang", 0.0)) if anc_data_sub else 0.0) == "prone"
+                if any(k in (hair_sub or "") for k in ("one_eye_bangs", "bangs_one_eye")) or not is_prone_sub:
+                    head_face_zone = cv2.dilate((hair_clean | eye_protect).astype(np.uint8), np.ones((105, 105), np.uint8)) > 0
+                    head_bang_allow |= (over_h_only & head_face_zone)
+            if np.any(eye_cover_unlock):
+                head_bang_allow |= eye_cover_unlock
+            part_hair_clean = part_hair_raw & (~eye_box_protect) & (~gloves_raw) & (~(body_solid & (~head_bang_allow)))
+            part_exp = cv2.dilate(part_hair_clean.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))) > 0
+            part_region = part_hair_clean | (part_exp & (~body_solid) & (~glove_shield))
+            p2_thigh_prot = thigh_protect
+            if np.any(oeb_over_1024) or np.any(over_h_only):
+                skin_allow_p2 = np.zeros_like(thigh_protect)
+                if np.any(oeb_over_1024):
+                    skin_allow_p2 |= (cv2.dilate(oeb_over_1024.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) | eye_cover_unlock
+                if np.any(over_h_only):
+                    # Allow bangs_one_eye/hime_locks overlapping the hairline while keeping bare face skin locked
+                    skin_allow_p2 |= (over_h_only & head_bang_allow)
+                p2_thigh_prot = thigh_protect & (~skin_allow_p2)
+            p2_inpaint = part_region & (~eye_box_protect) & (~p2_thigh_prot) & (~gloves_raw) & (~(body_inpaint & (~part_hair_clean)))
+            ctx["inpaint_mask_768"] = inpaint_mask | (part_region & (~eye_box_protect) & (~p2_thigh_prot) & (~gloves_raw)) | cov_eye_inpaint
+            ctx["seed_hair_match"] = False
+
+            part_white_bg = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+            part_rgba_masked = part_rgba_1024.copy()
+            part_rgba_masked[~part_hair_clean] = 0
+            part_white_bg.alpha_composite(Image.fromarray(part_rgba_masked, mode="RGBA"))
+            part_rgb = np.asarray(part_white_bg.convert("RGB"))
+            part_canny = cv2.Canny(cv2.cvtColor(part_rgb, cv2.COLOR_RGB2GRAY), 80, 180)
+            part_canny[~(cv2.dilate(part_hair_clean.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)] = 0
+            if np.any(bun_seam_erase):
+                part_canny[bun_seam_erase] = 0
+
+            part_tint_mask = match_colors(part_mat_1024, [HAIR_RGB]) & part_hair_clean
+            if hair_rgb is not None:
+                # Cap white specular lift on dark hair parts so bright Stage A cyan tips stay rich instead of turning pink/orange
+                sp_cap = 0.10 if (0.299 * hair_rgb[0] + 0.587 * hair_rgb[1] + 0.114 * hair_rgb[2]) < 105 else None
+                p2_seed_rgb = recolor_part(part_rgb, part_tint_mask, hair_rgb, spec_strength=sp_cap)
+            else:
+                p2_gray = cv2.cvtColor(part_rgb, cv2.COLOR_RGB2GRAY)
+                bright_h = not any(k in hp_low for k in ("black", "dark", "navy", "brown", "brunette"))
+                silv_h = np.clip(p2_gray.astype(np.float32) * 0.72 + (80.0 if bright_h else 25.0), 20, 248).astype(np.uint8)
+                p2_seed_rgb = part_rgb.copy()
+                p2_seed_rgb[part_tint_mask] = np.stack([silv_h] * 3, axis=-1)[part_tint_mask]
+            # Fill narrow enclosed hair/floor-wave pockets (e.g. very_long backfall-4) with shaded hair instead of blinding white
+            closed_hp = cv2.morphologyEx(part_hair_clean.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((27, 27), np.uint8)) > 0
+            hair_pocket = closed_hp & (~part_hair_clean) & (~skin_raw) & (~body_solid) & (~eye_box_protect) & (~gloves_raw)
+            if np.any(hair_pocket):
+                pocket_col = (
+                    np.clip(np.array(hair_rgb, dtype=np.float32) * 0.72, 12, 220).astype(np.uint8)
+                    if hair_rgb is not None
+                    else (np.median(p2_seed_rgb[part_tint_mask], axis=0).astype(np.uint8) if np.any(part_tint_mask) else np.array([36, 36, 40], dtype=np.uint8))
+                )
+                p2_seed_rgb[hair_pocket] = pocket_col
+            if tie_rgb is not None:
+                p2_seed_rgb = recolor_part(p2_seed_rgb, match_colors(part_mat_1024, [HAIR_TIE_RGB]) & part_hair_clean, tie_rgb)
+
+            # Full mask/denoise repaints cut-and-paste hair parts without 8x8 VAE latent ghosting
+            p2_val = 255
+            p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
+            p2_soft[part_hair_clean & (~eye_seam) & (~gloves_raw)] = p2_val
+            p2_soft[eye_box_protect | p2_thigh_prot | gloves_raw | (body_inpaint & (~part_hair_clean))] = 0
+            if np.any(oeb_over_1024):
+                p2_soft[part_hair_clean & oeb_over_1024 & (~eye_box_protect) & (~gloves_raw)] = p2_val
+            # Never paste white (255,255,255) part_white_bg halo pixels over pass1_rgb; keep actual hair + pockets only
+            p2_hair_patch = (part_hair_clean | hair_pocket) & p2_inpaint
+            p2_canny_src = part_canny
+            p2_hair_zone_out = part_region
+            tie_raw_part = match_colors(part_mat_1024, [HAIR_TIE_RGB]) & part_hair_clean
+            is_multi_hp = any(k in hp_low for k in MULTI_HAIR_KEYS)
+            p2_chroma_mask, p2_chroma_seed, p2_tie_chroma_mask, p2_tie_chroma_seed = _chroma_masks(part_tint_mask, tie_raw_part, p2_inpaint)
+            if is_multi_hp:
+                p2_chroma_mask = np.zeros_like(p2_chroma_mask)
+        else:
+            p2_inpaint = hair_inpaint_only & (~eye_box_protect) & (~thigh_protect) & (~gloves_raw) & (~(body_inpaint & (~hair_clean)))
+            p2_soft = cv2.GaussianBlur(np.where(p2_inpaint, 255, 0).astype(np.uint8), (9, 9), 0)
+            if seed_hair_match:
+                bright_target = hair_rgb is not None and float(np.mean(hair_rgb)) >= 165.0
+                hair_soft_p2 = 235 if bright_target else (205 if hair_rgb is not None else 165)
+                p2_soft[p2_inpaint] = np.minimum(p2_soft[p2_inpaint], hair_soft_p2)
+                p2_soft[hair_clean & (~eye_seam) & (~gloves_raw)] = hair_soft_p2
+            else:
+                p2_soft[hair_clean & (~eye_seam) & (~gloves_raw)] = 255
+            p2_soft[eye_box_protect | thigh_protect | gloves_raw | (body_inpaint & (~hair_clean))] = 0
+            p2_hair_patch = np.zeros_like(hair_only)
+            p2_hair_patch[hair_tint & p2_inpaint] = True
+            if np.any(forehead_bang_unlock):
+                fh_p2 = forehead_bang_unlock & (~eye_box_protect) & (~eye_seam) & (~gloves_raw)
+                p2_inpaint = p2_inpaint | fh_p2
+                ctx["inpaint_mask_768"] = ctx.get("inpaint_mask_768", inpaint_mask) | fh_p2
+                p2_soft[fh_p2] = 255
+                p2_hair_patch |= fh_p2
+            if np.any(twin_tuft_mask):
+                p2_hair_patch |= (twin_tuft_mask & p2_inpaint)
+            if np.any(twin_tie_mask):
+                p2_hair_patch |= (twin_tie_mask & p2_inpaint)
+            p2_seed_rgb = base_for_inpaint
+            p2_canny_src = canny_edges
+            p2_hair_zone_out = hair_inpaint_only
+            seed_tie_m = match_colors(mat_work, [HAIR_TIE_RGB])
+            seed_hair_m = match_colors(mat_work, [HAIR_RGB]) & (~seed_tie_m)
+            p2_chroma_mask, p2_chroma_seed, p2_tie_chroma_mask, p2_tie_chroma_seed = _chroma_masks(seed_hair_m, seed_tie_m, p2_inpaint)
+            if any(k in hp_low for k in MULTI_HAIR_KEYS):
+                p2_chroma_mask = np.zeros_like(p2_chroma_mask)
+        ctx["split"] = {
+            "p1_has_work": bool(np.any(p1_soft > 10)),
+            "p1_base": p1_base,
+            "p1_soft": p1_soft,
+            "p1_canny": np.stack([p1_canny] * 3, axis=-1),
+            "p2_soft": p2_soft,
+            "p2_hair_seed_rgb": p2_seed_rgb,
+            "p2_hair_patch": p2_hair_patch,
+            "p2_canny_hair": p2_canny_src,
+            "p2_hair_zone": p2_hair_zone_out,
+            "p2_chroma_mask": p2_chroma_mask,
+            "p2_chroma_seed": p2_chroma_seed,
+            "p2_tie_chroma_mask": p2_tie_chroma_mask,
+            "p2_tie_chroma_seed": p2_tie_chroma_seed,
+        }
     return base_fn, mask_fn, canny_fn, ctx
 
 
@@ -1111,12 +2397,60 @@ def stage_ip_ref_square(src_path: str, dst_fn: str, size: int = 1024) -> str:
     return dst_fn
 
 
+def stage_head_crop_ref(src_path: str, dst_fn: str, size: int = 1024, crop_frac: float = 0.35) -> str:
+    """Crop upper head/hair region of a standing ref onto a white square so hair-pass IP ignores skirts/boots."""
+    with Image.open(src_path) as im:
+        rgba = im.convert("RGBA")
+        arr = np.asarray(rgba)
+        ys, xs = np.where(arr[:, :, 3] > 20)
+        if len(ys):
+            y0 = max(0, int(ys.min()) - 12)
+            y1 = min(arr.shape[0], y0 + max(120, int((int(ys.max()) - int(ys.min())) * crop_frac)))
+            cx = int(xs.mean())
+            half = max((y1 - y0) // 2 + 36, 175)
+            x0, x1 = max(0, cx - half), min(arr.shape[1], cx + half)
+            rgba = rgba.crop((x0, y0, x1, y1))
+        scale = min(size / rgba.width, size / rgba.height)
+        nw, nh = max(1, int(round(rgba.width * scale))), max(1, int(round(rgba.height * scale)))
+        resized = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+        canvas.paste(resized, ((size - nw) // 2, (size - nh) // 2), resized)
+        canvas.convert("RGB").save(os.path.join(COMFY_INPUT, dst_fn))
+    return dst_fn
+
+
+def _crop_box_64(mask: np.ndarray, pad: int = 96, min_sz: int = 512, img_sz: int = 1024) -> tuple[int, int, int, int]:
+    """Return a [0..img_sz] crop box around mask pixels whose width/height are multiples of 64."""
+    ys, xs = np.where(mask)
+    if not len(ys):
+        return 0, 0, min_sz, min_sz
+    x0, x1 = max(0, int(xs.min()) - pad), min(img_sz, int(xs.max()) + 1 + pad)
+    y0, y1 = max(0, int(ys.min()) - pad), min(img_sz, int(ys.max()) + 1 + pad)
+    bw = min(img_sz, max(min_sz, ((x1 - x0 + 63) // 64) * 64))
+    bh = min(img_sz, max(min_sz, ((y1 - y0 + 63) // 64) * 64))
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    nx0 = max(0, min(img_sz - bw, cx - bw // 2))
+    ny0 = max(0, min(img_sz - bh, cy - bh // 2))
+    return nx0, ny0, nx0 + bw, ny0 + bh
+
+
 def order_frames_anchor_first(frames: list[str]) -> list[str]:
     """Ensure 'idle-1' runs first when present so it can anchor subsequent frames."""
     return ["idle-1", *[f for f in frames if f != "idle-1"]] if "idle-1" in frames else list(frames)
 
 
-def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str, args, has_eyes: bool = True, anchor_fn: str = "") -> str:
+def run_comfy(
+    base_fn: str,
+    mask_fn: str,
+    canny_fn: str,
+    ref_fn: str,
+    frame: str,
+    args,
+    has_eyes: bool = True,
+    anchor_fn: str = "",
+    pass_mode: str = "",
+    seed_hair_match: bool = False,
+) -> str:
     motion_name, order_str = frame.rsplit("-", 1)
     motion_tag = f"motion_{motion_name}, frame_{int(order_str):02d}"
     accent_col = _color_label(getattr(args, "accent_color", "")) or (first_color_name(getattr(args, "skirt_prompt", "")) if args.skirt else "")
@@ -1150,12 +2484,24 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     )
     if topless:
         neg += ", (sports bra, bra, chest strap:1.25), bandeau, sarashi, chest wrap, bandages, bikini top, tank top, nippleless, censored, barbie doll anatomy"
-    if not any(k in hp_low for k in ("blue", "cyan", "teal", "aqua", "navy", "azure", "indigo")):
+    hp_hair_only = re.sub(r"\b\w+\s+(?:hair\s+)?(?:ribbons?|bows?|hairbands?|headbands?|circlets?|tiaras?|hair\s+ties?)\b", "", hp_low)
+    is_multi_h = any(k in hp_low for k in MULTI_HAIR_KEYS)
+    if not any(k in hp_hair_only for k in ("blue", "cyan", "teal", "aqua", "navy", "azure", "indigo")):
         neg += ", blue hair"
-    if any(k in hp_low for k in ("black", "dark", "brunette")) and not any(k in hp_low for k in ("silver", "grey", "gray", "white", "ash")):
+    if not is_multi_h and any(k in hp_hair_only for k in ("black", "dark", "brunette")) and not any(k in hp_hair_only for k in ("silver", "grey", "gray", "white", "ash")):
         neg += ", silver hair, grey hair, gray hair, white hair"
+    if not is_multi_h and any(k in hp_hair_only for k in ("silver", "grey", "gray", "white")) and not any(k in hp_hair_only for k in ("black", "dark")):
+        neg += ", black hair, dark hair, brown hair"
+    if not is_multi_h and not any(k in hp_hair_only for k in ("blonde", "blond", "yellow", "gold", "amber", "orange", "brown", "brunette", "auburn", "chestnut")):
+        neg += ", blonde hair, yellow hair"
+    if not is_multi_h and not any(k in hp_hair_only for k in ("green", "emerald", "mint", "lime", "olive", "turquoise", "aqua", "teal")):
+        neg += ", green hair"
+    if not is_multi_h and any(k in hp_hair_only for k in ("black",)) and not any(k in hp_hair_only for k in ("brown", "brunette", "auburn", "chestnut", "blonde", "blond")):
+        neg += ", brown hair"
     # Replace non-Danbooru 'silver ash' modifier with standard silver/grey tag across illust and motion
     hair_pos = normalize_hair_prompt(hair_pos)
+    if getattr(args, "style", "") == "half_up" and "braid" not in hp_low:
+        hair_pos += ", (french braid:1.15)"
     if _has_textured_hair_prompt(hp_low):
         hair_pos = re.sub(
             r"\b(?:wavy|curly|fluffy|messy)\s+hair\b|\bringlets\b",
@@ -1165,20 +2511,71 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         )
         if "straight" not in hp_low:
             neg += ", straight hair, flat hair"
-    tied_keys = ("ponytail", "twin", "tied", "bun", "side up", "side-up", "half up", "half-up", "pigtail", "updo", "drill")
+    hs = getattr(args, "hair_sub", "") or ""
+    if "twin_bun" in hs:
+        hair_pos += ", (double bun, twin hair buns, odango:1.30)"
+    if "top_bun" in hs:
+        hair_pos += ", (single hair bun, topknot, half up:1.25)"
+    if "hime_locks" in hs:
+        hair_pos += ", (hime cut, blunt sidelocks:1.25)"
+    if "one_eye_bangs" in hs or "bangs_one_eye" in hs:
+        hair_pos += ", (hair over one eye, asymmetrical bangs, opaque thick bangs hiding eye:1.30)"
+        neg += ", both eyes visible, eye visible through hair, visible eyeball, translucent hair"
+    explicit_back = getattr(args, "hair_back", "") or getattr(args, "hair_part", "") or ""
+    explicit_bangs = getattr(args, "hair_bangs", "") or next((s.strip() for s in hs.split(",") if s.strip().startswith("bangs_")), "")
+    if explicit_back:
+        hair_pos = compose_modular_hair_prompt(hair_pos, explicit_back, explicit_bangs, hs)
+        raw_hp = args.hair_prompt or ""
+        hp_low = raw_hp.lower() if not explicit_bangs else f"{raw_hp} {MODULAR_BANGS_TAGS.get(explicit_bangs, '')}".lower()
+    if "animal" not in hp_low and "cat ear" not in hp_low and "fox ear" not in hp_low and "wolf ear" not in hp_low and "horn" not in hp_low:
+        neg += ", animal ears, wolf ears, fox ears, cat ears, tail"
+    if getattr(args, "style", "") == "_bald_base" and explicit_back and not explicit_bangs:
+        no_bangs_req = True
+        forehead_open = True
+    else:
+        forehead_open = any(k in hp_low for k in FOREHEAD_OPEN_KEYS) and not (explicit_bangs in ("bangs_blunt", "bangs_sideswept", "bangs_messy", "bangs_hime"))
+        no_bangs_req = any(k in hp_low for k in ("no bangs", "swept back", "pulled back", "all back", "slicked back")) and not explicit_bangs
+    if explicit_bangs in ("bangs_center", "bangs_parted", "bangs_sidelocks"):
+        b_tag = MODULAR_BANGS_TAGS.get(explicit_bangs, "parted bangs")
+        hair_pos += f", ({b_tag}:1.25)"
+        neg += ", blunt bangs, thick bangs, hair over eyes"
+    elif explicit_bangs:
+        b_tag = MODULAR_BANGS_TAGS.get(explicit_bangs, "")
+        if b_tag:
+            hair_pos += f", ({b_tag}:1.25)"
+    elif forehead_open:
+        if no_bangs_req:
+            hair_pos = re.sub(r"\bparted\s+bangs\b,?\s*", "", hair_pos, flags=re.IGNORECASE).strip(" ,")
+            hair_pos += ", (bare forehead, forehead, hair pulled back, clean hairline:1.30)"
+            neg += ", bangs, parted bangs, blunt bangs, thick bangs, swept bangs, hair over eyes, hair between eyes, fringe"
+        else:
+            hair_pos += ", (forehead, parted bangs:1.25)"
+            neg += ", blunt bangs, thick bangs, hair over eyes"
+    if "bun" in hp_low or "chignon" in hp_low or "top_bun" in hs or "twin_bun" in hs:
+        neg += ", cinnamon roll, spiral bun, concentric circles, mickey mouse ears, bear ears"
+    tied_keys = ("ponytail", "pony", "twin", "tied", "bun", "chignon", "braid", "cornrow", "intake", "side up", "side-up", "half up", "half-up", "pigtail", "updo", "drill")
+    extra_low = (getattr(args, "extra", "") or "").lower()
+    has_band = ("headband" in hs) or any(k in (hp_low + " " + extra_low) for k in ("hairband", "headband", "circlet", "tiara"))
+    tie_col = _extract_tie_color(hair_pos)
+    if has_band:
+        # Danbooru/Animagine maps "headband" to a forehead sweatband; use "hairband" for a crown alice band
+        hair_pos = re.sub(r"\bheadbands?\b", "hairband", hair_pos, flags=re.IGNORECASE)
+        neg += ", sweatband, hachimaki, bandana"
+    if "headband" in hs:
+        hair_pos += f", ({tie_col} hairband:1.30)" if tie_col else ", (hairband:1.30)"
+    tie_neg = ""
     if not any(k in hp_low for k in tied_keys):
         hair_pos += ", hair down, loose hair"
-        neg += ", ponytail, high ponytail, side ponytail, twin tails, tied hair, hair tie, hairband, hair ribbon, red ribbon"
+        tie_neg = ", ponytail, high ponytail, side ponytail, twin tails, tied hair, hair tie, hair ribbon, red ribbon"
     else:
-        has_rib = any(k in hp_low for k in ("ribbon", "bow", "hairband", "hair tie"))
+        has_rib = any(k in hp_low for k in ("ribbon", "bow", "hairband", "headband", "hair tie"))
         if not has_rib:
-            neg += ", hair ribbon, hair bow, ribbon, bow"
+            tie_neg = ", hair ribbon, hair bow, ribbon, bow"
         else:
-            tie_col = _extract_tie_color(hair_pos)
             if tie_col:
                 hair_pos = re.sub(
-                    rf"\b{re.escape(tie_col)}\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)s?\b",
-                    r"(\g<0>:1.25)",
+                    rf"\b({re.escape(tie_col)})\s+(?:hair\s+)?((?:ribbon|bow)s?|hairbands?|headbands?|circlets?|tiaras?|hair\s+ties?)\b",
+                    r"(\1 \2:1.25)",
                     hair_pos,
                     flags=re.IGNORECASE,
                 )
@@ -1186,17 +2583,18 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
                 skip_rib = white_fam if tie_col in white_fam else {tie_col}
                 for stray in ("red", "white", "black", "pink", "blue", "yellow", "green", "purple"):
                     if stray not in skip_rib:
-                        neg += f", {stray} ribbon"
-            elif not any(k in hp_low for k in ("white", "silver", "white tie", "white ribbon", "hairband")):
-                neg += ", white hairband, white hair tie, white ribbon"
-        if not any(k in (hp_low + " " + (getattr(args, "extra", "") or "").lower()) for k in ("hairband", "headband")):
-            neg += ", hairband, headband"
-        if _is_one_side_up_prompt(hp_low):
-            if re.search(r"\bone[- ]side up\b", hair_pos, flags=re.IGNORECASE):
-                hair_pos = re.sub(r"\bone[- ]side up\b", lambda m: m.group(0) if ":" in m.group(0) else f"({m.group(0)}:1.25)", hair_pos, flags=re.IGNORECASE)
-            else:
-                hair_pos += ", (one side up:1.25)"
-            neg += ", symmetrical hair, two-side up, twin tails, twintails, pigtails, double bun"
+                        tie_neg += f", {stray} ribbon"
+            elif not any(k in hp_low for k in ("white", "silver", "white tie", "white ribbon", "hairband", "headband")):
+                tie_neg = ", white hairband, white hair tie, white ribbon"
+    if not has_band:
+        tie_neg += ", hairband, headband"
+    if _is_one_side_up_prompt(hp_low):
+        if re.search(r"\bone[- ]side up\b", hair_pos, flags=re.IGNORECASE):
+            hair_pos = re.sub(r"\bone[- ]side up\b", lambda m: m.group(0) if ":" in m.group(0) else f"({m.group(0)}:1.25)", hair_pos, flags=re.IGNORECASE)
+        else:
+            hair_pos += ", (one side up:1.25)"
+        tie_neg += ", symmetrical hair, two-side up, twin tails, twintails, pigtails, double bun"
+    neg += tie_neg
     if not has_eyes:
         if any(k in hp_low for k in ("over eyes", "covering eyes", "hidden eyes", "shaded eyes")):
             hair_pos += ", hair over eyes, bangs covering eyes"
@@ -1214,7 +2612,7 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
         except Exception:
             ref_is_topless = False
 
-    free_hair = ("twintail" in hp_low or "twin tail" in hp_low or any(k in hp_low for k in ("drill", "blunt", "hime", "side up", "side-up", "half up", "half-up", "pigtail")))
+    free_hair = (forehead_open or "twintail" in hp_low or "twin tail" in hp_low or any(k in hp_low for k in ("drill", "blunt", "hime", "side up", "side-up", "half up", "half-up", "pigtail")))
     base_d = 1.0 if topless else (0.92 if free_hair else (0.90 if args.skirt else 0.80))
     denoise_val = min(args.denoise, base_d) if has_eyes else min(args.denoise, 0.96 if topless else (0.85 if (free_hair or args.skirt) else 0.75))
     lora_str = min(args.lora_strength, 0.72 if ref_is_topless else 0.48) if topless else args.lora_strength
@@ -1246,6 +2644,40 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
                 neg += f", {stray} skirt"
         if "red" not in sp_txt.lower() and sp_main_col != "red" and trim_col != "red":
             neg += ", red waistband"
+    if pass_mode == "body":
+        pos = (
+            f"bloomblow_motion, 1girl, female boxer, (bald head, shaved head:1.15), boxing gloves, facing right, side view, "
+            f"{motion_tag}{eye_txt}, {outfit_txt}, vibrant colors, crisp dark outline, simple background, white background"
+        )
+        neg = "hair, long hair, short hair, bangs, ponytail, twin tails, twin braids, ribbon, hair ribbon, hairbow, hairband, " + neg
+        denoise_val = min(args.denoise, 1.0 if topless else 0.90)
+    elif pass_mode == "hair":
+        eff_eye_txt = "" if ("one_eye_bangs" in hs or "bangs_one_eye" in hs or getattr(args, "hair_bangs", "") == "bangs_one_eye") else eye_txt
+        pos = (
+            f"bloomblow_motion, 1girl, female boxer, facing right, side view, {motion_tag}, "
+            f"{hair_pos}{eff_eye_txt}{pos_extras}, vibrant colors, crisp dark outline, simple background, white background"
+        )
+        neg = (
+            "lowres, bad anatomy, extra arms, blurry, watermark, text, photorealistic, 3d, "
+            "chromatic aberration, color fringing, white outline, blue outline, sticker, "
+            "(boxing shorts, pleated skirt, sports bra, boxing gloves, boots:1.15)"
+        ) + tie_neg
+        hp_hair_only_2 = re.sub(r"\b\w+\s+(?:hair\s+)?(?:ribbon|bow|hairband|hair\s+tie)s?\b", "", hp_low)
+        if not any(k in hp_hair_only_2 for k in ("blue", "cyan", "teal", "aqua", "navy", "azure", "indigo")):
+            neg += ", blue hair"
+        if any(k in hp_low for k in ("black", "dark", "brunette")) and not any(k in hp_low for k in ("silver", "grey", "gray", "white", "ash")):
+            neg += ", silver hair, grey hair, white hair"
+        if any(k in hp_low for k in ("silver", "grey", "gray", "white")) and not any(k in hp_low for k in ("black", "dark", "two-tone", "multicolored", "streaked")):
+            neg += ", black hair, dark hair, brown hair"
+        if not has_eyes:
+            neg += ", eyes, open eyes, wide-eyed, red eyes, pupils"
+        if "bun" in hp_low:
+            neg += ", cinnamon roll, spiral bun, concentric circles, mickey mouse ears, bear ears, pasted button"
+        lora_str = args.lora_strength
+        has_part = bool(getattr(args, "hair_part", "") or getattr(args, "hair_sub", ""))
+        has_bun_sub = "twin_bun" in (getattr(args, "hair_sub", "") or "")
+        p_den = 0.82
+        denoise_val = min(args.denoise, (p_den if has_part else (0.85 if seed_hair_match else 1.0)) if has_eyes else (0.85 if has_part else 0.92))
 
     prefix = f"BloomBlowAutoTmp/{frame}"
     wf = {
@@ -1274,11 +2706,13 @@ def run_comfy(base_fn: str, mask_fn: str, canny_fn: str, ref_fn: str, frame: str
     primary_ip = ref_fn or anchor_fn
     secondary_ip = anchor_fn if (ref_fn and anchor_fn and anchor_fn != ref_fn) else ""
     if primary_ip:
-        if topless and (not ref_is_topless):
+        if pass_mode == "hair":
+            ip_wt_type, ip_w, ip_end_at = "linear", min(args.ip_weight, 0.42), 0.78
+        elif topless and (not ref_is_topless):
             # Use style transfer only when ref wears a bra/top so raised arms never project a bra band across chest
             ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.35), 0.62
         elif topless:
-            ip_wt_type, ip_w, ip_end_at = "linear", args.ip_weight, 0.80
+            ip_wt_type, ip_w, ip_end_at = "linear", min(args.ip_weight, 0.36), 0.80
         else:
             ip_wt_type, ip_w, ip_end_at = "linear", args.ip_weight, 0.85
         ip_combine = getattr(args, "ip_combine", "concat")
@@ -1333,6 +2767,7 @@ def remove_white_bg_flood(
     rgb: np.ndarray,
     outside_seeds: np.ndarray,
     hair_air: np.ndarray | None = None,
+    hair_protect: np.ndarray | None = None,
     skirt_shield: np.ndarray | None = None,
     isnet_prob: np.ndarray | None = None,
     inpaint_mask: np.ndarray | None = None,
@@ -1343,7 +2778,11 @@ def remove_white_bg_flood(
     warm_diff = rgb[:, :, 0].astype(np.int16) - rgb[:, :, 2].astype(np.int16)
     shield = skirt_shield if skirt_shield is not None else np.zeros(rgb.shape[:2], dtype=bool)
     min_bg = 226 if isnet_prob is not None else 234
-    is_near_white = ((min_c >= min_bg) & ((max_c - min_c) <= 18) & (warm_diff <= 12) & (~shield)).astype(np.uint8)
+    is_near_white = (min_c >= min_bg) & ((max_c - min_c) <= 18) & (warm_diff <= 12) & (~shield)
+    if hair_protect is not None:
+        # Never let exterior white flood-fill swallow silver/white hair interior unless it is pure studio white (>= 253)
+        is_near_white &= (~hair_protect) | ((min_c >= 253) & ((max_c - min_c) <= 3))
+    is_near_white = is_near_white.astype(np.uint8)
 
     # Flood-fill from borders + all transparent non-mask pixels in one pass
     _, comp_bg = cv2.connectedComponents(is_near_white, connectivity=4)
@@ -1504,6 +2943,22 @@ def composite_output(
 
     hair_raw, erase_mask, eye_protect, _ = build_face_hair_masks(mat)
     eye_protect = eye_protect & (~hair_raw)
+    # Also strip residual blue-tinted seed hair anti-aliasing on mat==(0,0,0) next to bangs/ears so old blue fringes never leak onto recolored hair
+    seed_rim_blue = (
+        (cv2.dilate(hair_raw.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0)
+        & (mat.sum(axis=-1) == 0)
+        & (orig_rgba[:, :, 3] > 20)
+        & ((orig_rgba[:, :, 2].astype(np.int16) - orig_rgba[:, :, 0].astype(np.int16)) >= 14)
+    )
+    erase_mask |= seed_rim_blue
+    eye_unlock_1254 = ctx.get("eye_cover_unlock_1254")
+    if eye_unlock_1254 is not None:
+        eye_protect = eye_protect & (~eye_unlock_1254)
+        erase_mask |= eye_unlock_1254
+    skin_1254_safe = match_colors(mat, [SKIN_RGB])
+    hair_protect = cv2.erode((hair_raw | skin_1254_safe).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    if eye_unlock_1254 is not None:
+        hair_protect |= eye_unlock_1254
     isnet_prob = None
     isnet_p = find_rembg_model(COMFY_ROOT, "isnet-anime.onnx")
     if isnet_p:
@@ -1520,8 +2975,8 @@ def composite_output(
     hair_air = (orig_rgba[:, :, 3] == 0) & (cv2.dilate(hair_raw.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (141, 141))) > 0)
     outside_seeds = (orig_rgba[:, :, 3] == 0) & (~inpaint_1254)
     gen_rgba = remove_white_bg_flood(
-        gen_rgb, outside_seeds, hair_air=hair_air, skirt_shield=skirt_shield,
-        isnet_prob=isnet_prob, inpaint_mask=inpaint_1254,
+        gen_rgb, outside_seeds, hair_air=hair_air, hair_protect=hair_protect,
+        skirt_shield=skirt_shield, isnet_prob=isnet_prob, inpaint_mask=inpaint_1254,
     )
     gen_rgba[~inpaint_1254] = 0
     bare_seam = np.zeros_like(hair_raw)
@@ -1829,6 +3284,8 @@ def refine_motion_ai_cutout(
         if not skirt:
             prot_colors += [SHORTS_MAIN_RGB, SHORTS_TRIM_RGB]
         protected = match_colors(mat, prot_colors)
+        # Protect white/silver hair highlights inside baked hair region only where ToonOut does not reject it as floor-shadow haze
+        protected = protected | (match_colors(mat, [HAIR_RGB, HAIR_TIE_RGB]) & (isnet_prob >= 0.75) & (fg_prob >= 0.25))
 
     # Protect white skirt flares where ISNet strongly predicts foreground so ToonOut cannot slice billowing hems
     if skirt and mat is not None:
@@ -1844,17 +3301,22 @@ def refine_motion_ai_cutout(
     mx = np.maximum(np.maximum(r, g), b)
     lum = rgb.mean(axis=-1)
 
-    is_bg_color = ((mn >= 210) & ((mx - mn) <= 24)) | ((mn >= 190) & (lum >= 212) & (b >= r - 2) & ((b - r) <= 48))
+    # Never classify warm peach forehead/face skin highlights (r - b > 10) as neutral studio white or grey floor haze
+    is_bg_color = (
+        ((mn >= 210) & ((mx - mn) <= 24))
+        | ((mn >= 190) & (lum >= 212) & (b >= r - 2) & ((b - r) <= 48))
+    ) & ((r - b) <= 10)
+    is_floor_haze = (mn >= 135) & ((mx - mn) <= 28) & (fg_prob < 0.25) & ((r - b) <= 10)
     is_pure_white = (mn >= 240) & ((mx - mn) <= 8) & ((r - b) <= 6)
     cur_fg = rgba[:, :, 3] > 20
     alpha = rgba[:, :, 3].astype(np.float32) / 255.0
 
-    # Erase floor shadows / loose bg fringes where background color AND primary AI agree, never inside protected body regions
-    erase = cur_fg & is_bg_color & (fg_prob < 0.35) & (~protected)
+    # Erase floor shadows / loose bg fringes / low-ToonOut neutral grey floor haze where not body-protected
+    erase = cur_fg & (~protected) & ((is_bg_color & (fg_prob < 0.35)) | is_floor_haze)
     alpha[erase] = 0.0
 
-    # Border flood-fill catches edge-connected studio white cleared by isnet even when ToonOut stays confident
-    work = ((~protected) & ((alpha < 0.08) | (is_bg_color & (fg_prob < 0.995)) | (is_pure_white & (isnet_prob < 0.55)))).astype(np.uint8)
+    # Border flood-fill catches edge-connected studio white or floor-haze cleared by ToonOut/ISNet
+    work = ((~protected) & ((alpha < 0.08) | (is_bg_color & (fg_prob < 0.995)) | (is_pure_white & (isnet_prob < 0.55)) | is_floor_haze)).astype(np.uint8)
     ff = np.zeros((h + 2, w + 2), np.uint8)
     seeds = [(x, 0) for x in range(0, w, 2)] + [(x, h - 1) for x in range(0, w, 2)] + [(0, y) for y in range(0, h, 2)] + [(w - 1, y) for y in range(0, h, 2)]
     for sx, sy in seeds:
@@ -1904,6 +3366,7 @@ def ai_clean_frame_file(
     backup_path: str = "",
     topless: bool = False,
     body_type: str = "standard",
+    forehead_open: bool = False,
 ):
     """Backup pre-AI PNG once and apply double-consensus ONNX refinement in place."""
     if backup_path and not os.path.exists(backup_path):
@@ -1915,15 +3378,19 @@ def ai_clean_frame_file(
     h, w = rgba.shape[:2]
     mat = None
     if style and frame:
-        mat_p = os.path.join(SEED_ROOT, style, f"seed-{style}-{frame}-material.png")
+        mat_p = os.path.join(SEED_ROOT, "_bald_base", f"bald-{frame}-material.png") if style == "_bald_base" else os.path.join(SEED_ROOT, style, f"seed-{style}-{frame}-material.png")
         if os.path.isfile(mat_p):
             with Image.open(mat_p) as m_im:
                 mat = np.asarray(m_im.convert("RGB").resize((w, h), Image.Resampling.NEAREST))
-            slim_px = resolve_slim_px(body_type)
-            sp_p = os.path.join(SEED_ROOT, style, f"seed-{style}-{frame}.png")
-            if slim_px > 0 and os.path.isfile(sp_p):
+            sp_p = os.path.join(SEED_ROOT, "_bald_base", f"bald-{frame}.png") if style == "_bald_base" else os.path.join(SEED_ROOT, style, f"seed-{style}-{frame}.png")
+            sp_arr = None
+            if os.path.isfile(sp_p):
                 with Image.open(sp_p) as sp_im:
                     sp_arr = np.asarray(sp_im.convert("RGBA").resize((w, h), Image.Resampling.NEAREST))
+            if forehead_open and sp_arr is not None and style != "_bald_base":
+                sp_arr, mat, _ = apply_forehead_base(sp_arr, mat, style, frame)
+            slim_px = resolve_slim_px(body_type)
+            if slim_px > 0 and sp_arr is not None:
                 _, mat = apply_slender_body(sp_arr, mat, slim_px)
     refined = refine_motion_ai_cutout(rgba, model_path, mat=mat, skirt=skirt, topless=topless)
     Image.fromarray(refined, mode="RGBA").save(out_path)
@@ -2012,15 +3479,253 @@ def iter_motion_frame_files(motions_dir: str) -> dict[str, str]:
 
 def list_all_frames(style: str) -> list[str]:
     sdir = os.path.join(SEED_ROOT, style)
+    pfx = "bald-" if style == "_bald_base" else f"seed-{style}-"
     frames = []
     for fn in sorted(os.listdir(sdir)):
-        if fn.startswith(f"seed-{style}-") and fn.endswith(".png") and not fn.endswith("-material.png"):
-            frames.append(fn[len(f"seed-{style}-") : -4])
+        if fn.startswith(pfx) and fn.endswith(".png") and not fn.endswith("-material.png"):
+            frames.append(fn[len(pfx) : -4])
     return frames
+
+
+def run_split_frame(
+    args,
+    colors: dict,
+    fr: str,
+    work_prefix: str,
+    ref_fn: str,
+    head_ref_fn: str,
+    anchor_p1: str = "",
+    anchor_p2: str = "",
+) -> tuple[str, str, str, dict, float, float]:
+    """Run 2-pass motion generation: Pass 1 (bald body/outfit) then Pass 2 (cropped head/hair)."""
+    _, _, _, ctx = prepare_inputs(
+        args.style, fr, args.skirt, work_prefix,
+        skirt_rgb=colors["skirt_rgb"], match_outfit=args.match_outfit,
+        hair_prompt=args.hair_prompt, eye_rgb=colors["eye_rgb"],
+        cuff_rgb=colors["cuff_rgb"], glove_rgb=colors["glove_rgb"],
+        boot_rgb=colors["boot_rgb"], topless=args.topless,
+        body_type=getattr(args, "body_type", "standard"),
+        shorts_rgb=colors["shorts_rgb"], trim_rgb=colors["trim_rgb"],
+        sole_rgb=colors["sole_rgb"], extra_prompt=getattr(args, "extra", ""),
+        split_passes=True,
+        hair_part=getattr(args, "hair_part", ""),
+        hair_sub=getattr(args, "hair_sub", ""),
+        hair_back=getattr(args, "hair_back", ""),
+        hair_bangs=getattr(args, "hair_bangs", ""),
+        hair_autonomy=getattr(args, "hair_autonomy", "auto"),
+    )
+    sp = ctx["split"]
+    stem = f"seed-{args.style}-{fr}"
+
+    # Pass 1: Body + outfit (topless / skirt / waistband) with zero hair tokens or Canny
+    t0 = time.perf_counter()
+    if sp["p1_has_work"]:
+        b1_fn = f"{work_prefix}_{stem}_p1_base.png"
+        m1_fn = f"{work_prefix}_{stem}_p1_mask.png"
+        c1_fn = f"{work_prefix}_{stem}_p1_canny.png"
+        Image.fromarray(sp["p1_base"]).save(os.path.join(COMFY_INPUT, b1_fn))
+        Image.fromarray(sp["p1_soft"], mode="L").save(os.path.join(COMFY_INPUT, m1_fn))
+        Image.fromarray(sp["p1_canny"]).save(os.path.join(COMFY_INPUT, c1_fn))
+        p1_out = run_comfy(
+            b1_fn, m1_fn, c1_fn, ref_fn, fr, args,
+            has_eyes=ctx["has_eyes"], anchor_fn="" if fr == "idle-1" else anchor_p1,
+            pass_mode="body",
+        )
+        with Image.open(p1_out) as im1:
+            pass1_rgb = np.asarray(im1.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS))
+    else:
+        pass1_rgb = sp["p1_base"].copy()
+    t_p1 = time.perf_counter() - t0
+    new_anc_p1 = anchor_p1
+    if fr == "idle-1" and sp["p1_has_work"]:
+        p1_anc_p = os.path.join(COMFY_INPUT, f"{work_prefix}_p1_anchor_src.png")
+        Image.fromarray(pass1_rgb).save(p1_anc_p)
+        new_anc_p1 = stage_ip_ref_square(p1_anc_p, f"{work_prefix}_p1_anchor.png")
+
+    # Pass 2: Cropped head/hair pass composited cleanly back onto locked Pass 1 body
+    t1 = time.perf_counter()
+    p2_base = pass1_rgb.copy()
+    patch = sp["p2_hair_patch"]
+    p2_base[patch] = sp["p2_hair_seed_rgb"][patch]
+    p2_canny_body = cv2.Canny(cv2.cvtColor(pass1_rgb, cv2.COLOR_RGB2GRAY), 80, 180)
+    p2_canny = np.where(sp["p2_hair_zone"], sp["p2_canny_hair"], p2_canny_body)
+    p2_canny_rgb = np.stack([p2_canny] * 3, axis=-1)
+
+    x0, y0, x1, y1 = _crop_box_64(sp["p2_soft"] > 0, pad=96, min_sz=512, img_sz=1024)
+    cw, ch = x1 - x0, y1 - y0
+    # Run Pass 2 at SDXL-native ~1024 resolution so head/eyes/hair render crisp linework instead of 512x512 mush
+    up_sc = 1024.0 / float(max(cw, ch)) if max(cw, ch) < 960 else 1.0
+    up_w = min(1024, max(64, int(round(cw * up_sc / 64.0)) * 64))
+    up_h = min(1024, max(64, int(round(ch * up_sc / 64.0)) * 64))
+    b2_fn = f"{work_prefix}_{stem}_p2_base.png"
+    m2_fn = f"{work_prefix}_{stem}_p2_mask.png"
+    c2_fn = f"{work_prefix}_{stem}_p2_canny.png"
+    b2_im = Image.fromarray(p2_base[y0:y1, x0:x1])
+    m2_im = Image.fromarray(sp["p2_soft"][y0:y1, x0:x1], mode="L")
+    c2_im = Image.fromarray(p2_canny_rgb[y0:y1, x0:x1])
+    if (up_w, up_h) != (cw, ch):
+        b2_im = b2_im.resize((up_w, up_h), Image.Resampling.LANCZOS)
+        m2_im = m2_im.resize((up_w, up_h), Image.Resampling.BILINEAR)
+        c2_up = np.asarray(c2_im.resize((up_w, up_h), Image.Resampling.BILINEAR))
+        c2_im = Image.fromarray(np.where(c2_up >= 64, 255, 0).astype(np.uint8))
+    b2_im.save(os.path.join(COMFY_INPUT, b2_fn))
+    m2_im.save(os.path.join(COMFY_INPUT, m2_fn))
+    c2_im.save(os.path.join(COMFY_INPUT, c2_fn))
+    p2_out = run_comfy(
+        b2_fn, m2_fn, c2_fn, head_ref_fn or ref_fn, fr, args,
+        has_eyes=ctx["has_eyes"], anchor_fn="" if fr == "idle-1" else anchor_p2,
+        pass_mode="hair", seed_hair_match=ctx["seed_hair_match"],
+    )
+    with Image.open(p2_out) as im2:
+        p2_crop = np.asarray(im2.convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS))
+    t_p2 = time.perf_counter() - t1
+
+    hair_tgt_rgb = _infer_hair_rgb(args.hair_prompt)
+    is_neutral_hair = hair_tgt_rgb is not None and (max(hair_tgt_rgb) - min(hair_tgt_rgb)) <= 22
+    h_clamp_str = 0.90 if is_neutral_hair else 0.78
+    chroma_targets = [
+        (sp["p2_chroma_mask"][y0:y1, x0:x1], sp["p2_chroma_seed"], h_clamp_str, True, False),
+        (sp["p2_tie_chroma_mask"][y0:y1, x0:x1], sp["p2_tie_chroma_seed"], 0.92, False, False),
+    ]
+    if any(np.any(mc) and np.any(sm) for mc, sm, _, _, _ in chroma_targets):
+        seed_lab = cv2.cvtColor(sp["p2_hair_seed_rgb"], cv2.COLOR_RGB2LAB)
+        crop_lab = cv2.cvtColor(p2_crop, cv2.COLOR_RGB2LAB).astype(np.float32)
+        l_ch = crop_lab[:, :, 0]
+        hair_seed = sp["p2_chroma_seed"]
+        hair_ab = (
+            float(np.median(seed_lab[hair_seed, 1])),
+            float(np.median(seed_lab[hair_seed, 2])),
+        ) if np.any(hair_seed) else None
+        # Preserve pure black ink and pure studio white while locking silver highlights & dark hair chroma
+        l_lo, l_hi = (22.0, 251.0) if is_neutral_hair else (35.0, 248.0)
+        ink_w = np.clip((l_ch - l_lo) / 22.0, 0.0, 1.0) * np.clip((l_hi - l_ch) / 10.0, 0.0, 1.0)
+        for cm_crop, s_mask, strength, blur_mask, skip_if_hair in chroma_targets:
+            if not (np.any(cm_crop) and np.any(s_mask)):
+                continue
+            mid_s = s_mask & (seed_lab[:, :, 0] >= 50) & (seed_lab[:, :, 0] <= 235)
+            eff_s = mid_s if np.any(mid_s) else s_mask
+            tgt_a = float(np.median(seed_lab[eff_s, 1]))
+            tgt_b = float(np.median(seed_lab[eff_s, 2]))
+            eff_cm = cm_crop
+            if is_neutral_hair and blur_mask:
+                # Clamp hyper-yellow SDXL highlights strictly inside hair mask (never warm peach forehead/ear skin!)
+                tie_ex = cv2.dilate(sp["p2_tie_chroma_mask"][y0:y1, x0:x1].astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+                hair_c_roi = cv2.dilate(eff_cm.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+                eff_cm = eff_cm | (hair_c_roi & (sp["p2_soft"][y0:y1, x0:x1] > 40) & (crop_lab[:, :, 2] >= 166.0) & (~tie_ex))
+                # Never bleach warm peach/highlight skin pixels to neutral grey/white when target hair is black/silver
+                skin_warm_px = (crop_lab[:, :, 0] >= 132.0) & (crop_lab[:, :, 1] >= 129.0) & (crop_lab[:, :, 2] >= 130.0) & (crop_lab[:, :, 2] <= 162.0)
+                eff_cm = eff_cm & (~skin_warm_px)
+            if skip_if_hair and hair_ab is not None and np.hypot(tgt_a - hair_ab[0], tgt_b - hair_ab[1]) > 30.0:
+                eff_cm = cm_crop & (np.hypot(crop_lab[:, :, 1] - hair_ab[0], crop_lab[:, :, 2] - hair_ab[1]) >= 26.0)
+            w_raw = np.where(eff_cm, strength, 0.0).astype(np.float32)
+            w_ab = (cv2.GaussianBlur(w_raw, (7, 7), 0) if blur_mask else w_raw) * ink_w
+            if is_neutral_hair and blur_mask:
+                w_ab[skin_warm_px] = 0.0
+            crop_lab[:, :, 1] = crop_lab[:, :, 1] * (1.0 - w_ab) + tgt_a * w_ab
+            crop_lab[:, :, 2] = crop_lab[:, :, 2] * (1.0 - w_ab) + tgt_b * w_ab
+        p2_crop = cv2.cvtColor(np.clip(crop_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+    alpha_crop = (np.clip(sp["p2_soft"][y0:y1, x0:x1].astype(np.float32) / 140.0, 0.0, 1.0))[:, :, None]
+    merged = pass1_rgb.copy()
+    merged[y0:y1, x0:x1] = np.clip(
+        p2_crop.astype(np.float32) * alpha_crop + merged[y0:y1, x0:x1].astype(np.float32) * (1.0 - alpha_crop),
+        0, 255,
+    ).astype(np.uint8)
+    merged_path = os.path.join(COMFY_INPUT, f"{work_prefix}_{stem}_merged.png")
+    Image.fromarray(merged).save(merged_path)
+
+    new_anc_p2 = anchor_p2
+    if fr == "idle-1":
+        p2_anc_p = os.path.join(COMFY_INPUT, f"{work_prefix}_p2_anchor_src.png")
+        Image.fromarray(merged[y0:y1, x0:x1]).save(p2_anc_p)
+        new_anc_p2 = stage_ip_ref_square(p2_anc_p, f"{work_prefix}_p2_anchor.png")
+
+    return merged_path, new_anc_p1, new_anc_p2, ctx, t_p1, t_p2
+
+
+def _has_hair_part_asset(name: str) -> bool:
+    return bool(name) and os.path.isfile(os.path.join(SEED_ROOT, "_hair_parts", name, f"hair-{name}-idle-1.png"))
+
+
+_MODULAR_BACK_RULES = (
+    ("back_twinbraid", ("twin braid", "twin braids", "double braid", "double braids", "braided pigtails", "pigtail braids", "two braids")),
+    ("back_braid", ("braid", "braided", "french braid", "single braid", "side braid")),
+    ("back_two_side_up", ("two-side up", "two side up", "half twin", "half-twin")),
+    ("back_twintail", ("twintail", "twin tail", "twin-tail", "pigtail", "twin drill", "drill hair")),
+    ("back_half_up", ("half up", "half-up")),
+    ("back_low_pony", ("low pony", "low-pony", "low ponytail", "nape pony")),
+    ("back_ponytail", ("ponytail", "pony tail", "high pony", "side pony", "short pony")),
+    ("back_twin_bun", ("twin bun", "twin buns", "double bun", "double buns", "two bun", "twin odango", "double odango", "odango")),
+    ("back_bun", ("hair bun", "single bun", "high bun", "top bun", "topknot", "top knot", "chignon")),
+    ("back_wolf", ("wolf cut", "wolf_cut", "wolfcut", "mullet", "shaggy")),
+    ("back_bob", ("bob", "chin-length", "chin length")),
+    ("back_medium", ("medium hair", "medium length", "medium-length", "shoulder-length", "shoulder length", "collarbone", "medium")),
+    ("back_very_long", ("very long", "waist-length", "waist length", "thigh-length", "hip-length", "extra long", "extra-long")),
+    ("back_long", ("long hair", "hime")),
+    ("slickback_base", ("slicked back", "slick back", "slickback", "pixie", "very short", "buzz", "cropped", "short hair")),
+)
+_MODULAR_BANGS_RULES = (
+    ("bangs_hime", ("hime cut", "hime", "blunt sidelocks", "princess cut", "hime locks")),
+    ("bangs_center", ("center part", "center-part", "centre part", "curtain bangs", "middle part", "middle-part", "m-shaped bangs")),
+    ("bangs_blunt", ("blunt bangs", "straight bangs", "full bangs", "heavy bangs", "thick bangs", "flat bangs")),
+    ("bangs_one_eye", ("hair over one eye", "one eye covered", "one-eye bangs", "one eye bangs", "peekaboo bangs", "bangs over one eye")),
+    ("bangs_sideswept", ("side-swept", "side swept", "sideswept", "swept bangs", "diagonal bangs", "asymmetrical bangs", "side bangs")),
+    ("bangs_messy", ("messy bangs", "spiky bangs", "layered bangs", "wispy bangs", "choppy bangs", "feathered bangs", "shaggy bangs", "hair between eyes")),
+    ("bangs_sidelocks", ("sidelocks", "side locks", "face-framing", "face framing", "cheek locks", "long side hair")),
+    ("bangs_parted", ("parted bangs", "split bangs")),
+)
+_MODULAR_BARE_KEYS = (
+    "forehead", "swept back", "slicked back", "slick back", "slickback", "hair pulled back", "bangs pinned back",
+)
+
+
+def infer_modular_hair(hair_prompt: str, full_text: str = "") -> tuple[str, str]:
+    """Infer (_bald_base) modular (back_part, bangs_part) from hair prompt; returns ('', '') if assets missing."""
+    if not os.path.isfile(os.path.join(SEED_ROOT, "_bald_base", "bald-idle-1.png")):
+        return "", ""
+    hlow = (hair_prompt or "").lower()
+    low = (full_text or hair_prompt or "").lower()
+
+    back = ""
+    for name, keys in _MODULAR_BACK_RULES:
+        if any(k in hlow or k in low for k in keys):
+            back = name
+            break
+        if name == "back_bun" and re.search(r"\bbun\b", hlow or low):
+            back = name
+            break
+        if name == "back_long" and re.search(r"\blong\b", hlow):
+            back = name
+            break
+        if name == "slickback_base" and re.search(r"\bshort\b", hlow):
+            back = name
+            break
+    if not back:
+        back = "back_long"
+    if not _has_hair_part_asset(back):
+        return "", ""
+
+    if "no bangs" in hlow:
+        bangs = ""
+    else:
+        bangs = next((name for name, keys in _MODULAR_BANGS_RULES if any(k in hlow for k in keys)), None)
+        if bangs is None:
+            bangs = "" if any(k in hlow for k in _MODULAR_BARE_KEYS) else "bangs_parted"
+    if bangs and not _has_hair_part_asset(bangs):
+        bangs = ""
+    return back, bangs
 
 
 def main():
     args = parse_args()
+    hb, hbg, hsb = _normalize_modular_args(
+        getattr(args, "hair_part", ""), getattr(args, "hair_sub", ""),
+        getattr(args, "hair_back", ""), getattr(args, "hair_bangs", ""),
+    )
+    args.hair_back = hb
+    args.hair_bangs = hbg
+    args.hair_part = hb
+    args.hair_sub = hsb
     sync_program_loras()
     frames = order_frames_anchor_first(list_all_frames(args.style) if args.frames == ["all"] else args.frames)
     os.makedirs(args.out_dir, exist_ok=True)
@@ -2029,9 +3734,13 @@ def main():
 
     work_prefix = f"bbauto_{args.style}"
     ref_fn = ""
+    head_ref_fn = ""
     if args.ref_image:
         assert os.path.exists(args.ref_image), f"Missing --ref-image: {args.ref_image}"
         ref_fn = stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
+        if getattr(args, "split_passes", False) or getattr(args, "hair_part", "") or getattr(args, "hair_bangs", "") or getattr(args, "hair_sub", ""):
+            hp_crop = 0.46 if any(k in (args.hair_prompt or "").lower() for k in ("very long", "waist", "hip", "long hair")) else 0.35
+            head_ref_fn = stage_head_crop_ref(args.ref_image, f"{work_prefix}_headref.png", crop_frac=hp_crop)
     anchor_arg = getattr(args, "anchor_ref", "")
     anchor_fn = ""
     if anchor_arg and anchor_arg.lower() != "none":
@@ -2039,11 +3748,19 @@ def main():
         anchor_fn = stage_ip_ref_square(anchor_arg, f"{work_prefix}_anchor.png")
 
     colors = resolve_outfit_colors(args)
+    anc_p1, anc_p2 = anchor_fn, ""
     for i, fr in enumerate(frames, 1):
         out_png = motion_frame_path(args.out_dir, fr, create_dir=True)
         prev_png = os.path.join(prev_dir, f"{fr}_dark.png")
         if args.skip_existing and os.path.exists(out_png):
             print(f"[{i}/{len(frames)}] Skip existing {fr}", flush=True)
+            continue
+        if getattr(args, "split_passes", False) or getattr(args, "hair_part", "") or getattr(args, "hair_bangs", "") or getattr(args, "hair_sub", ""):
+            gen_path, anc_p1, anc_p2, ctx, t_p1, t_p2 = run_split_frame(
+                args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,
+            )
+            composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)
+            print(f"[{i}/{len(frames)}] Saved {out_png} (split p1={t_p1:.1f}s p2={t_p2:.1f}s)", flush=True)
             continue
         idle_p = motion_frame_path(args.out_dir, "idle-1")
         if anchor_arg.lower() != "none" and not anchor_fn and fr != "idle-1" and os.path.isfile(idle_p):

@@ -419,11 +419,48 @@ def _get_cached_status_meta() -> tuple[list[str], list[str]]:
     with _DEPS_CACHE_LOCK:
         if _DEPS_CACHE["dir"] == cd and (now - _DEPS_CACHE["ts"]) < 5.0 and _DEPS_CACHE["styles"]:
             return list(_DEPS_CACHE["styles"]), list(_DEPS_CACHE["missing"])
-    styles = sorted(d for d in os.listdir(gmf.SEED_ROOT) if os.path.isdir(os.path.join(gmf.SEED_ROOT, d)))
+    styles = sorted(
+        d for d in os.listdir(gmf.SEED_ROOT)
+        if not d.startswith("_") and os.path.isdir(os.path.join(gmf.SEED_ROOT, d))
+    )
     missing = _check_comfy_deps(cd)
     with _DEPS_CACHE_LOCK:
         _DEPS_CACHE.update({"ts": time.monotonic(), "dir": cd, "missing": missing, "styles": styles})
     return styles, missing
+
+
+def _scan_hair_parts() -> dict:
+    hp_root = os.path.join(gmf.SEED_ROOT, "_hair_parts")
+    back, bangs, sub = [], [], []
+    if os.path.isdir(hp_root):
+        for d in sorted(os.listdir(hp_root)):
+            if not os.path.isfile(os.path.join(hp_root, d, f"hair-{d}-idle-1.png")):
+                continue
+            if d == "slickback_base" or d.startswith("back_"):
+                back.append(d)
+            elif d.startswith("bangs_"):
+                bangs.append(d)
+            elif d.startswith("sub_"):
+                sub.append(d)
+    bald_base = os.path.isfile(os.path.join(gmf.SEED_ROOT, "_bald_base", "bald-idle-1.png"))
+    return {"bald_base": bald_base, "back": back, "bangs": bangs, "sub": sub}
+
+
+def _validate_hair_tokens(val: str, allow_sub: bool = False) -> str:
+    raw = (val or "").strip()
+    if not raw:
+        return ""
+    hp_root = os.path.join(gmf.SEED_ROOT, "_hair_parts")
+    clean = []
+    for tok in (t.strip() for t in raw.split(",")):
+        if not tok:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", tok):
+            raise ValueError(f"허용되지 않은 헤어 파츠 이름: {tok}")
+        if not os.path.isdir(os.path.join(hp_root, tok)):
+            raise ValueError(f"존재하지 않는 헤어 파츠: {tok}")
+        clean.append(tok)
+    return ",".join(clean)
 
 
 def _check_comfy_deps(comfy_dir: str = "") -> list[str]:
@@ -883,9 +920,20 @@ def _run_motion_job(params: dict):
         os.makedirs(prev_dir, exist_ok=True)
 
         style = params.get("style", "medium")
+        if style == "_bald_base":
+            assert os.path.isfile(os.path.join(gmf.SEED_ROOT, "_bald_base", "bald-idle-1.png")), "_bald_base 소체가 없습니다."
         req_frames = params.get("frames") or ["all"]
         frames = gmf.order_frames_anchor_first(gmf.list_all_frames(style) if req_frames == ["all"] else list(req_frames))
         skip_existing = bool(params.get("skip_existing", False))
+        hair_back_raw = (params.get("hair_back") or params.get("hair_part") or "").strip()
+        hair_bangs_raw = (params.get("hair_bangs") or "").strip()
+        hair_part = _validate_hair_tokens(hair_back_raw, allow_sub=False)
+        hair_bangs = _validate_hair_tokens(hair_bangs_raw, allow_sub=False)
+        hair_sub = _validate_hair_tokens((params.get("hair_sub") or "").strip(), allow_sub=True)
+        hair_part, hair_bangs, hair_sub = gmf._normalize_modular_args(hair_part, hair_sub, hair_part, hair_bangs)
+        hair_autonomy = (params.get("hair_autonomy") or "auto").strip().lower()
+        if hair_autonomy not in ("auto", "fixed", "free"):
+            hair_autonomy = "auto"
 
         args = argparse.Namespace(
             style=style,
@@ -910,15 +958,28 @@ def _run_motion_job(params: dict):
             canny_strength=float(params.get("canny_strength", 0.55)),
             denoise=float(params.get("denoise", 1.0)),
             seed=int(params.get("seed", 42)),
+            hair_back=hair_part,
+            hair_bangs=hair_bangs,
+            hair_part=hair_part,
+            hair_sub=hair_sub,
+            hair_autonomy=hair_autonomy,
+            split_passes=bool(params.get("split_passes", False)),
         )
+        if args.hair_part or args.hair_bangs or args.hair_sub:
+            args.split_passes = True
         colors = gmf.resolve_outfit_colors(args)
 
         work_prefix = f"bbstudio_{style}"
         ref_fn = ""
+        head_ref_fn = ""
         if args.ref_image:
             assert os.path.exists(args.ref_image), f"참조 일러스트가 없습니다: {args.ref_image}"
             ref_fn = gmf.stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
+            if args.split_passes:
+                hp_crop = 0.46 if any(k in (args.hair_prompt or "").lower() for k in ("very long", "waist", "hip", "long hair")) else 0.35
+                head_ref_fn = gmf.stage_head_crop_ref(args.ref_image, f"{work_prefix}_headref.png", crop_frac=hp_crop)
         anchor_fn = ""
+        anc_p1, anc_p2 = "", ""
 
         with _LOCK:
             _JOB["total"] = len(frames)
@@ -938,37 +999,53 @@ def _run_motion_job(params: dict):
                     _JOB["progress"] = idx
                 _log(f"[{idx}/{len(frames)}] 스킵: {fr}")
                 continue
-            idle_p = gmf.motion_frame_path(out_dir, "idle-1")
-            if not anchor_fn and fr != "idle-1" and os.path.isfile(idle_p):
-                anchor_fn = gmf.stage_ip_ref_square(idle_p, f"{work_prefix}_anchor.png")
-            cur_anchor = "" if fr == "idle-1" else anchor_fn
-            _log(f"[{idx}/{len(frames)}] 워크플로우 2 실행 중: {fr} (seed={args.seed})")
-            base_fn, mask_fn, canny_fn, ctx = gmf.prepare_inputs(
-                style,
-                fr,
-                args.skirt,
-                work_prefix,
-                skirt_rgb=colors["skirt_rgb"],
-                match_outfit=args.match_outfit,
-                hair_prompt=args.hair_prompt,
-                eye_rgb=colors["eye_rgb"],
-                cuff_rgb=colors["cuff_rgb"],
-                glove_rgb=colors["glove_rgb"],
-                boot_rgb=colors["boot_rgb"],
-                topless=args.topless,
-                body_type=args.body_type,
-                shorts_rgb=colors["shorts_rgb"],
-                trim_rgb=colors["trim_rgb"],
-                sole_rgb=colors["sole_rgb"],
-                extra_prompt=getattr(args, "extra", ""),
-            )
-            try:
-                gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
-            except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
-                if _ensure_comfy_recovery(exc):
+            if args.split_passes:
+                _hp_tag = "+".join(x for x in (args.hair_part, args.hair_bangs, args.hair_sub) if x)
+                _auto_tag = f" · {args.hair_autonomy}" if (style == "_bald_base" and args.hair_part) else ""
+                _log(f"[{idx}/{len(frames)}] 워크플로우 2(2-Pass{f' · {_hp_tag}' if _hp_tag else ''}{_auto_tag}) 실행 중: {fr} (seed={args.seed})")
+                try:
+                    gen_path, anc_p1, anc_p2, ctx, _, _ = gmf.run_split_frame(
+                        args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,
+                    )
+                except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+                    if _ensure_comfy_recovery(exc):
+                        gen_path, anc_p1, anc_p2, ctx, _, _ = gmf.run_split_frame(
+                            args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,
+                        )
+                    else:
+                        raise
+            else:
+                idle_p = gmf.motion_frame_path(out_dir, "idle-1")
+                if not anchor_fn and fr != "idle-1" and os.path.isfile(idle_p):
+                    anchor_fn = gmf.stage_ip_ref_square(idle_p, f"{work_prefix}_anchor.png")
+                cur_anchor = "" if fr == "idle-1" else anchor_fn
+                _log(f"[{idx}/{len(frames)}] 워크플로우 2 실행 중: {fr} (seed={args.seed})")
+                base_fn, mask_fn, canny_fn, ctx = gmf.prepare_inputs(
+                    style,
+                    fr,
+                    args.skirt,
+                    work_prefix,
+                    skirt_rgb=colors["skirt_rgb"],
+                    match_outfit=args.match_outfit,
+                    hair_prompt=args.hair_prompt,
+                    eye_rgb=colors["eye_rgb"],
+                    cuff_rgb=colors["cuff_rgb"],
+                    glove_rgb=colors["glove_rgb"],
+                    boot_rgb=colors["boot_rgb"],
+                    topless=args.topless,
+                    body_type=args.body_type,
+                    shorts_rgb=colors["shorts_rgb"],
+                    trim_rgb=colors["trim_rgb"],
+                    sole_rgb=colors["sole_rgb"],
+                    extra_prompt=getattr(args, "extra", ""),
+                )
+                try:
                     gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
-                else:
-                    raise
+                except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+                    if _ensure_comfy_recovery(exc):
+                        gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
+                    else:
+                        raise
             gmf.composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)
             bak_p = os.path.join(out_dir, "_before_ai", f"{fr}.png")
             if os.path.isfile(bak_p):
@@ -1069,6 +1146,7 @@ def _run_ai_clean_job(params: dict):
             _JOB["total"] = len(frames)
             _JOB["progress"] = 0
 
+        forehead_open = gmf.is_forehead_open(params.get("hair_prompt", ""))
         for idx, fr in enumerate(frames, 1):
             if _CANCEL.is_set():
                 _log(f"AI 배경 정리 중지됨 ({idx - 1}/{len(frames)})")
@@ -1082,6 +1160,7 @@ def _run_ai_clean_job(params: dict):
             gmf.ai_clean_frame_file(
                 out_png, prev_png, mdl, style=style, frame=fr,
                 skirt=skirt, backup_path=bak_png, topless=topless, body_type=body_type,
+                forehead_open=forehead_open,
             )
             with _LOCK:
                 _JOB["progress"] = idx
@@ -1474,6 +1553,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "comfy_presets": COMFY_VRAM_PRESETS,
                 "setup_missing": setup_missing,
                 "styles": styles,
+                "hair_parts": _scan_hair_parts(),
                 "colors": list(gmf.SKIRT_COLORS.keys()),
                 "default_project_dir": DEFAULT_PROJECT_DIR,
                 "job": job_snap,
