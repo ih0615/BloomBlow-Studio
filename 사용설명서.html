@@ -84,8 +84,8 @@
 </head>
 <body>
 <header>
-  <h1>BloomBlow Studio 사용 설명서</h1>
-  <p>스탠딩 · 파이팅 포즈 · 표정 8종 · 모션 69프레임 · 공식 <code>.bbpack</code> 생성 전체 가이드</p>
+  <h1>BloomBlow Studio 사용 설명서 <span class="badge" style="vertical-align:middle;margin:0 0 2px 6px;">v1.4.2</span></h1>
+  <p>스탠딩 · 파이팅 포즈 · 표정 8종 · 모듈형 헤어 · 모션 69프레임 · 공식 <code>.bbpack</code> 생성 전체 가이드</p>
   <nav class="toc">
     <a href="#sec-files">1. 구성 파일</a>
     <a href="#sec-install">2. 설치 및 초기 실행</a>
@@ -106,10 +106,11 @@
           <li><code>BloomBlow-Studio.exe</code> — 더블클릭 실행 런처</li>
           <li><code>bloomblow_studio.py</code> / <code>bloomblow_studio.html</code> — 로컬 웹 UI 서버 (기본 <code>:8788</code>)</li>
           <li><code>generate_illust_frames.py</code> — 스탠딩·파이팅·표정 8종·<code>.bbpack</code> 생성 엔진</li>
-          <li><code>generate_motion_frames.py</code> — 모션 69프레임·GIF 합성 및 ONNX AI 누끼</li>
-          <li><code>assets/the-seed/</code> — 소체(<code>light</code>·<code>medium</code>·<code>heavy</code> 등 10종) · 마테리얼 마스크</li>
-          <li><code>loras/</code> — BloomBlow 전용 일러스트·모션 LoRA 2종</li>
-          <li><code>python_embeded/</code> — Python 3.11 + GUI/누끼 필수 패키지 내장</li>
+          <li><code>generate_motion_frames.py</code> — <code>the-seed</code> · <code>_bald_base</code> · 모듈형 헤어 기반 모션 69프레임·GIF 합성 및 ONNX AI 누끼</li>
+          <li><code>generate_hair_part_local.py</code> / <code>tools/anchor_picker.py</code> — 모듈형 헤어 파츠 로컬 생성 · 6점 앵커 피커 도구</li>
+          <li><code>assets/the-seed/</code> — 기본 소체 13종 + <code>_bald_base</code> + <code>_hair_parts/</code>(뒷머리 15 · 앞머리 8 · 서브 12, 총 35팩) · 마테리얼 마스크 (<code>v1.4.1-assets.zip</code>)</li>
+          <li><code>loras/</code> — BloomBlow 전용 일러스트·모션 LoRA 2종 (<code>v1.2.0-loras.zip</code>)</li>
+          <li><code>python_embeded/</code> — Python 3.11 + GUI/누끼 필수 패키지 내장 (<code>v1.2.0-win-portable.zip</code>)</li>
           <li><code>studio_config.json</code> — 마지막으로 연결한 ComfyUI 경로 자동 저장</li>
           <li><code>사용설명서.html</code> — 본 설명서 (웹 화면 상단 <code>❓ 설명서</code>)</li>
         </ul>
@@ -200,7 +201,16 @@
     <div class="box" style="margin-bottom:10px;">
       <div class="step-hdr"><span class="step-num">STEP 2</span><b>스탠딩 추출 · 선택 (<code>768×1024</code>)</b></div>
       <ul>
-        <li><b><code>내 캐릭터 외형 · 의상 (파트별 입력)</code></b>에서 <code>머리카락</code>·<code>눈</code>·<code>상의</code>(<code>topless</code> 체크 포함)·<code>하의</code>·<code>글러브</code>·<code>신발</code>·<code>체형</code>(기본/슬림/슬렌더)·<code>기타</code>를 항목별로 나누어 입력합니다(<code>결합된 프롬프트 보기 · 일괄 붙여넣기</code> 지원). <b><code>스탠딩 기본 구도 · 시선</code></b>은 아래 접힌 영역에서 따로 관리합니다.</li>
+        <li><b><code>내 캐릭터 외형 · 의상 (파트별 입력)</code></b>에서 <code>머리 색 · 질감 · 추가 태그</code>(자유 입력)·모듈형 헤어(아래 참조)·<code>눈</code>·<code>상의</code>(<code>topless</code> 체크 포함)·<code>하의</code>(치마 키워드 입력 시 <code>skirt</code> 자동 연동)·<code>글러브</code>·<code>신발</code>·<code>체형</code>(기본/슬림/슬렌더)·<code>기타</code>를 항목별로 나누어 입력합니다. <b><code>스탠딩 기본 구도 · 시선</code></b>은 아래 접힌 영역에서 따로 관리합니다.</li>
+        <li><b>모듈형 헤어 조합 (자유 입력과 분리 관리):</b>
+          <ul>
+            <li><b><code>머리 색 · 질감 · 추가 태그</code>:</b> 선택지에 없는 속성(예: <code>blonde hair, wavy hair, red ribbon</code>)만 적습니다. 파츠를 선택·해제해도 이 칸의 내용은 건드리지 않습니다.</li>
+            <li><b><code>뒷머리 선택 (N)</code> 버튼 (모달 · 복수 조합 가능):</b> 15종 뒷머리 파츠(<code>back_*</code> / <code>slickback_base</code>) 중 원하는 파츠를 여러 개 조합해 <code>적용</code>할 수 있습니다. 아무것도 선택하지 않으면 기존 레거시 소체 13종을 사용합니다.</li>
+            <li><b><code>앞머리 파츠</code> 드롭다운 (3단 구분):</b> <code>미지정 (프롬프트 그대로)</code> / <code>이마 노출 (no bangs)</code> / <code>bangs_*</code> 8종 중 선택합니다. <code>미지정</code>일 때는 <code>bare forehead, no bangs</code> 태그를 자동으로 붙이지 않습니다.</li>
+            <li><b><code>서브 선택 (N)</code> 버튼 (모달 · 69프레임 · 복수 선택):</b> 뒷머리를 하나 이상 선택했을 때 활성화되며 <code>sub_*</code> 12종(바보털·땋음 L/R·만두번 L/R·사이드업 L/R·트윈 드릴 등)을 함께 조합할 수 있습니다.</li>
+            <li><b><code>최종 헤어 프롬프트 미리보기</code>:</b> <code>[자유 입력] + [뒷머리] + [앞머리] + [서브]</code>를 중복 없이 자동 조합한 결과를 실시간으로 확인하며, 실제 생성 시 이 조합이 전송됩니다.</li>
+          </ul>
+        </li>
         <li><code>🎲</code> 버튼으로 시드를 바꾸며 <code>▶ 생성</code>을 여러 번 돌려 후보를 모은 뒤, 미리보기 위에서 마우스 휠 또는 <code>◀</code>/<code>▶</code>로 비교합니다.</li>
         <li>클릭하면 크게 보며 시드/프롬프트를 수정해 바로 재뽑기(<code>⚙ 상세 · 재뽑기</code>)하거나, 필요 없는 후보는 <code>🗑 삭제</code>로 지울 수 있습니다.</li>
         <li>가장 마음에 드는 이미지를 골라 <b><code>📌 기준 Ref로 채택</code></b>을 누르면 3·4·5단계의 기준 캐릭터로 자동 연결됩니다.</li>
@@ -210,8 +220,8 @@
     <div class="box" style="margin-bottom:10px;">
       <div class="step-hdr"><span class="step-num">STEP 3</span><b>파이팅 포즈 · 선택 (<code>768×1024</code>)</b></div>
       <ul>
-        <li>2단계에서 채택한 스탠딩 Ref를 기반으로 스탠딩 전용 가드 소체 Canny 윤곽과 얼굴 IP-Adapter를 결합해 일관된 복장·체형·시선의 파이팅 포즈를 뽑습니다.</li>
-        <li><b><code>파이팅 포즈 기본 구도 · 시선</code></b>(<code>fighting_pose, fighting stance, facing right, looking ahead, focused gaze</code>)은 3단계 내 별도 접힌 영역에서 수정할 수 있습니다.</li>
+        <li>2단계에서 채택한 스탠딩 Ref를 기반으로 <code>DualIP</code>·스탠딩 색상·Lab 피부톤 정렬을 결합해 일관된 복장·체형·시선의 파이팅 포즈를 뽑습니다.</li>
+        <li><b>스탠스 프리셋 4종</b>(<code>high_guard</code>·<code>low_guard</code>·<code>compact_guard</code>·<code>lead_guard</code>)을 선택하고 필요 시 <b><code>파이팅 포즈 기본 구도 · 시선</code></b> 접힌 영역에서 태그를 미세 조정할 수 있습니다.</li>
         <li>시드와 <code>IP Weight</code>(기본 <code>0.60</code>)를 바꿔 여러 장 비교한 뒤 <b><code>✔ 모션 Ref + 대표 포즈 채택</code></b>을 누르세요. <span class="muted">(4단계 표정 8종은 항상 2단계 스탠딩 Ref를 유지합니다.)</span></li>
       </ul>
     </div>
@@ -232,13 +242,15 @@
     </div>
 
     <div class="box" style="margin-bottom:10px;">
-      <div class="step-hdr"><span class="step-num">STEP 5</span><b>모션 스프라이트 (69프레임 · 24동작)</b></div>
+      <div class="step-hdr"><span class="step-num">STEP 5</span><b>모션 스프라이트 (69프레임 · 24동작 · <code>1254×1254 RGBA</code>)</b></div>
       <ul>
-        <li>상단의 기준 Ref에서 소체 스타일·체형(<code>standard</code>/<code>slim</code>/<code>slender</code>)·헤어 프롬프트·의상 강조색·눈색·손목 밴드를 자동 추출해 채워줍니다(필요 시 직접 수정 가능, <code>🔍 Ref에서 다시 추출</code> / <code>스탠딩 Ref 쓰기</code> 지원).</li>
-        <li><b><code>▶ 모션 69프레임 일괄 생성</code></b> 완료 후 아래 두 보기 모드로 검수하세요:
+        <li>상단의 기준 Ref에서 소체 스타일·체형(<code>standard</code>/<code>slim</code>/<code>slender</code>)·헤어 자유 입력·의상 강조색/하의 색·눈색·손목 밴드를 자동 추출해 채워줍니다(필요 시 직접 수정 가능, <code>🔍 Ref에서 다시 추출</code> / <code>스탠딩 Ref 쓰기</code> 지원).</li>
+        <li><b>모듈형 헤어 설정 (2단계와 자동 동기화):</b> <code>추출 결과 확인 / 수동 미세 조정</code> 안의 <b><code>뒷머리 선택 (N)</code></b> · <b><code>앞머리 파츠</code></b> · <b><code>서브 선택 (N)</code></b> 모달·드롭다운으로 복수 뒷머리/서브 조합을 바꿀 수 있으며, <b><code>헤어 자율성</code></b>(<code>auto</code>: 묶음·땋음 고정 / 풀린·번 자유, <code>fixed</code>: 엄격 고정, <code>free</code>: 스탠딩 실루엣 추종)을 지정할 수 있습니다. <code>최종 모션 헤어 프롬프트 (자동 조합)</code>에서 실제 전송될 프롬프트를 바로 확인합니다.</li>
+        <li><b><code>▶ 모션 69프레임 일괄 생성</code></b> 완료 후 아래 두 보기 모드와 보조 도구로 검수하세요:
           <ul>
-            <li><b><code>모션 GIF 24종</code>:</b> 어두운 배경 위 실제 애니메이션 루프를 한눈에 확인하고 <code>🎞 GIF 24종 갱신</code>으로 재합성할 수 있습니다.</li>
+            <li><b><code>모션 GIF 24종</code>:</b> 어두운 배경 위 실제 애니메이션 루프를 한눈에 확인하고 <code>GIF 24종 갱신</code>으로 재합성할 수 있습니다.</li>
             <li><b><code>모션 프레임 (69)</code>:</b> 동작별 필터를 고르고 튀는 프레임만 클릭해 단일 시드 재뽑기, 또는 상단 필터 선택 후 <b><code>↻ 이 동작 재뽑기</code></b>로 해당 동작 전체(예: <code>jab</code> 2~4프레임)를 다시 뽑습니다.</li>
+            <li><b>알파 지우개 에디터 &amp; 배경 토글 · 인게임 프리뷰:</b> 상단 배경 모드(<code>어두움</code>/<code>체크무늬</code>/<code>밝음</code>/<code>마젠타</code>)로 누끼를 점검하고, 개별 프레임/표정 상세 모달에서 줌·마술봉 색상 선택을 지원하는 알파 지우개 에디터로 잔여 배경을 직접 다듬을 수 있습니다. <code>인게임</code> 버튼으로 링 위 크기·움직임을 미리 확인할 수 있습니다.</li>
           </ul>
         </li>
         <li>프레임 외곽 잔여 흰 점이 보이면 <b><code>✨ AI 배경 정리 (CPU)</code></b>로 필터된 범위/전체를 정리할 수 있고, 머리카락 끝이 깎였으면 <b><code>↩ 전체 AI 원복</code></b>으로 즉시 복구됩니다.</li>
@@ -246,11 +258,11 @@
     </div>
 
     <div class="box">
-      <div class="step-hdr"><span class="step-num">STEP 6</span><b>캐릭터 팩 (<code>.bbpack</code>) 내보내기</b></div>
+      <div class="step-hdr"><span class="step-num">STEP 6</span><b>캐릭터 팩 (<code>.bbpack</code>) 내보내기 · 불러오기</b></div>
       <ul>
         <li>상단 체크리스트에서 <b>스탠딩</b> · <b>파이팅 포즈</b> · <b>표정 8종 + 4×2 시트</b> · <b>모션 69프레임</b> 준비 여부를 확인합니다.</li>
         <li>선수 정보(성·이름·이름 표기순·나이 18~45·국적·성격/대사 톤 20종·전형·성장 곡선·가든 설정)와 권리 확인 체크박스(<code>rightsConfirmed=true</code>)를 맞춥니다.</li>
-        <li><b><code>📦 .bbpack 생성하기 (BBPACK/1)</code></b>를 누르면 공식 게임 규격(<code>1086×1448</code> 스탠딩·파이팅 투명 PNG, <code>1536×1024</code> 표정 시트, 24모션 71프레임 아틀라스 — <code>hit_hook_small</code>·<code>hit_hook_big</code> 1번은 <code>hit_small-1</code> 자동 공용)으로 패키징되며 바로 다운로드 링크가 생성됩니다.</li>
+        <li><b><code>📦 .bbpack 생성하기 (BBPACK/1)</code></b>를 누르면 최신 캐릭터 킷(<code>v0.1.24</code>) 규격(<code>1086×1448</code> 스탠딩·파이팅 투명 PNG, <code>1536×1024</code> 표정 시트, 24모션 71프레임 아틀라스 · 하단 투명 패딩 <code>Y=1254</code> 보존)으로 패키징되며 바로 다운로드 링크가 생성됩니다. 기존 <code>.bbpack</code> 파일을 다시 불러와 수정·재패키징할 수도 있습니다.</li>
       </ul>
     </div>
   </section>
@@ -261,7 +273,7 @@
       <div class="box">
         <span class="badge">권장 태그 구성</span>
         <ul>
-          <li><b>머리:</b> 길이 + 색 + 스타일 + 앞머리를 구체적으로 적으면 표정/모션 일관성이 올라갑니다.<br/><span class="muted">예: <code>silver hair, long ponytail, wavy hair, swept bangs</code></span></li>
+          <li><b>머리:</b> 모듈형 파츠를 쓸 때는 <code>머리 색 · 질감 · 추가 태그</code>에 색·웨이브 등 자유 속성(예: <code>silver hair, wavy hair</code>)만 적고, 길이·뒷머리·앞머리·서브 형태는 <code>뒷머리 선택</code> / <code>앞머리 파츠</code> / <code>서브 선택</code> 모달·드롭다운으로 조합하세요. 앞머리가 있는 캐릭터인데 <code>이마 노출 (no bangs)</code>를 고르면 프롬프트가 충돌할 수 있으므로 <code>미지정</code> 또는 해당하는 <code>bangs_*</code> 옵션을 선택하세요.</li>
           <li><b>의상/색상:</b> 흰색 의상 비율이 아주 높고 배경과 겹치면 누끼 경계가 헷갈릴 수 있으므로, 가능하면 진한 테두리/트림 색(예: <code>white sports bra with blue trim</code>)을 섞어 주세요. 글러브 커프스·신발 끈/밑창 등 세부 색도 함께 적으면(예: <code>white boxing gloves with navy cuffs</code>, <code>white boxing boots with navy laces and navy soles</code>) 스탠딩과 파이팅 포즈 간 색 차이가 줄어듭니다.</li>
           <li><b>구도 태그 위치:</b> <code>standing</code>, <code>looking at viewer</code> 같은 자세/시선 태그는 2단계·3단계 전용 입력칸에만 두고, <code>공통 캐릭터 프롬프트</code>에는 넣지 마세요.</li>
         </ul>
