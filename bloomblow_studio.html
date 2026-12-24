@@ -420,6 +420,10 @@
         <div class="field">
           <label>내 캐릭터 외형 · 의상 (파트별 입력 — 2·3·4·5단계 자동 공유)</label>
           <div style="display:flex;flex-direction:column;gap:7px;background:#141720;border:1px solid var(--border);border-radius:6px;padding:9px;">
+            <div class="field">
+              <label>헤어 프리셋 (선택 시 뒷머리·앞머리·서브 자동 설정)</label>
+              <select id="partHairPreset" onchange="onHairPresetChange()"></select>
+            </div>
             <div class="grid2">
               <div class="field">
                 <label>뒷머리 (모듈 · 2~5단계 공통)</label>
@@ -1472,6 +1476,7 @@ function applyProjectState(stData, fallbackDefaults=false) {
     if (auEl) auEl.value = 'auto';
   }
   setSelectedHairSubs(Array.isArray(src.hairSubs) ? src.hairSubs : []);
+  syncHairPresetDropdown();
   syncPartTopState();
   syncModularHairUi();
   updateExtractSummary();
@@ -1633,8 +1638,54 @@ function setSelectedHairSubs(vals) {
   }
 }
 
+const HAIR_COMBO_PRESETS = [
+  ['twin_drill', '트윈 드릴 + 롱 옆머리', 'slickback_base', 'bangs_sidelocks', ['sub_twin_drill']],
+  ['long_hime', '긴 생머리 + 히메컷', 'back_long', 'bangs_hime', []],
+  ['very_long_blunt', '초장발 + 일자뱅', 'back_very_long', 'bangs_blunt', []],
+  ['medium_swept', '미디엄 + 사이드뱅', 'back_medium', 'bangs_sideswept', []],
+  ['bob_one_eye', '보브 + 한쪽 눈 가림', 'back_bob', 'bangs_one_eye', []],
+  ['wolf_messy', '울프컷 + 메쉬뱅 + 바보털', 'back_wolf', 'bangs_messy', ['sub_ahoge']],
+  ['ponytail_parted', '포니테일 + 가르마', 'back_ponytail', 'bangs_parted', []],
+  ['low_pony_center', '로우 포니테일 + 커튼뱅', 'back_low_pony', 'bangs_center', []],
+  ['twintail_blunt', '트윈테일 + 일자뱅', 'back_twintail', 'bangs_blunt', []],
+  ['twinbraid_blunt', '양갈래 땋음 + 일자뱅', 'back_twinbraid', 'bangs_blunt', []],
+  ['braid_swept', '싱글 브레이드 + 사이드뱅', 'back_braid', 'bangs_sideswept', []],
+  ['half_up_center', '하프업 + 커튼뱅', 'back_half_up', 'bangs_center', []],
+  ['bun_nobangs', '하이 번 + 노뱅 (이마 노출)', 'back_bun', '', []],
+  ['twin_bun_hime', '트윈 번 + 히메컷', 'back_twin_bun', 'bangs_hime', []],
+  ['two_side_up', '투사이드 업 + 사이드뱅', 'back_two_side_up', 'bangs_sideswept', []],
+  ['side_up_lr', '사이드업 L+R (숏)', 'slickback_base', 'bangs_parted', ['sub_side_up_L', 'sub_side_up_R']],
+  ['side_up_long_lr', '롱 사이드업 L+R (미디엄)', 'back_medium', 'bangs_parted', ['sub_side_up_long_L', 'sub_side_up_long_R']],
+  ['bun_lr', '만두번 L+R + 롱 옆머리', 'slickback_base', 'bangs_sidelocks', ['sub_bun_L', 'sub_bun_R']],
+  ['braid_lr', '땋음 L+R (하프업)', 'back_half_up', 'bangs_center', ['sub_braid_L', 'sub_braid_R']],
+  ['slickback_top_bun', '올백 + 탑번', 'slickback_base', '', ['sub_top_bun']],
+];
+
+function syncHairPresetDropdown() {
+  const preEl = document.getElementById('partHairPreset');
+  if (!preEl) return;
+  const back = document.getElementById('partHairBack')?.value || '';
+  const bangs = document.getElementById('partHairBangs')?.value || '';
+  const subs = getSelectedHairSubs('partHairSubs').slice().sort().join(',');
+  const hit = HAIR_COMBO_PRESETS.find(p => p[2] === back && p[3] === bangs && p[4].slice().sort().join(',') === subs);
+  preEl.value = hit ? hit[0] : '';
+}
+
+function onHairPresetChange() {
+  const preEl = document.getElementById('partHairPreset');
+  const hit = HAIR_COMBO_PRESETS.find(p => p[0] === (preEl?.value || ''));
+  if (!hit) return;
+  const pBack = document.getElementById('partHairBack');
+  const pBangs = document.getElementById('partHairBangs');
+  if (pBack) pBack.value = hit[2];
+  if (pBangs) pBangs.value = hit[3];
+  setSelectedHairSubs(hit[4]);
+  onPartModularHairChange();
+}
+
 function onHairSubCheckChange(sourceId) {
   setSelectedHairSubs(getSelectedHairSubs(sourceId));
+  syncHairPresetDropdown();
   if (sourceId === 'partHairSubs') {
     state.promptDirty = true;
     applyPartsToMotion(readCustomParts(), '2단계 서브 파츠 선택');
@@ -1724,6 +1775,7 @@ function onPartModularHairChange() {
   if (pBack && hpEl) hpEl.value = pBack.value;
   if (pBangs && hbEl) hbEl.value = pBack?.value ? pBangs.value : '';
   syncModularHairUi();
+  syncHairPresetDropdown();
   state.promptDirty = true;
   applyPartsToMotion(readCustomParts(), '2단계 헤어 모듈 선택');
   updatePromptPreviews();
@@ -1738,6 +1790,7 @@ function onModularHairChange() {
   syncModularHairUi();
   if (pBack && hpEl) pBack.value = hpEl.value;
   if (pBangs && hbEl) pBangs.value = hpEl.value ? hbEl.value : '';
+  syncHairPresetDropdown();
   if (hpEl?.value) {
     const freeH = document.getElementById('partHair')?.value.trim() || '';
     const motEl = document.getElementById('motHair');
@@ -1791,6 +1844,20 @@ async function init() {
     pBack.innerHTML = backOpts;
     pBangs.innerHTML = bangsOpts;
     pBack.disabled = !state.hairParts.bald_base;
+  }
+  const preSel = document.getElementById('partHairPreset');
+  if (preSel) {
+    const validBack = new Set(state.hairParts.back || []);
+    const validBangs = new Set(state.hairParts.bangs || []);
+    const validSub = new Set(state.hairParts.sub || []);
+    const avail = HAIR_COMBO_PRESETS.filter(p =>
+      validBack.has(p[2]) && (!p[3] || validBangs.has(p[3])) && p[4].every(s => validSub.has(s))
+    );
+    preSel.innerHTML = '<option value="">직접 조합...</option>' + avail.map(p => {
+      const desc = [p[2], p[3] || '노뱅', ...p[4]].join(' + ');
+      return `<option value="${p[0]}">${p[1]} (${desc})</option>`;
+    }).join('');
+    preSel.disabled = !state.hairParts.bald_base;
   }
   if (hpSel && hbSel) {
     hpSel.innerHTML = backOpts;
