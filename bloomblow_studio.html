@@ -1501,6 +1501,7 @@ const HAIR_PART_LABELS = {
   bangs_hime: 'bangs_hime (히메컷)',
   bangs_center: 'bangs_center (센터 커튼뱅)',
   bangs_sidelocks: 'bangs_sidelocks (롱 옆머리)',
+  bangs_one_eye: 'bangs_one_eye (한쪽 눈 가림)',
   sub_side_up_L: '사이드업 L',
   sub_side_up_R: '사이드업 R',
   sub_side_up_long_L: '롱 사이드업 L',
@@ -1555,6 +1556,7 @@ function inferModularHairFromText(hairText, fullText='') {
       ['bangs_hime', ['hime cut', 'hime', 'blunt sidelocks', 'princess cut', 'hime locks']],
       ['bangs_center', ['center part', 'center-part', 'centre part', 'curtain bangs', 'middle part', 'middle-part', 'm-shaped bangs']],
       ['bangs_blunt', ['blunt bangs', 'straight bangs', 'full bangs', 'heavy bangs', 'thick bangs', 'flat bangs']],
+      ['bangs_one_eye', ['hair over one eye', 'one eye covered', 'one-eye bangs', 'one eye bangs', 'peekaboo bangs', 'bangs over one eye']],
       ['bangs_sideswept', ['side-swept', 'side swept', 'sideswept', 'swept bangs', 'diagonal bangs', 'asymmetrical bangs', 'side bangs']],
       ['bangs_messy', ['messy bangs', 'spiky bangs', 'layered bangs', 'wispy bangs', 'choppy bangs', 'feathered bangs', 'shaggy bangs', 'hair between eyes']],
       ['bangs_sidelocks', ['sidelocks', 'side locks', 'face-framing', 'face framing', 'cheek locks', 'long side hair']],
@@ -1598,6 +1600,7 @@ const MODULAR_BANGS_TAGS = {
   bangs_hime: 'blunt bangs, hime cut, blunt sidelocks',
   bangs_center: 'center part, curtain bangs',
   bangs_sidelocks: 'parted bangs, long sidelocks, face-framing hair',
+  bangs_one_eye: 'hair over one eye, asymmetrical bangs, diagonal bangs',
 };
 
 const MODULAR_SUB_TAGS = {
@@ -2352,10 +2355,9 @@ function updateExtractSummary(sourceNote='') {
   const hasTopBun = st !== 'bun' && ['top bun', 'topknot', 'top knot', 'half bun', 'half-up bun', 'half up bun'].some(k => hl.includes(k));
   const hasSideBraid = st !== 'braid' && ['side braid', 'single side braid', 'shoulder braid', 'ribbon braid'].some(k => hl.includes(k));
   const hasAccSub = [
-    'ahoge', 'cowlick', 'antenna hair', 'hair intakes', 'hair intake',
+    'ahoge', 'cowlick', 'antenna hair',
     'hime cut', 'hime', 'sidelocks', 'blunt sidelocks',
     'hair over one eye', 'one eye covered', 'one-eye bangs', 'one eye bangs', 'peekaboo bangs',
-    'cornrows', 'cornrow', 'crown braid', 'braided scalp',
     'hairband', 'headband', 'alice band', 'hair band', 'circlet', 'tiara',
   ].some(k => hl.includes(k));
   const hasSubPart = hasBaseSub || hasTopBun || hasSideBraid || hasAccSub;

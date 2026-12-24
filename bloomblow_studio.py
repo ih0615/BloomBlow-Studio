@@ -451,17 +451,13 @@ def _validate_hair_tokens(val: str, allow_sub: bool = False) -> str:
     if not raw:
         return ""
     hp_root = os.path.join(gmf.SEED_ROOT, "_hair_parts")
-    sub_root = os.path.join(gmf.SEED_ROOT, "_sub_parts")
     clean = []
     for tok in (t.strip() for t in raw.split(",")):
         if not tok:
             continue
         if not re.fullmatch(r"[A-Za-z0-9_-]+", tok):
             raise ValueError(f"허용되지 않은 헤어 파츠 이름: {tok}")
-        ok = os.path.isdir(os.path.join(hp_root, tok)) or (
-            allow_sub and os.path.isdir(os.path.join(sub_root, tok))
-        )
-        if not ok:
+        if not os.path.isdir(os.path.join(hp_root, tok)):
             raise ValueError(f"존재하지 않는 헤어 파츠: {tok}")
         clean.append(tok)
     return ",".join(clean)
@@ -969,10 +965,6 @@ def _run_motion_job(params: dict):
             hair_autonomy=hair_autonomy,
             split_passes=bool(params.get("split_passes", False)),
         )
-        if style != "_bald_base" and not args.hair_part and not args.hair_bangs and not args.hair_sub:
-            args.hair_sub = gmf.resolve_default_hair_sub(params.get("hair_prompt", ""), style)
-            if not args.hair_sub:
-                args.hair_part = gmf.resolve_default_hair_part(style, params.get("hair_prompt", ""))
         if args.hair_part or args.hair_bangs or args.hair_sub:
             args.split_passes = True
         colors = gmf.resolve_outfit_colors(args)

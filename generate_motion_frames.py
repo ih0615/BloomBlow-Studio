@@ -991,6 +991,7 @@ MODULAR_BANGS_TAGS = {
     "bangs_hime": "blunt bangs, hime cut, blunt sidelocks",
     "bangs_center": "center part, curtain bangs",
     "bangs_sidelocks": "parted bangs, long sidelocks, face-framing hair",
+    "bangs_one_eye": "hair over one eye, asymmetrical bangs, diagonal bangs",
 }
 MODULAR_SUB_TAGS = {
     "sub_side_up_L": "one-side up",
@@ -1995,6 +1996,8 @@ def prepare_inputs(
                             under_layers.append(pair)
                         else:
                             over_layers.append(pair)
+                            if sub_item == "bangs_one_eye":
+                                oeb_over_1024 |= match_colors(pair[1], [HAIR_RGB, HAIR_TIE_RGB]) & (pair[0][:, :, 3] > 90)
             base_layers: list[tuple[np.ndarray, np.ndarray]] = []
             if hair_part:
                 hp_rgba_p, hp_mat_p = _resolve_hair_part_files(hair_part, frame)
@@ -2015,7 +2018,7 @@ def prepare_inputs(
                 lay_keep = match_colors(lay_mat, [HAIR_RGB, HAIR_TIE_RGB]) & (lay_rgba[:, :, 3] > 90)
                 part_rgba_1024[lay_keep] = lay_rgba[lay_keep]
                 part_mat_1024[lay_keep] = lay_mat[lay_keep]
-            has_bun_sub = any(k in (hair_sub or "") for k in ("twin_bun", "top_bun", "hair_intakes", "hime_locks", "one_eye_bangs", "cornrows", "headband"))
+            has_bun_sub = any(k in (hair_sub or "") for k in ("twin_bun", "top_bun", "hime_locks", "one_eye_bangs", "bangs_one_eye", "headband"))
             bun_seam_erase = np.zeros((size, size), dtype=bool)
             eye_cover_unlock = np.zeros((size, size), dtype=bool)
             over_h_only = np.zeros((size, size), dtype=bool)
@@ -2062,10 +2065,10 @@ def prepare_inputs(
                 ) > 127
             part_hair_raw = match_colors(part_mat_1024, [HAIR_RGB, HAIR_TIE_RGB]) & (part_rgba_1024[:, :, 3] > 90)
             head_bang_allow = cv2.dilate(hair_clean.astype(np.uint8), np.ones((21, 21), np.uint8)) > 0
-            if np.any(over_h_only) and any(k in (hair_sub or "") for k in ("hime_locks", "one_eye_bangs")):
+            if np.any(over_h_only) and any(k in (hair_sub or "") for k in ("hime_locks", "one_eye_bangs", "bangs_one_eye")):
                 # Let foreground hime sidelocks / eye-covering bangs drape naturally over cheek/eye, staying behind shoulders in prone frames
                 is_prone_sub = select_sub_pose_group(frame, float(anc_data_sub["frames"][frame].get("ang", 0.0)) if anc_data_sub else 0.0) == "prone"
-                if "one_eye_bangs" in (hair_sub or "") or not is_prone_sub:
+                if any(k in (hair_sub or "") for k in ("one_eye_bangs", "bangs_one_eye")) or not is_prone_sub:
                     head_face_zone = cv2.dilate((hair_clean | eye_protect).astype(np.uint8), np.ones((105, 105), np.uint8)) > 0
                     head_bang_allow |= (over_h_only & head_face_zone)
             if np.any(eye_cover_unlock):
@@ -2079,7 +2082,7 @@ def prepare_inputs(
                 if np.any(oeb_over_1024):
                     skin_allow_p2 |= (cv2.dilate(oeb_over_1024.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) | eye_cover_unlock
                 if np.any(over_h_only):
-                    # Allow headband/cornrows/hime_locks overlapping the hairline while keeping bare face skin locked
+                    # Allow bangs_one_eye/hime_locks overlapping the hairline while keeping bare face skin locked
                     skin_allow_p2 |= (over_h_only & head_bang_allow)
                 p2_thigh_prot = thigh_protect & (~skin_allow_p2)
             p2_inpaint = part_region & (~eye_box_protect) & (~p2_thigh_prot) & (~gloves_raw) & (~(body_inpaint & (~part_hair_clean)))
@@ -2328,17 +2331,11 @@ def run_comfy(
         hair_pos += ", (double bun, twin hair buns, odango:1.30)"
     if "top_bun" in hs:
         hair_pos += ", (single hair bun, topknot, half up:1.25)"
-    if "hair_intakes" in hs:
-        hair_pos += ", (hair intakes:1.25)"
-        if "animal" not in hp_low and "cat ear" not in hp_low and "horn" not in hp_low:
-            neg += ", animal ears, cat ears, fox ears, horns"
     if "hime_locks" in hs:
         hair_pos += ", (hime cut, blunt sidelocks:1.25)"
-    if "one_eye_bangs" in hs:
+    if "one_eye_bangs" in hs or "bangs_one_eye" in hs:
         hair_pos += ", (hair over one eye, asymmetrical bangs, opaque thick bangs hiding eye:1.30)"
         neg += ", both eyes visible, eye visible through hair, visible eyeball, translucent hair"
-    if "cornrows" in hs:
-        hair_pos += ", (cornrows, braided scalp, swept back hair:1.30)"
     explicit_back = getattr(args, "hair_back", "") or getattr(args, "hair_part", "") or ""
     explicit_bangs = getattr(args, "hair_bangs", "") or next((s.strip() for s in hs.split(",") if s.strip().startswith("bangs_")), "")
     if explicit_back:
@@ -2461,7 +2458,7 @@ def run_comfy(
         neg = "hair, long hair, short hair, bangs, ponytail, twin tails, twin braids, ribbon, hair ribbon, hairbow, hairband, " + neg
         denoise_val = min(args.denoise, 1.0 if topless else 0.90)
     elif pass_mode == "hair":
-        eff_eye_txt = "" if "one_eye_bangs" in hs else eye_txt
+        eff_eye_txt = "" if ("one_eye_bangs" in hs or "bangs_one_eye" in hs or getattr(args, "hair_bangs", "") == "bangs_one_eye") else eye_txt
         pos = (
             f"bloomblow_motion, 1girl, female boxer, facing right, side view, {motion_tag}, "
             f"{hair_pos}{eff_eye_txt}{pos_extras}, vibrant colors, crisp dark outline, simple background, white background"
@@ -3408,59 +3405,6 @@ def run_split_frame(
     return merged_path, new_anc_p1, new_anc_p2, ctx, t_p1, t_p2
 
 
-_DEFAULT_SUB_RULES = (
-    ("twin_bun", ("twin bun", "twin buns", "double bun", "two bun", "twin odango", "double odango")),
-    ("twin_drill", ("twin drill", "twin drills", "drill hair", "twin-drill")),
-    ("twin_braid", ("twin braid", "twin braids", "double braid", "double braids")),
-    ("two_side_up", ("two-side up", "two side up", "half twin", "half-twin")),
-    ("low_twin", ("low twintail", "low twintails", "low twin tail", "low twin tails", "low twin-tail", "low pigtails")),
-    ("short_pony", ("short ponytail", "short pony tail", "short pony")),
-)
-
-
-def resolve_default_hair_sub(hair_prompt: str, style: str = "") -> str:
-    """Auto-select comma-joined `_sub_parts/<name>` runtime stamping (multi-sub combos supported)."""
-    hp = (hair_prompt or "").lower()
-    st = (style or "").strip().lower()
-    subs: list[str] = []
-    if not st or st in ("short", "bob", "medium", "long", "very_long", "wolf_cut"):
-        main_sub = next((name for name, keys in _DEFAULT_SUB_RULES if any(k in hp for k in keys)), "")
-        if not main_sub and any(k in hp for k in ("twintail", "twin tail", "twin-tail")):
-            if any(k in hp for k in ("very long", "waist-length", "waist length", "hip-length", "long hair", "long twin")):
-                main_sub = "long_twin"
-        if main_sub and os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", main_sub, "meta.json")):
-            subs.append(main_sub)
-    if st != "bun" and "twin_bun" not in subs and any(
-        k in hp for k in ("top bun", "topknot", "top knot", "half bun", "half-up bun", "half up bun")
-    ):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "top_bun", "meta.json")):
-            subs.append("top_bun")
-    if st != "braid" and "twin_braid" not in subs and any(
-        k in hp for k in ("side braid", "single side braid", "shoulder braid", "ribbon braid")
-    ):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "side_braid", "meta.json")):
-            subs.append("side_braid")
-    if any(k in hp for k in ("hair intakes", "hair intake", "intakes")):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "hair_intakes", "meta.json")):
-            subs.append("hair_intakes")
-    if any(k in hp for k in ("hime cut", "hime", "sidelocks", "blunt sidelocks")):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "hime_locks", "meta.json")):
-            subs.append("hime_locks")
-    if any(k in hp for k in ("hair over one eye", "one eye covered", "one-eye bangs", "one eye bangs", "peekaboo bangs")):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "one_eye_bangs", "meta.json")):
-            subs.append("one_eye_bangs")
-    if any(k in hp for k in ("cornrows", "cornrow", "crown braid", "braided scalp")):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "cornrows", "meta.json")):
-            subs.append("cornrows")
-    if any(k in hp for k in ("hairband", "headband", "alice band", "hair band", "circlet", "tiara")):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "headband", "meta.json")):
-            subs.append("headband")
-    if any(k in hp for k in ("ahoge", "cowlick", "antenna hair")):
-        if os.path.isfile(os.path.join(SEED_ROOT, "_sub_parts", "ahoge", "meta.json")):
-            subs.append("ahoge")
-    return ",".join(subs)
-
-
 def _has_hair_part_asset(name: str) -> bool:
     return bool(name) and os.path.isfile(os.path.join(SEED_ROOT, "_hair_parts", name, f"hair-{name}-idle-1.png"))
 
@@ -3486,6 +3430,7 @@ _MODULAR_BANGS_RULES = (
     ("bangs_hime", ("hime cut", "hime", "blunt sidelocks", "princess cut", "hime locks")),
     ("bangs_center", ("center part", "center-part", "centre part", "curtain bangs", "middle part", "middle-part", "m-shaped bangs")),
     ("bangs_blunt", ("blunt bangs", "straight bangs", "full bangs", "heavy bangs", "thick bangs", "flat bangs")),
+    ("bangs_one_eye", ("hair over one eye", "one eye covered", "one-eye bangs", "one eye bangs", "peekaboo bangs", "bangs over one eye")),
     ("bangs_sideswept", ("side-swept", "side swept", "sideswept", "swept bangs", "diagonal bangs", "asymmetrical bangs", "side bangs")),
     ("bangs_messy", ("messy bangs", "spiky bangs", "layered bangs", "wispy bangs", "choppy bangs", "feathered bangs", "shaggy bangs", "hair between eyes")),
     ("bangs_sidelocks", ("sidelocks", "side locks", "face-framing", "face framing", "cheek locks", "long side hair")),
@@ -3533,18 +3478,6 @@ def infer_modular_hair(hair_prompt: str, full_text: str = "") -> tuple[str, str]
     return back, bangs
 
 
-def resolve_default_hair_part(style: str, hair_prompt: str) -> str:
-    """Fallback to `_hair_parts/<style>_two_side_up` only if `_sub_parts/two_side_up` is unavailable."""
-    if resolve_default_hair_sub(hair_prompt, style):
-        return ""
-    hp = (hair_prompt or "").lower()
-    if any(k in hp for k in ("two-side up", "two side up")):
-        cand = f"{style}_two_side_up"
-        if os.path.isdir(os.path.join(SEED_ROOT, "_hair_parts", cand)):
-            return cand
-    return ""
-
-
 def main():
     args = parse_args()
     hb, hbg, hsb = _normalize_modular_args(
@@ -3555,10 +3488,6 @@ def main():
     args.hair_bangs = hbg
     args.hair_part = hb
     args.hair_sub = hsb
-    if args.style != "_bald_base" and not args.hair_part and not args.hair_bangs and not args.hair_sub:
-        args.hair_sub = resolve_default_hair_sub(args.hair_prompt, args.style)
-        if not args.hair_sub:
-            args.hair_part = resolve_default_hair_part(args.style, args.hair_prompt)
     sync_program_loras()
     frames = order_frames_anchor_first(list_all_frames(args.style) if args.frames == ["all"] else args.frames)
     os.makedirs(args.out_dir, exist_ok=True)
