@@ -431,7 +431,7 @@ def _get_cached_status_meta() -> tuple[list[str], list[str]]:
 
 def _scan_hair_parts() -> dict:
     hp_root = os.path.join(gmf.SEED_ROOT, "_hair_parts")
-    back, bangs = [], []
+    back, bangs, sub = [], [], []
     if os.path.isdir(hp_root):
         for d in sorted(os.listdir(hp_root)):
             if not os.path.isfile(os.path.join(hp_root, d, f"hair-{d}-idle-1.png")):
@@ -440,8 +440,10 @@ def _scan_hair_parts() -> dict:
                 back.append(d)
             elif d.startswith("bangs_"):
                 bangs.append(d)
+            elif d.startswith("sub_"):
+                sub.append(d)
     bald_base = os.path.isfile(os.path.join(gmf.SEED_ROOT, "_bald_base", "bald-idle-1.png"))
-    return {"bald_base": bald_base, "back": back, "bangs": bangs}
+    return {"bald_base": bald_base, "back": back, "bangs": bangs, "sub": sub}
 
 
 def _validate_hair_tokens(val: str, allow_sub: bool = False) -> str:

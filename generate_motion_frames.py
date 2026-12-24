@@ -971,11 +971,16 @@ MODULAR_BACK_TAGS = {
     "back_twintail": "twintails, long hair",
     "back_ponytail": "high ponytail, long hair",
     "back_bob": "short bob, bob cut, chin-length hair",
+    "back_medium": "medium hair, shoulder-length hair",
+    "back_very_long": "very long hair, waist-length hair, straight hair",
     "back_braid": "single braid, long braided hair",
     "back_low_pony": "low ponytail",
     "back_bun": "high hair bun, single tight topknot bun, hair pulled back",
     "back_wolf": "medium hair, shoulder-length hair, layered spiky hair, shaggy hair, flipped out ends",
     "back_twinbraid": "twin braids, long braided hair",
+    "back_half_up": "half up, long hair, half-up half-down hair",
+    "back_twin_bun": "double bun, twin hair buns, odango, hair pulled back",
+    "back_two_side_up": "two-side up, long hair, half-up twin tails",
 }
 MODULAR_BANGS_TAGS = {
     "": "bare forehead, no bangs",
@@ -985,16 +990,51 @@ MODULAR_BANGS_TAGS = {
     "bangs_messy": "messy bangs, spiky bangs",
     "bangs_hime": "blunt bangs, hime cut, blunt sidelocks",
     "bangs_center": "center part, curtain bangs",
+    "bangs_sidelocks": "parted bangs, long sidelocks, face-framing hair",
+}
+MODULAR_SUB_TAGS = {
+    "sub_side_up_L": "one-side up",
+    "sub_side_up_R": "one-side up",
+    "sub_side_up_long_L": "side ponytail, long hair",
+    "sub_side_up_long_R": "side ponytail, long hair",
+    "sub_bun_L": "side hair bun",
+    "sub_bun_R": "side hair bun",
+    "sub_braid_L": "side braid, braided hair",
+    "sub_braid_R": "side braid, braided hair",
+    "sub_twin_drill": "twin drills, drill hair, ringlets",
+    "sub_top_bun": "top bun, half bun",
+    "sub_half_up": "half up",
+    "sub_ahoge": "ahoge",
 }
 
 
-def compose_modular_hair_prompt(free_hair: str, hair_back: str = "", hair_bangs: str = "") -> str:
-    """Ensure a modular character's hair prompt carries the canonical back length/shape and bangs tags."""
+def _is_under_sub_part(name: str) -> bool:
+    return name.startswith("sub_") and name.endswith("_R")
+
+
+def compose_modular_hair_prompt(free_hair: str, hair_back: str = "", hair_bangs: str = "", hair_sub: str = "") -> str:
+    """Ensure a modular character's hair prompt carries canonical back, bangs, and 69-frame sub tags."""
     chunks = [c.strip() for c in (free_hair or "").split(",") if c.strip()]
     low = ", ".join(chunks).lower()
     back_tag = MODULAR_BACK_TAGS.get((hair_back or "").strip(), "")
     bangs_tag = MODULAR_BANGS_TAGS.get((hair_bangs or "").strip(), "")
-    for tag_group in (back_tag, bangs_tag):
+    subs = [s.strip() for s in (hair_sub or "").split(",") if s.strip() and s.strip().startswith("sub_")]
+    pair_tags = (
+        ("sub_side_up_L", "sub_side_up_R", "two-side up"),
+        ("sub_side_up_long_L", "sub_side_up_long_R", "twintails, long hair"),
+        ("sub_bun_L", "sub_bun_R", "double bun, twin hair buns, odango"),
+        ("sub_braid_L", "sub_braid_R", "twin braids, long braided hair"),
+    )
+    paired: set[str] = set()
+    sub_tags: list[str] = []
+    for lk, rk, tag in pair_tags:
+        if lk in subs and rk in subs:
+            sub_tags.append(tag)
+            paired.update((lk, rk))
+    for tok in subs:
+        if tok not in paired and tok in MODULAR_SUB_TAGS:
+            sub_tags.append(MODULAR_SUB_TAGS[tok])
+    for tag_group in (back_tag, bangs_tag, *sub_tags):
         for tok in (t.strip() for t in tag_group.split(",") if t.strip()):
             tl = tok.lower()
             if tl not in low:
@@ -1056,16 +1096,18 @@ def _load_seed_rgba_mat(
     if style != "_bald_base":
         return orig_1254, mat_1254, hair_part, eff_sub
 
-    layer_names: list[str] = []
-    if hair_part:
-        layer_names.append(hair_part)
+    under_names: list[str] = []
+    over_names: list[str] = []
     rem_subs: list[str] = []
     for sub_item in [s.strip() for s in eff_sub.split(",") if s.strip()]:
         cand_sub = sub_item if os.path.isdir(sub_item) else os.path.join(SEED_ROOT, "_sub_parts", sub_item)
         if os.path.isfile(os.path.join(cand_sub, "meta.json")):
             rem_subs.append(sub_item)
+        elif _is_under_sub_part(sub_item):
+            under_names.append(sub_item)
         else:
-            layer_names.append(sub_item)
+            over_names.append(sub_item)
+    layer_names: list[str] = under_names + ([hair_part] if hair_part else []) + over_names
 
     if layer_names:
         guard_cols = [
@@ -1517,7 +1559,7 @@ def stamp_lr_sub_frame(templates: dict, frame_anchors: dict, tier: str = "mid", 
     return canvas_r, canvas_m
 
 
-_FIXED_HAIR_BACKS = frozenset({"back_twinbraid", "back_braid", "back_twintail", "back_ponytail", "back_low_pony"})
+_FIXED_HAIR_BACKS = frozenset({"back_twinbraid", "back_braid", "back_twintail", "back_ponytail", "back_low_pony", "back_half_up", "back_twin_bun", "back_two_side_up"})
 
 
 def resolve_seed_hair_match(style: str, hair_prompt: str, orig_hair_part: str = "", hair_autonomy: str = "auto") -> bool:
@@ -1945,10 +1987,14 @@ def prepare_inputs(
                             ))
                     hs_rgba_p, hs_mat_p = _resolve_hair_part_files(sub_item, frame)
                     with Image.open(hs_rgba_p) as im_sr, Image.open(hs_mat_p) as im_sm:
-                        over_layers.append((
+                        pair = (
                             np.asarray(im_sr.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)),
                             np.asarray(im_sm.convert("RGB").resize((size, size), Image.Resampling.NEAREST)),
-                        ))
+                        )
+                        if _is_under_sub_part(sub_item):
+                            under_layers.append(pair)
+                        else:
+                            over_layers.append(pair)
             base_layers: list[tuple[np.ndarray, np.ndarray]] = []
             if hair_part:
                 hp_rgba_p, hp_mat_p = _resolve_hair_part_files(hair_part, frame)
@@ -2296,7 +2342,7 @@ def run_comfy(
     explicit_back = getattr(args, "hair_back", "") or getattr(args, "hair_part", "") or ""
     explicit_bangs = getattr(args, "hair_bangs", "") or next((s.strip() for s in hs.split(",") if s.strip().startswith("bangs_")), "")
     if explicit_back:
-        hair_pos = compose_modular_hair_prompt(hair_pos, explicit_back, explicit_bangs)
+        hair_pos = compose_modular_hair_prompt(hair_pos, explicit_back, explicit_bangs, hs)
         raw_hp = args.hair_prompt or ""
         hp_low = raw_hp.lower() if not explicit_bangs else f"{raw_hp} {MODULAR_BANGS_TAGS.get(explicit_bangs, '')}".lower()
     if "animal" not in hp_low and "cat ear" not in hp_low and "fox ear" not in hp_low and "wolf ear" not in hp_low and "horn" not in hp_low:
@@ -2307,7 +2353,7 @@ def run_comfy(
     else:
         forehead_open = any(k in hp_low for k in FOREHEAD_OPEN_KEYS) and not (explicit_bangs in ("bangs_blunt", "bangs_sideswept", "bangs_messy", "bangs_hime"))
         no_bangs_req = any(k in hp_low for k in ("no bangs", "swept back", "pulled back", "all back", "slicked back")) and not explicit_bangs
-    if explicit_bangs in ("bangs_center", "bangs_parted"):
+    if explicit_bangs in ("bangs_center", "bangs_parted", "bangs_sidelocks"):
         b_tag = MODULAR_BANGS_TAGS.get(explicit_bangs, "parted bangs")
         hair_pos += f", ({b_tag}:1.25)"
         neg += ", blunt bangs, thick bangs, hair over eyes"
@@ -3422,13 +3468,18 @@ def _has_hair_part_asset(name: str) -> bool:
 _MODULAR_BACK_RULES = (
     ("back_twinbraid", ("twin braid", "twin braids", "double braid", "double braids", "braided pigtails", "pigtail braids", "two braids")),
     ("back_braid", ("braid", "braided", "french braid", "single braid", "side braid")),
-    ("back_twintail", ("twintail", "twin tail", "twin-tail", "pigtail", "two-side up", "two side up", "half twin", "half-twin", "twin drill", "drill hair")),
+    ("back_two_side_up", ("two-side up", "two side up", "half twin", "half-twin")),
+    ("back_twintail", ("twintail", "twin tail", "twin-tail", "pigtail", "twin drill", "drill hair")),
+    ("back_half_up", ("half up", "half-up")),
     ("back_low_pony", ("low pony", "low-pony", "low ponytail", "nape pony")),
     ("back_ponytail", ("ponytail", "pony tail", "high pony", "side pony", "short pony")),
-    ("back_bun", ("hair bun", "single bun", "high bun", "top bun", "topknot", "top knot", "chignon", "odango", "double bun", "twin bun")),
+    ("back_twin_bun", ("twin bun", "twin buns", "double bun", "double buns", "two bun", "twin odango", "double odango", "odango")),
+    ("back_bun", ("hair bun", "single bun", "high bun", "top bun", "topknot", "top knot", "chignon")),
     ("back_wolf", ("wolf cut", "wolf_cut", "wolfcut", "mullet", "shaggy")),
-    ("back_bob", ("bob", "chin-length", "chin length", "medium", "shoulder-length", "shoulder length")),
-    ("back_long", ("very long", "waist-length", "waist length", "thigh-length", "hip-length", "long hair", "hime")),
+    ("back_bob", ("bob", "chin-length", "chin length")),
+    ("back_medium", ("medium hair", "medium length", "medium-length", "shoulder-length", "shoulder length", "collarbone", "medium")),
+    ("back_very_long", ("very long", "waist-length", "waist length", "thigh-length", "hip-length", "extra long", "extra-long")),
+    ("back_long", ("long hair", "hime")),
     ("slickback_base", ("slicked back", "slick back", "slickback", "pixie", "very short", "buzz", "cropped", "short hair")),
 )
 _MODULAR_BANGS_RULES = (
@@ -3437,6 +3488,7 @@ _MODULAR_BANGS_RULES = (
     ("bangs_blunt", ("blunt bangs", "straight bangs", "full bangs", "heavy bangs", "thick bangs", "flat bangs")),
     ("bangs_sideswept", ("side-swept", "side swept", "sideswept", "swept bangs", "diagonal bangs", "asymmetrical bangs", "side bangs")),
     ("bangs_messy", ("messy bangs", "spiky bangs", "layered bangs", "wispy bangs", "choppy bangs", "feathered bangs", "shaggy bangs", "hair between eyes")),
+    ("bangs_sidelocks", ("sidelocks", "side locks", "face-framing", "face framing", "cheek locks", "long side hair")),
     ("bangs_parted", ("parted bangs", "split bangs")),
 )
 _MODULAR_BARE_KEYS = (

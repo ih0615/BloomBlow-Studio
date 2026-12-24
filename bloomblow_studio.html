@@ -431,6 +431,10 @@
               </div>
             </div>
             <div class="field">
+              <label>서브 파츠 (69프레임 · 복수 선택)</label>
+              <div id="partHairSubs" style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px;"></div>
+            </div>
+            <div class="field">
               <label>머리 색 · 세부 스타일 (길이/앞머리는 위 모듈 자동 반영)</label>
               <input id="partHair" value="blonde hair, wavy hair" placeholder="예: red hair, wavy hair, ahoge" oninput="onSharedPromptInput()" />
             </div>
@@ -727,6 +731,10 @@
             <label>앞머리 파츠 (모듈 · --hair-sub)</label>
             <select id="motHairBangs" onchange="onModularHairChange()"></select>
           </div>
+        </div>
+        <div class="field" style="margin-top:6px;">
+          <label>서브 파츠 (69프레임 · 복수 선택)</label>
+          <div id="motHairSubs" style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px;"></div>
         </div>
         <div class="field" style="margin-top:6px;">
           <label>헤어 자율성 (모션 · --hair-autonomy)</label>
@@ -1426,6 +1434,7 @@ function collectProjectState() {
   }
   out.standRef = document.getElementById('standRef').value.trim();
   out.motRef = document.getElementById('motRef').value.trim();
+  out.hairSubs = getSelectedHairSubs();
   return out;
 }
 
@@ -1462,6 +1471,7 @@ function applyProjectState(stData, fallbackDefaults=false) {
     const auEl = document.getElementById('motHairAutonomy');
     if (auEl) auEl.value = 'auto';
   }
+  setSelectedHairSubs(Array.isArray(src.hairSubs) ? src.hairSubs : []);
   syncPartTopState();
   syncModularHairUi();
   updateExtractSummary();
@@ -1474,17 +1484,35 @@ const HAIR_PART_LABELS = {
   back_twintail: 'back_twintail (트윈테일)',
   back_ponytail: 'back_ponytail (하이 포니테일)',
   back_bob: 'back_bob (단발 보브)',
+  back_medium: 'back_medium (중단발/어깨)',
+  back_very_long: 'back_very_long (초장발/허리)',
   back_braid: 'back_braid (외갈래 땋음)',
   back_low_pony: 'back_low_pony (로우 포니테일)',
   back_bun: 'back_bun (올림머리 번)',
   back_wolf: 'back_wolf (울프컷)',
   back_twinbraid: 'back_twinbraid (양갈래 땋음)',
+  back_half_up: 'back_half_up (하프업 반묶음)',
+  back_twin_bun: 'back_twin_bun (양갈래 번/만두)',
+  back_two_side_up: 'back_two_side_up (투사이드업)',
   bangs_parted: 'bangs_parted (가르마)',
   bangs_blunt: 'bangs_blunt (일자 풀뱅)',
   bangs_sideswept: 'bangs_sideswept (사선 옆머리)',
   bangs_messy: 'bangs_messy (부스스 메쉬)',
   bangs_hime: 'bangs_hime (히메컷)',
   bangs_center: 'bangs_center (센터 커튼뱅)',
+  bangs_sidelocks: 'bangs_sidelocks (롱 옆머리)',
+  sub_side_up_L: '사이드업 L',
+  sub_side_up_R: '사이드업 R',
+  sub_side_up_long_L: '롱 사이드업 L',
+  sub_side_up_long_R: '롱 사이드업 R',
+  sub_bun_L: '만두번 L',
+  sub_bun_R: '만두번 R',
+  sub_braid_L: '땋음 L',
+  sub_braid_R: '땋음 R',
+  sub_twin_drill: '트윈 드릴 (양쪽)',
+  sub_top_bun: '탑번 (중앙)',
+  sub_half_up: '하프업 (중앙)',
+  sub_ahoge: '바보털 (ahoge)',
 };
 
 function inferModularHairFromText(hairText, fullText='') {
@@ -1495,13 +1523,18 @@ function inferModularHairFromText(hairText, fullText='') {
   const backRules = [
     ['back_twinbraid', ['twin braid', 'twin braids', 'double braid', 'double braids', 'braided pigtails', 'pigtail braids', 'two braids']],
     ['back_braid', ['braid', 'braided', 'french braid', 'single braid', 'side braid']],
-    ['back_twintail', ['twintail', 'twin tail', 'twin-tail', 'pigtail', 'two-side up', 'two side up', 'half twin', 'half-twin', 'twin drill', 'drill hair']],
+    ['back_two_side_up', ['two-side up', 'two side up', 'half twin', 'half-twin']],
+    ['back_twintail', ['twintail', 'twin tail', 'twin-tail', 'pigtail', 'twin drill', 'drill hair']],
+    ['back_half_up', ['half up', 'half-up']],
     ['back_low_pony', ['low pony', 'low-pony', 'low ponytail', 'nape pony']],
     ['back_ponytail', ['ponytail', 'pony tail', 'high pony', 'side pony', 'short pony']],
-    ['back_bun', ['hair bun', 'single bun', 'high bun', 'top bun', 'topknot', 'top knot', 'chignon', 'odango', 'double bun', 'twin bun']],
+    ['back_twin_bun', ['twin bun', 'twin buns', 'double bun', 'double buns', 'two bun', 'twin odango', 'double odango', 'odango']],
+    ['back_bun', ['hair bun', 'single bun', 'high bun', 'top bun', 'topknot', 'top knot', 'chignon']],
     ['back_wolf', ['wolf cut', 'wolf_cut', 'wolfcut', 'mullet', 'shaggy']],
-    ['back_bob', ['bob', 'chin-length', 'chin length', 'medium', 'shoulder-length', 'shoulder length']],
-    ['back_long', ['very long', 'waist-length', 'waist length', 'thigh-length', 'hip-length', 'long hair', 'hime']],
+    ['back_bob', ['bob', 'chin-length', 'chin length']],
+    ['back_medium', ['medium hair', 'medium length', 'medium-length', 'shoulder-length', 'shoulder length', 'collarbone', 'medium']],
+    ['back_very_long', ['very long', 'waist-length', 'waist length', 'thigh-length', 'hip-length', 'extra long', 'extra-long']],
+    ['back_long', ['long hair', 'hime']],
     ['slickback_base', ['slicked back', 'slick back', 'slickback', 'pixie', 'very short', 'buzz', 'cropped', 'short hair']],
   ];
   let back = '';
@@ -1524,6 +1557,7 @@ function inferModularHairFromText(hairText, fullText='') {
       ['bangs_blunt', ['blunt bangs', 'straight bangs', 'full bangs', 'heavy bangs', 'thick bangs', 'flat bangs']],
       ['bangs_sideswept', ['side-swept', 'side swept', 'sideswept', 'swept bangs', 'diagonal bangs', 'asymmetrical bangs', 'side bangs']],
       ['bangs_messy', ['messy bangs', 'spiky bangs', 'layered bangs', 'wispy bangs', 'choppy bangs', 'feathered bangs', 'shaggy bangs', 'hair between eyes']],
+      ['bangs_sidelocks', ['sidelocks', 'side locks', 'face-framing', 'face framing', 'cheek locks', 'long side hair']],
       ['bangs_parted', ['parted bangs', 'split bangs']],
     ];
     for (const [name, keys] of bangsRules) {
@@ -1544,11 +1578,16 @@ const MODULAR_BACK_TAGS = {
   back_twintail: 'twintails, long hair',
   back_ponytail: 'high ponytail, long hair',
   back_bob: 'short bob, bob cut, chin-length hair',
+  back_medium: 'medium hair, shoulder-length hair',
+  back_very_long: 'very long hair, waist-length hair, straight hair',
   back_braid: 'single braid, long braided hair',
   back_low_pony: 'low ponytail',
   back_bun: 'high hair bun, single tight topknot bun, hair pulled back',
   back_wolf: 'medium hair, shoulder-length hair, layered spiky hair, shaggy hair, flipped out ends',
   back_twinbraid: 'twin braids, long braided hair',
+  back_half_up: 'half up, long hair, half-up half-down hair',
+  back_twin_bun: 'double bun, twin hair buns, odango, hair pulled back',
+  back_two_side_up: 'two-side up, long hair, half-up twin tails',
 };
 const MODULAR_BANGS_TAGS = {
   '': 'bare forehead, no bangs',
@@ -1558,9 +1597,60 @@ const MODULAR_BANGS_TAGS = {
   bangs_messy: 'messy bangs, spiky bangs',
   bangs_hime: 'blunt bangs, hime cut, blunt sidelocks',
   bangs_center: 'center part, curtain bangs',
+  bangs_sidelocks: 'parted bangs, long sidelocks, face-framing hair',
 };
 
-function composeModularHairPrompt(freeHair, hairBack, hairBangs) {
+const MODULAR_SUB_TAGS = {
+  sub_side_up_L: 'one-side up',
+  sub_side_up_R: 'one-side up',
+  sub_side_up_long_L: 'side ponytail, long hair',
+  sub_side_up_long_R: 'side ponytail, long hair',
+  sub_bun_L: 'side hair bun',
+  sub_bun_R: 'side hair bun',
+  sub_braid_L: 'side braid, braided hair',
+  sub_braid_R: 'side braid, braided hair',
+  sub_twin_drill: 'twin drills, drill hair, ringlets',
+  sub_top_bun: 'top bun, half bun',
+  sub_half_up: 'half up',
+  sub_ahoge: 'ahoge',
+};
+
+function getSelectedHairSubs(containerId='motHairSubs') {
+  const el = document.getElementById(containerId);
+  if (!el) return [];
+  return Array.from(el.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.value);
+}
+
+function setSelectedHairSubs(vals) {
+  const set = new Set((vals || []).filter(Boolean));
+  for (const id of ['partHairSubs', 'motHairSubs']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = set.has(c.value); });
+  }
+}
+
+function onHairSubCheckChange(sourceId) {
+  setSelectedHairSubs(getSelectedHairSubs(sourceId));
+  if (sourceId === 'partHairSubs') {
+    state.promptDirty = true;
+    applyPartsToMotion(readCustomParts(), '2단계 서브 파츠 선택');
+  } else {
+    const hpEl = document.getElementById('motHairPart');
+    const hbEl = document.getElementById('motHairBangs');
+    if (hpEl?.value) {
+      const freeH = document.getElementById('partHair')?.value.trim() || '';
+      const motEl = document.getElementById('motHair');
+      if (motEl) motEl.value = composeModularHairPrompt(freeH || motEl.value, hpEl.value, hbEl?.value || '', getSelectedHairSubs().join(','));
+    }
+    loadProject();
+  }
+  updateExtractSummary();
+  updatePromptPreviews();
+  scheduleSaveProjectState();
+}
+
+function composeModularHairPrompt(freeHair, hairBack, hairBangs, hairSub='') {
   const chunks = (freeHair || '').split(',').map(s => s.trim()).filter(Boolean);
   let low = chunks.join(', ').toLowerCase();
   const addTags = (tagStr) => {
@@ -1574,6 +1664,18 @@ function composeModularHairPrompt(freeHair, hairBack, hairBangs) {
   };
   if (hairBack && MODULAR_BACK_TAGS[hairBack]) addTags(MODULAR_BACK_TAGS[hairBack]);
   if (hairBack && (hairBangs || '') in MODULAR_BANGS_TAGS) addTags(MODULAR_BANGS_TAGS[hairBangs || '']);
+  const subs = (hairSub || '').split(',').map(s => s.trim()).filter(s => s && s.startsWith('sub_'));
+  const pairTags = [
+    ['sub_side_up_L', 'sub_side_up_R', 'two-side up'],
+    ['sub_side_up_long_L', 'sub_side_up_long_R', 'twintails, long hair'],
+    ['sub_bun_L', 'sub_bun_R', 'double bun, twin hair buns, odango'],
+    ['sub_braid_L', 'sub_braid_R', 'twin braids, long braided hair'],
+  ];
+  const paired = new Set();
+  for (const [lk, rk, tg] of pairTags) {
+    if (subs.includes(lk) && subs.includes(rk)) { addTags(tg); paired.add(lk); paired.add(rk); }
+  }
+  for (const k of subs) if (!paired.has(k) && MODULAR_SUB_TAGS[k]) addTags(MODULAR_SUB_TAGS[k]);
   return chunks.join(', ');
 }
 
@@ -1597,6 +1699,13 @@ function syncModularHairUi() {
     const pActive = !!(pBack && pBack.value);
     pBangs.disabled = !pActive;
     if (!pActive) pBangs.value = '';
+  }
+  for (const [boxId, backEl] of [['partHairSubs', pBack], ['motHairSubs', hpEl]]) {
+    const box = document.getElementById(boxId);
+    if (!box) continue;
+    const en = !!(backEl && backEl.value);
+    box.style.opacity = en ? '1' : '0.45';
+    box.querySelectorAll('input[type="checkbox"]').forEach(c => { c.disabled = !en; });
   }
   if (stEl) {
     stEl.disabled = active;
@@ -1629,7 +1738,7 @@ function onModularHairChange() {
   if (hpEl?.value) {
     const freeH = document.getElementById('partHair')?.value.trim() || '';
     const motEl = document.getElementById('motHair');
-    if (motEl) motEl.value = composeModularHairPrompt(freeH || motEl.value, hpEl.value, hbEl?.value || '');
+    if (motEl) motEl.value = composeModularHairPrompt(freeH || motEl.value, hpEl.value, hbEl?.value || '', getSelectedHairSubs().join(','));
   }
   loadProject();
   updateExtractSummary();
@@ -1654,7 +1763,15 @@ async function saveProjectStateNow() {
 async function init() {
   const st = await api('/api/status');
   state.styles = st.styles;
-  state.hairParts = st.hair_parts || { bald_base: false, back: [], bangs: [] };
+  state.hairParts = st.hair_parts || { bald_base: false, back: [], bangs: [], sub: [] };
+  const subList = state.hairParts.sub || [];
+  const makeSubChips = (boxId) => subList.map(p =>
+    `<label style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid var(--border);border-radius:12px;cursor:pointer;background:#1b1f2b;"><input type="checkbox" value="${p}" onchange="onHairSubCheckChange('${boxId}')" />${HAIR_PART_LABELS[p] || p}</label>`
+  ).join('');
+  for (const boxId of ['partHairSubs', 'motHairSubs']) {
+    const box = document.getElementById(boxId);
+    if (box) box.innerHTML = subList.length ? makeSubChips(boxId) : '<span style="color:#7c8599;">(없음)</span>';
+  }
   state.colors = st.colors;
   const stSel = document.getElementById('motStyle');
   stSel.innerHTML = st.styles.map(s => `<option value="${s}">${s}</option>`).join('');
@@ -1932,7 +2049,8 @@ function readCustomParts() {
   const freeHair = document.getElementById('partHair')?.value.trim() || '';
   const hairBack = document.getElementById('partHairBack')?.value || '';
   const hairBangs = hairBack ? (document.getElementById('partHairBangs')?.value || '') : '';
-  const hair = hairBack ? composeModularHairPrompt(freeHair, hairBack, hairBangs) : freeHair;
+  const hairSub = hairBack ? getSelectedHairSubs('partHairSubs').join(',') : '';
+  const hair = hairBack ? composeModularHairPrompt(freeHair, hairBack, hairBangs, hairSub) : freeHair;
   return {
     hair,
     hair_back: hairBack,
@@ -2843,13 +2961,14 @@ function openFrameModal(f) {
 function motionPayload(framesList, overrides={}) {
   const hp = document.getElementById('motHairPart')?.value || '';
   const hb = hp ? (document.getElementById('motHairBangs')?.value || '') : '';
+  const hSubList = hp ? [hb, ...getSelectedHairSubs()].filter(Boolean) : [];
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
     style: effectiveMotionStyle(),
     hair_back: hp,
     hair_bangs: hb,
     hair_part: hp,
-    hair_sub: hb,
+    hair_sub: hSubList.join(','),
     hair_autonomy: document.getElementById('motHairAutonomy')?.value || 'auto',
     frames: framesList,
     hair_prompt: overrides.hair_prompt || document.getElementById('motHair').value.trim(),
