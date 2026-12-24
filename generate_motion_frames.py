@@ -1068,7 +1068,8 @@ MODULAR_BACK_TAGS = {
     "back_two_side_up": "two-side up, long hair, half-up twin tails",
 }
 MODULAR_BANGS_TAGS = {
-    "": "bare forehead, no bangs",
+    "": "",
+    "__none__": "bare forehead, no bangs",
     "bangs_parted": "parted bangs",
     "bangs_blunt": "blunt bangs",
     "bangs_sideswept": "side-swept bangs",
@@ -1098,13 +1099,21 @@ def _is_under_sub_part(name: str) -> bool:
     return name.startswith("sub_") and name.endswith("_R")
 
 
+def _split_part_tokens(val: str) -> list[str]:
+    out: list[str] = []
+    for tok in (t.strip() for t in (val or "").split(",")):
+        if tok and tok not in out:
+            out.append(tok)
+    return out
+
+
 def compose_modular_hair_prompt(free_hair: str, hair_back: str = "", hair_bangs: str = "", hair_sub: str = "") -> str:
     """Ensure a modular character's hair prompt carries canonical back, bangs, and 69-frame sub tags."""
     chunks = [c.strip() for c in (free_hair or "").split(",") if c.strip()]
     low = ", ".join(chunks).lower()
-    back_tag = MODULAR_BACK_TAGS.get((hair_back or "").strip(), "")
+    back_tags = [MODULAR_BACK_TAGS[b] for b in _split_part_tokens(hair_back) if b in MODULAR_BACK_TAGS]
     bangs_tag = MODULAR_BANGS_TAGS.get((hair_bangs or "").strip(), "")
-    subs = [s.strip() for s in (hair_sub or "").split(",") if s.strip() and s.strip().startswith("sub_")]
+    subs = [s for s in _split_part_tokens(hair_sub) if s.startswith("sub_")]
     pair_tags = (
         ("sub_side_up_L", "sub_side_up_R", "two-side up"),
         ("sub_side_up_long_L", "sub_side_up_long_R", "twintails, long hair"),
@@ -1120,7 +1129,7 @@ def compose_modular_hair_prompt(free_hair: str, hair_back: str = "", hair_bangs:
     for tok in subs:
         if tok not in paired and tok in MODULAR_SUB_TAGS:
             sub_tags.append(MODULAR_SUB_TAGS[tok])
-    for tag_group in (back_tag, bangs_tag, *sub_tags):
+    for tag_group in (*back_tags, bangs_tag, *sub_tags):
         for tok in (t.strip() for t in tag_group.split(",") if t.strip()):
             tl = tok.lower()
             if tl not in low:
@@ -1136,22 +1145,24 @@ def _normalize_modular_args(
     hair_bangs: str = "",
 ) -> tuple[str, str, str]:
     """Resolve explicit hair_back / hair_bangs alongside legacy hair_part / hair_sub aliases."""
-    back = (hair_back or "").strip() or (hair_part or "").strip()
+    back_tokens = _split_part_tokens((hair_back or "").strip() or (hair_part or "").strip())
     bangs = (hair_bangs or "").strip()
     rem_subs: list[str] = []
-    for tok in (t.strip() for t in (hair_sub or "").split(",") if t.strip()):
+    for tok in _split_part_tokens(hair_sub):
+        if tok == "__none__":
+            continue
         if not bangs and tok.startswith("bangs_"):
             bangs = tok
         elif tok != bangs and tok not in rem_subs:
             rem_subs.append(tok)
-    return back, bangs, ",".join(rem_subs)
+    return ",".join(back_tokens), bangs, ",".join(rem_subs)
 
 
 def _merge_bangs_sub(bangs: str = "", sub: str = "") -> str:
     items: list[str] = []
     for tok in [bangs, *(sub or "").split(",")]:
         t = (tok or "").strip()
-        if t and t not in items:
+        if t and t != "__none__" and t not in items:
             items.append(t)
     return ",".join(items)
 
@@ -1193,7 +1204,8 @@ def _load_seed_rgba_mat(
             under_names.append(sub_item)
         else:
             over_names.append(sub_item)
-    layer_names: list[str] = under_names + ([hair_part] if hair_part else []) + over_names
+    back_names = _split_part_tokens(hair_part)
+    layer_names: list[str] = under_names + back_names + over_names
 
     if layer_names:
         guard_cols = [
@@ -1659,7 +1671,7 @@ def resolve_seed_hair_match(style: str, hair_prompt: str, orig_hair_part: str = 
             return False
         if mode == "fixed":
             return True
-        return orig_hair_part in _FIXED_HAIR_BACKS
+        return any(b in _FIXED_HAIR_BACKS for b in _split_part_tokens(orig_hair_part))
     return _seed_style_matches_hair(style, hair_prompt)
 
 
@@ -2175,13 +2187,15 @@ def prepare_inputs(
                             if sub_item == "bangs_one_eye":
                                 oeb_over_1024 |= match_colors(pair[1], [HAIR_RGB, HAIR_TIE_RGB]) & (pair[0][:, :, 3] > 90)
             base_layers: list[tuple[np.ndarray, np.ndarray]] = []
-            if hair_part:
-                hp_rgba_p, hp_mat_p = _resolve_hair_part_files(hair_part, frame)
-                with Image.open(hp_rgba_p) as im_hr, Image.open(hp_mat_p) as im_hm:
-                    base_layers.append((
-                        np.asarray(im_hr.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)),
-                        np.asarray(im_hm.convert("RGB").resize((size, size), Image.Resampling.NEAREST)),
-                    ))
+            back_names = _split_part_tokens(hair_part)
+            if back_names:
+                for bp_name in back_names:
+                    hp_rgba_p, hp_mat_p = _resolve_hair_part_files(bp_name, frame)
+                    with Image.open(hp_rgba_p) as im_hr, Image.open(hp_mat_p) as im_hm:
+                        base_layers.append((
+                            np.asarray(im_hr.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)),
+                            np.asarray(im_hm.convert("RGB").resize((size, size), Image.Resampling.NEAREST)),
+                        ))
             else:
                 base_h_mask = match_colors(mat_work, [HAIR_RGB, HAIR_TIE_RGB])
                 base_h_rgba = np.where(base_h_mask[:, :, None], rgba_work, 0)
@@ -3711,7 +3725,7 @@ def infer_modular_hair(hair_prompt: str, full_text: str = "") -> tuple[str, str]
         bangs = next((name for name, keys in _MODULAR_BANGS_RULES if any(k in hlow for k in keys)), None)
         if bangs is None:
             bangs = "" if any(k in hlow for k in _MODULAR_BARE_KEYS) else "bangs_parted"
-    if bangs and not _has_hair_part_asset(bangs):
+    if bangs and bangs != "__none__" and not _has_hair_part_asset(bangs):
         bangs = ""
     return back, bangs
 

@@ -928,17 +928,21 @@ def _run_motion_job(params: dict):
         hair_back_raw = (params.get("hair_back") or params.get("hair_part") or "").strip()
         hair_bangs_raw = (params.get("hair_bangs") or "").strip()
         hair_part = _validate_hair_tokens(hair_back_raw, allow_sub=False)
-        hair_bangs = _validate_hair_tokens(hair_bangs_raw, allow_sub=False)
+        hair_bangs_prompt = "__none__" if hair_bangs_raw == "__none__" else _validate_hair_tokens(hair_bangs_raw, allow_sub=False)
+        hair_bangs = "" if hair_bangs_prompt == "__none__" else hair_bangs_prompt
         hair_sub = _validate_hair_tokens((params.get("hair_sub") or "").strip(), allow_sub=True)
         hair_part, hair_bangs, hair_sub = gmf._normalize_modular_args(hair_part, hair_sub, hair_part, hair_bangs)
         hair_autonomy = (params.get("hair_autonomy") or "auto").strip().lower()
         if hair_autonomy not in ("auto", "fixed", "free"):
             hair_autonomy = "auto"
+        raw_hair_prompt = params.get("hair_prompt", "silver hair, wavy hair, side-swept bangs")
+        if hair_part or hair_bangs_prompt or hair_sub:
+            raw_hair_prompt = gmf.compose_modular_hair_prompt(raw_hair_prompt, hair_part, hair_bangs_prompt, hair_sub)
 
         args = argparse.Namespace(
             style=style,
             frames=frames,
-            hair_prompt=params.get("hair_prompt", "silver hair, wavy hair, side-swept bangs"),
+            hair_prompt=raw_hair_prompt,
             skirt=bool(params.get("skirt", False)),
             topless=bool(params.get("topless", False)),
             body_type=params.get("body_type", "standard"),
