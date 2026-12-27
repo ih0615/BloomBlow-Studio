@@ -49,16 +49,35 @@ if not os.environ.get("BLOOMBLOW_COMFY_DIR"):
         gmf.COMFY_INPUT = os.environ.get("BLOOMBLOW_COMFY_INPUT", os.path.join(gmf.COMFY_ROOT, "input"))
         gmf.COMFY_OUTPUT = os.environ.get("BLOOMBLOW_COMFY_OUTPUT", os.path.join(gmf.COMFY_ROOT, "output"))
 
+COMFY_CUSTOM_NODES = [
+    ("comfyui-ipadapter", "https://github.com/comfyorg/comfyui-ipadapter.git",
+     "https://github.com/comfyorg/comfyui-ipadapter/archive/refs/heads/main.zip", False),
+    ("comfyui_controlnet_aux", "https://github.com/Fannovel16/comfyui_controlnet_aux.git",
+     "https://github.com/Fannovel16/comfyui_controlnet_aux/archive/refs/heads/main.zip", True),
+]
+
 COMFY_MODELS = [
-    ("animagine-xl-3.1", "cagliostrolab/animagine-xl-3.1", "animagine-xl-3.1.safetensors",
-     os.path.join("models", "checkpoints", "animagine-xl-3.1.safetensors"),
-     "e3c47aedb06418c6c331443cd89f2b3b3b34b7ed2102a3d4c4408a8d35aad6b0"),
-    ("controlnet-canny-sdxl-1.0", "xinsir/controlnet-canny-sdxl-1.0", "diffusion_pytorch_model.safetensors",
-     os.path.join("models", "controlnet", "controlnet-canny-sdxl-1.0.safetensors"),
-     "bf47cd757ceaf2572c53321329ef819ea38c09a6e3783588387913cd94dff47c"),
+    # WAI-illustrious-SDXL v170 (default engine + Union Pose/Depth + NOOB-IPA)
+    ("waiIllustriousSDXL_v170", "LyliaEngine/waiIllustriousSDXL_v170", "waiIllustriousSDXL_v170.safetensors",
+     os.path.join("models", "checkpoints", "waiIllustriousSDXL_v170.safetensors"),
+     "f116b0c78ff441467b0cdc8f1936e1ed18ea31e9997c7b132b1b8db533f0bd04"),
+    ("xinsir-controlnet-union-sdxl-1.0", "xinsir/controlnet-union-sdxl-1.0", "diffusion_pytorch_model.safetensors",
+     os.path.join("models", "controlnet", "xinsir-controlnet-union-sdxl-1.0.safetensors"),
+     "a9e13fd61f3193887791c8a0dd07a07202174dc47d5ddaea94ea1344f07c7467"),
     ("CLIP-ViT-H-14", "h94/IP-Adapter", "models/image_encoder/model.safetensors",
      os.path.join("models", "clip_vision", "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"),
      "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030"),
+    ("ip_adapter_Noobtest_800000", "kataragi/Noob_ipadapter", "ip_adapter_Noobtest_800000.bin",
+     os.path.join("models", "ipadapter", "ip_adapter_Noobtest_800000.bin"),
+     "8bdbc67d432c73e93649d9f87e99753064410a09513692cf77d957de9e0aeef7"),
+    # Shared Canny ControlNet (the-seed inpaint mode)
+    ("controlnet-canny-sdxl-1.0", "xinsir/controlnet-canny-sdxl-1.0", "diffusion_pytorch_model.safetensors",
+     os.path.join("models", "controlnet", "controlnet-canny-sdxl-1.0.safetensors"),
+     "bf47cd757ceaf2572c53321329ef819ea38c09a6e3783588387913cd94dff47c"),
+    # Animagine XL 3.1 (legacy backup engine)
+    ("animagine-xl-3.1", "cagliostrolab/animagine-xl-3.1", "animagine-xl-3.1.safetensors",
+     os.path.join("models", "checkpoints", "animagine-xl-3.1.safetensors"),
+     "e3c47aedb06418c6c331443cd89f2b3b3b34b7ed2102a3d4c4408a8d35aad6b0"),
     ("ip-adapter-plus_sdxl_vit-h", "h94/IP-Adapter", "sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors",
      os.path.join("models", "ipadapter", "ip-adapter-plus_sdxl_vit-h.safetensors"),
      "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581"),
@@ -469,8 +488,9 @@ def _check_comfy_deps(comfy_dir: str = "") -> list[str]:
     if not os.path.isfile(os.path.join(cd, "main.py")):
         return ["ComfyUI/main.py"]
     missing = []
-    if not os.path.isfile(os.path.join(cd, "custom_nodes", "comfyui-ipadapter", "__init__.py")):
-        missing.append("node:comfyui-ipadapter")
+    for node_name, _, _, _ in COMFY_CUSTOM_NODES:
+        if not os.path.isfile(os.path.join(cd, "custom_nodes", node_name, "__init__.py")):
+            missing.append(f"node:{node_name}")
     for name, _, _, rel_path, _ in COMFY_MODELS:
         if not os.path.isfile(os.path.join(cd, rel_path)):
             missing.append(name)
@@ -528,6 +548,34 @@ def _download_resumable(url: str, dst: str, label: str, expected_sha256: str = "
     return True
 
 
+def _install_node_requirements(node_dir: str, node_name: str):
+    req_path = os.path.join(node_dir, "requirements.txt")
+    if not os.path.isfile(req_path):
+        return
+    skip_pkgs = {"torch", "torchvision", "torchaudio", "onnxruntime-gpu", "importlib_metadata"}
+    pkgs = []
+    with open(req_path, "r", encoding="utf-8", errors="ignore") as f:
+        for raw in f:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            base = line.split(";", 1)[0].strip()
+            pkg_name = re.split(r"[>=<!~\[\s]", base, maxsplit=1)[0].strip().lower()
+            if pkg_name in skip_pkgs:
+                continue
+            pkgs.append(line)
+    if not pkgs:
+        return
+    _log(f"  {node_name} 의존 패키지 설치 중 ({len(pkgs)}개)...")
+    res = subprocess.run(
+        [COMFY_PY, "-s", "-m", "pip", "install", "--disable-pip-version-check", *pkgs],
+        capture_output=True, text=True,
+    )
+    if res.returncode != 0:
+        tail = (res.stderr or res.stdout or "").strip().splitlines()[-3:]
+        _log(f"  [경고] {node_name} 일부 패키지 설치 실패: {' | '.join(tail)}")
+
+
 def _run_setup_job(params: dict):
     try:
         cd = params.get("comfy_dir") or COMFY_DIR
@@ -535,44 +583,54 @@ def _run_setup_job(params: dict):
             ("birefnet-toonout.onnx", gmf.ensure_birefnet_toonout_model),
             ("isnet-anime.onnx", gmf.ensure_isnet_anime_model),
         ]
-        total = 2 + len(COMFY_MODELS) + len(cutout_models)
+        node_count = len(COMFY_CUSTOM_NODES)
+        total = node_count + 1 + len(COMFY_MODELS) + len(cutout_models)
         with _LOCK:
             _JOB["total"] = total
             _JOB["progress"] = 0
 
-        # 1. Custom node: comfyui-ipadapter
-        node_dir = os.path.join(cd, "custom_nodes", "comfyui-ipadapter")
-        if not os.path.isfile(os.path.join(node_dir, "__init__.py")):
-            _log("[1/{}] comfyui-ipadapter 커스텀 노드 설치 중...".format(total))
-            os.makedirs(os.path.dirname(node_dir), exist_ok=True)
-            git_bin = shutil.which("git")
-            if git_bin:
-                subprocess.run([git_bin, "clone", "--depth", "1", "https://github.com/comfyorg/comfyui-ipadapter.git", node_dir], check=True)
+        # 1..N Custom nodes
+        for idx, (node_name, git_url, zip_url, install_reqs) in enumerate(COMFY_CUSTOM_NODES, 1):
+            if _CANCEL.is_set():
+                _log("자동 세팅 중지됨")
+                return
+            node_dir = os.path.join(cd, "custom_nodes", node_name)
+            if os.path.isfile(os.path.join(node_dir, "__init__.py")):
+                _log(f"[{idx}/{total}] 이미 있음: {node_name}")
             else:
-                zpath = os.path.join(cd, "custom_nodes", "_ipadapter_tmp.zip")
-                if not _download_resumable("https://github.com/comfyorg/comfyui-ipadapter/archive/refs/heads/main.zip", zpath, "comfyui-ipadapter"):
-                    _log("자동 세팅 중지됨")
-                    return
-                with zipfile.ZipFile(zpath, "r") as zf:
-                    zf.extractall(os.path.dirname(node_dir))
-                os.remove(zpath)
-                extracted = os.path.join(os.path.dirname(node_dir), "comfyui-ipadapter-main")
-                if os.path.isdir(extracted) and not os.path.exists(node_dir):
-                    os.replace(extracted, node_dir)
-        with _LOCK:
-            _JOB["progress"] = 1
+                _log(f"[{idx}/{total}] {node_name} 커스텀 노드 설치 중...")
+                os.makedirs(os.path.dirname(node_dir), exist_ok=True)
+                git_bin = shutil.which("git")
+                if git_bin:
+                    subprocess.run([git_bin, "clone", "--depth", "1", git_url, node_dir], check=True)
+                else:
+                    zpath = os.path.join(cd, "custom_nodes", f"_{node_name}_tmp.zip")
+                    if not _download_resumable(zip_url, zpath, node_name):
+                        _log("자동 세팅 중지됨")
+                        return
+                    with zipfile.ZipFile(zpath, "r") as zf:
+                        zf.extractall(os.path.dirname(node_dir))
+                    os.remove(zpath)
+                    extracted = os.path.join(os.path.dirname(node_dir), f"{node_name}-main")
+                    if os.path.isdir(extracted) and not os.path.exists(node_dir):
+                        os.replace(extracted, node_dir)
+                if install_reqs:
+                    _install_node_requirements(node_dir, node_name)
+            with _LOCK:
+                _JOB["progress"] = idx
 
-        # 2. Program LoRAs sync
+        # LoRA sync
         if _CANCEL.is_set():
             _log("자동 세팅 중지됨")
             return
-        _log(f"[2/{total}] BloomBlow 전용 LoRA 동기화 중...")
+        lora_step = node_count + 1
+        _log(f"[{lora_step}/{total}] BloomBlow 전용 LoRA 동기화 중...")
         gmf.sync_program_loras(cd)
         with _LOCK:
-            _JOB["progress"] = 2
+            _JOB["progress"] = lora_step
 
-        # 3..6 Public HF models
-        for idx, (name, repo, rel_file, dst_rel, expected_sha) in enumerate(COMFY_MODELS, 3):
+        # Public HF models
+        for idx, (name, repo, rel_file, dst_rel, expected_sha) in enumerate(COMFY_MODELS, lora_step + 1):
             if _CANCEL.is_set():
                 _log("자동 세팅 중지됨 (다음 실행 시 이어받기 가능)")
                 return
@@ -595,8 +653,8 @@ def _run_setup_job(params: dict):
             with _LOCK:
                 _JOB["progress"] = idx
 
-        # 7..8 CPU ONNX cutout models (expression + motion)
-        for idx, (cname, ensure_fn) in enumerate(cutout_models, 3 + len(COMFY_MODELS)):
+        # CPU ONNX cutout models (expression + motion)
+        for idx, (cname, ensure_fn) in enumerate(cutout_models, lora_step + 1 + len(COMFY_MODELS)):
             if _CANCEL.is_set():
                 _log("자동 세팅 중지됨")
                 return
@@ -811,7 +869,7 @@ def _init_job_locked(kind: str):
         "running": True,
         "kind": kind,
         "progress": 0,
-        "total": (2 + len(COMFY_MODELS)) if kind == "setup" else (1 if kind == "illust" else 0),
+        "total": (len(COMFY_CUSTOM_NODES) + 1 + len(COMFY_MODELS) + 2) if kind == "setup" else (1 if kind == "illust" else 0),
         "current_frame": "",
         "error": "",
         "started_at": time.time(),
