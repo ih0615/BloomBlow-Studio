@@ -2694,8 +2694,14 @@ def run_comfy(
         denoise_val = min(args.denoise, (p_den if has_part else (0.85 if seed_hair_match else 1.0)) if has_eyes else (0.85 if has_part else 0.92))
 
     prefix = f"BloomBlowAutoTmp/{frame}"
+    ckpt_name = getattr(args, "ckpt_name", "") or "animagine-xl-3.1.safetensors"
+    is_wai = "wai" in ckpt_name.lower() or "illustrious" in ckpt_name.lower()
+    if is_wai and "halo" not in neg.lower():
+        neg = neg + ", glow, aura, halo"
+    cfg_val = float(getattr(args, "cfg", 0.0) or (5.5 if is_wai else 6.5))
+    ip_file = getattr(args, "ip_file", "") or ("ip_adapter_Noobtest_800000.bin" if is_wai else "ip-adapter-plus_sdxl_vit-h.safetensors")
     wf = {
-        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "animagine-xl-3.1.safetensors"}},
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
         "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": args.lora, "strength_model": lora_str, "strength_clip": lora_str}},
         "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": pos}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
@@ -2708,7 +2714,7 @@ def run_comfy(
         "12": {"class_type": "ControlNetLoader", "inputs": {"control_net_name": "controlnet-canny-sdxl-1.0.safetensors"}},
         "13": {"class_type": "ControlNetApplyAdvanced", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "control_net": ["12", 0], "image": ["7", 0], "strength": args.canny_strength, "start_percent": 0.0, "end_percent": 0.85}},
         "14": {"class_type": "KSampler", "inputs": {
-            "model": ["2", 0], "seed": args.seed, "steps": 28, "cfg": 6.5,
+            "model": ["2", 0], "seed": args.seed, "steps": 28, "cfg": cfg_val,
             "sampler_name": getattr(args, "sampler", "euler"),
             "scheduler": getattr(args, "scheduler", "normal"),
             "positive": ["13", 0], "negative": ["13", 1],
@@ -2719,8 +2725,10 @@ def run_comfy(
     }
     primary_ip = ref_fn or anchor_fn
     secondary_ip = anchor_fn if (ref_fn and anchor_fn and anchor_fn != ref_fn) else ""
-    if primary_ip:
-        if pass_mode == "hair":
+    if primary_ip and float(args.ip_weight) > 0:
+        if is_wai:
+            ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.42), 0.68
+        elif pass_mode == "hair":
             ip_wt_type, ip_w, ip_end_at = "linear", min(args.ip_weight, 0.42), 0.78
         elif topless and (not ref_is_topless):
             # Use style transfer only when ref wears a bra/top so raised arms never project a bra band across chest
@@ -2730,7 +2738,7 @@ def run_comfy(
         else:
             ip_wt_type, ip_w, ip_end_at = "linear", args.ip_weight, 0.85
         ip_combine = getattr(args, "ip_combine", "concat")
-        wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"}}
+        wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": ip_file}}
         wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
         wf["22"] = {"class_type": "LoadImage", "inputs": {"image": primary_ip}}
         ip_img_ref = ["22", 0]

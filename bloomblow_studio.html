@@ -359,10 +359,17 @@
         <span>1-2. 공통 일러스트 생성 파라미터 · 기본 프롬프트</span>
         <span class="tag">스탠딩 · 파이팅 · 표정 공통</span>
       </div>
+      <div class="field" style="margin-bottom:6px;">
+        <label>생성 엔진 (체크포인트 · LoRA · IP-Adapter 자동 연동)</label>
+        <select id="engineSelect" onchange="onEngineChange()">
+          <option value="wai17" selected>WAI-illustrious-SDXL v170 (추천 · NOOB-IPA)</option>
+          <option value="animagine31">Animagine XL 3.1 (레거시 백업)</option>
+        </select>
+      </div>
       <div class="grid3">
         <div class="field"><label>Steps</label><input id="illSteps" type="number" value="26" /></div>
-        <div class="field"><label>CFG</label><input id="illCfg" type="number" step="0.5" value="6.5" /></div>
-        <div class="field"><label>LoRA 강도</label><input id="illLora" type="number" step="0.05" value="0.85" /></div>
+        <div class="field"><label>CFG</label><input id="illCfg" type="number" step="0.5" value="5.5" /></div>
+        <div class="field"><label>LoRA 강도</label><input id="illLora" type="number" step="0.05" value="0.80" /></div>
       </div>
       <div class="field">
         <label>공통 기본 접두 (일러스트 공통 트리거)</label>
@@ -518,7 +525,7 @@
           </div>
           <div class="field" style="width:92px;">
             <label>스탠딩 LoRA</label>
-            <input id="standLora" type="number" step="0.05" min="0.3" max="1.5" value="1.05" title="스탠딩 전용 LoRA 강도 (높을수록 bloomblow_illust 화풍 강화)" />
+            <input id="standLora" type="number" step="0.05" min="0.3" max="1.5" value="0.80" title="스탠딩 전용 LoRA 강도 (WAI v170 권장 0.80 / Animagine 3.1 권장 1.05)" />
           </div>
           <div class="field" style="flex:1;">
             <label>저장 파일명 (비우면 standing_seed&lt;시드&gt;.png)</label>
@@ -753,7 +760,14 @@
           </div>
         </div>
         <div class="field" style="margin-top:6px;">
-          <label>헤어 자율성 (모션 · --hair-autonomy)</label>
+          <label>모션 생성 방식</label>
+          <select id="motMode" onchange="updateExtractSummary(); scheduleSaveProjectState();">
+            <option value="union_pose_depth" selected>Union Pose + Depth (자유 헤어·프레임별 표정 · 추천)</option>
+            <option value="inpaint">소체 인페인트 (모듈형 파츠 · 기존)</option>
+          </select>
+        </div>
+        <div class="field" style="margin-top:6px;">
+          <label>헤어 자율성 (소체 인페인트 모드 · --hair-autonomy)</label>
           <select id="motHairAutonomy" onchange="updateExtractSummary(); scheduleSaveProjectState();">
             <option value="auto">자동 (묶음·땋음 고정 / 풀린·번 자유)</option>
             <option value="fixed">고정 (파츠 형태 엄격 유지)</option>
@@ -1416,6 +1430,7 @@ const FIGHT_POSE_PRESETS = {
 };
 
 const PROJECT_FIELD_IDS = [
+  'engineSelect', 'motMode',
   'partHairBangs', 'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
   'illSeed', 'standLora', 'standPosePre', 'derSeed', 'derIp', 'fightPosePreset', 'fightPosePre', 'exprSeed', 'exprIp', 'exprPosePre',
   'motStyle', 'motHairBangs', 'motHairAutonomy', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
@@ -1423,6 +1438,22 @@ const PROJECT_FIELD_IDS = [
   'bbRange', 'bbOffense', 'bbDefense', 'bbMotif', 'bbCatch', 'bbProfile', 'bbSns', 'bbHashJp', 'bbHashEn',
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
 ];
+
+function onEngineChange() {
+  const eng = document.getElementById('engineSelect')?.value || 'wai17';
+  const isWai = eng === 'wai17';
+  const cfgEl = document.getElementById('illCfg');
+  const loraEl = document.getElementById('illLora');
+  const standEl = document.getElementById('standLora');
+  const modeEl = document.getElementById('motMode');
+  const motIpEl = document.getElementById('motIp');
+  if (cfgEl) cfgEl.value = isWai ? '5.5' : '6.5';
+  if (loraEl) loraEl.value = isWai ? '0.80' : '0.85';
+  if (standEl) standEl.value = isWai ? '0.80' : '1.05';
+  if (motIpEl) motIpEl.value = isWai ? '0.38' : '0.45';
+  if (modeEl && !isWai) modeEl.value = 'inpaint';
+  scheduleSaveProjectState();
+}
 const PROJECT_COLOR_FIELDS = [
   ['motAccent', 'motAccentHex'], ['motShorts', 'motShortsHex'], ['motGlove', 'motGloveHex'],
   ['motCuff', 'motCuffHex'], ['motBoot', 'motBootHex'], ['motEye', 'motEyeHex'],
@@ -2884,6 +2915,7 @@ function illustPayload(overrides={}) {
   const parts = readCustomParts();
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
+    engine: document.getElementById('engineSelect')?.value || 'wai17',
     base_prefix: basePre,
     custom_parts: parts,
     custom_prompt: joinCustomParts(parts, true),
@@ -3091,6 +3123,8 @@ function motionPayload(framesList, overrides={}) {
   const hSubList = hp ? [hbAsset, ...getSelectedHairSubs()].filter(Boolean) : [];
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
+    engine: document.getElementById('engineSelect')?.value || 'wai17',
+    motion_mode: document.getElementById('motMode')?.value || 'union_pose_depth',
     style: effectiveMotionStyle(),
     hair_back: hp,
     hair_bangs: hb,
@@ -3145,6 +3179,7 @@ function derivedPayload(slotsList, overrides={}) {
   const parts = readCustomParts();
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
+    engine: document.getElementById('engineSelect')?.value || 'wai17',
     ref_image: (document.getElementById('standRef').value || document.getElementById('motRef').value).trim(),
     base_prefix: document.getElementById('illBasePre').value.trim(),
     custom_parts: parts,

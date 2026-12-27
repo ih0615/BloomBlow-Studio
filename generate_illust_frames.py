@@ -898,6 +898,39 @@ def ai_clean_expr_file(
         cutout_expr_clean(im, model_path, anchor_alpha=anchor_alpha).save(out_path, "PNG")
 
 
+ENGINE_PRESETS = {
+    "wai17": {
+        "ckpt": "waiIllustriousSDXL_v170.safetensors",
+        "lora_illust": r"bloomblow\bloomblow_illust_wai17_v1.safetensors",
+        "lora_motion": r"bloomblow\bloomblow_motion_wai17_v1.safetensors",
+        "ip_file": "ip_adapter_Noobtest_800000.bin",
+        "cfg": 5.5,
+        "stand_lora": 0.80,
+        "fight_lora": 0.80,
+        "expr_lora": 0.80,
+        "no_glow_neg": "glow, aura, halo",
+    },
+    "animagine31": {
+        "ckpt": "animagine-xl-3.1.safetensors",
+        "lora_illust": r"bloomblow\bloomblow_illust_animagine31_v1.safetensors",
+        "lora_motion": r"bloomblow\bloomblow_motion_animagine31_v1.safetensors",
+        "ip_file": "ip-adapter-plus_sdxl_vit-h.safetensors",
+        "cfg": 6.5,
+        "stand_lora": 1.05,
+        "fight_lora": 0.85,
+        "expr_lora": 0.85,
+        "no_glow_neg": "",
+    },
+}
+
+
+def resolve_engine(engine: str = "") -> tuple[str, dict]:
+    key = (engine or "wai17").strip().lower()
+    if key not in ENGINE_PRESETS:
+        key = "wai17"
+    return key, ENGINE_PRESETS[key]
+
+
 def exec_illust_comfy(
     pos: str,
     neg: str,
@@ -922,12 +955,16 @@ def exec_illust_comfy(
     denoise: float = 1.0,
     prefix: str = "BloomBlowStudio/illust",
     is_cancelled=None,
+    engine: str = "wai17",
 ) -> str | None:
     """Execute ComfyUI SDXL illustration workflow (optional img2img/inpaint, canny, and IP-Adapter)."""
     gmf.sync_program_loras(comfy_dir)
+    _, eng = resolve_engine(engine)
+    if eng["no_glow_neg"] and "halo" not in neg.lower():
+        neg = f"{neg}, {eng['no_glow_neg']}" if neg else eng["no_glow_neg"]
     wf = {
-        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "animagine-xl-3.1.safetensors"}},
-        "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": r"bloomblow\bloomblow_illust_animagine31_v1.safetensors", "strength_model": lora_str, "strength_clip": lora_str}},
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": eng["ckpt"]}},
+        "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": eng["lora_illust"], "strength_model": lora_str, "strength_clip": lora_str}},
         "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": pos}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
         "6": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "seed": seed, "steps": steps, "cfg": cfg, "sampler_name": "euler_ancestral", "scheduler": "normal", "positive": ["3", 0], "negative": ["4", 0], "latent_image": ["5", 0], "denoise": denoise}},
@@ -952,7 +989,7 @@ def exec_illust_comfy(
         wf["6"]["inputs"]["positive"] = ["14", 0]
         wf["6"]["inputs"]["negative"] = ["14", 1]
     if (ref_fn and ip_weight > 0) or (face_ref_fn and face_ip_weight > 0):
-        wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"}}
+        wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": eng["ip_file"]}}
         wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
         ip_out = "2"
         if ref_fn and ip_weight > 0:
@@ -1014,9 +1051,17 @@ def run_standing(
     stand_dir = resolve_standing_dir(project_dir)
     os.makedirs(stand_dir, exist_ok=True)
     seed = int(params.get("seed", 42))
+    engine_key, eng = resolve_engine(params.get("engine", "wai17"))
     steps = int(params.get("steps", 26))
-    cfg = float(params.get("cfg", 6.5))
-    lora_str = float(params.get("lora_strength", 1.05))
+    raw_cfg = params.get("cfg")
+    cfg = float(raw_cfg if raw_cfg not in (None, "") else eng["cfg"])
+    raw_lora = params.get("lora_strength")
+    lora_str = float(raw_lora if raw_lora not in (None, "") else eng["stand_lora"])
+    if engine_key == "wai17" and raw_cfg in (None, ""):
+        cfg = eng["cfg"]
+    if engine_key == "wai17" and raw_lora is not None and float(raw_lora) > 0.95:
+        # Clamp legacy Animagine 3.1 default 1.05 when running WAI v170 so white bg stays clean
+        lora_str = eng["stand_lora"]
     parts_obj = parse_custom_parts(params.get("custom_prompt", ""), params.get("custom_parts"))
     body_type = normalize_body_type(params.get("body_type") or parts_obj.get("body"))
     parts_obj["body"] = body_type
@@ -1052,10 +1097,11 @@ def run_standing(
     dst = os.path.join(stand_dir, os.path.basename(out_name))
 
     if log:
-        log(f"워크플로우 1 실행: 일러스트 생성 중 (seed={seed})...")
+        log(f"워크플로우 1 실행: 일러스트 생성 중 (engine={engine_key}, cfg={cfg}, lora={lora_str:.2f}, seed={seed})...")
     src = exec_illust_comfy(
         pos, neg, seed, steps, cfg, lora_str, comfy_dir,
         prefix="BloomBlowAutoTmp/illust", is_cancelled=is_cancelled,
+        engine=engine_key,
     )
     if src is None:
         if log:
@@ -1171,9 +1217,14 @@ def run_derived(
     if raw_seed in (None, ""):
         raw_seed = ref_seed
     seed_base = int(raw_seed if raw_seed not in (None, "") else 1000)
+    engine_key, eng = resolve_engine(params.get("engine", "wai17"))
     steps = int(params.get("steps", 26))
-    cfg = float(params.get("cfg", 6.5))
-    lora_str = float(params.get("lora_strength", 0.85))
+    raw_cfg = params.get("cfg")
+    cfg = float(raw_cfg if raw_cfg not in (None, "") else eng["cfg"])
+    raw_lora = params.get("lora_strength")
+    lora_str = float(raw_lora if raw_lora not in (None, "") else eng["fight_lora"])
+    if engine_key == "wai17" and raw_lora is not None and float(raw_lora) > 0.95:
+        lora_str = eng["fight_lora"]
     ip_weight = float(params.get("ip_weight", 0.60))
     skip_existing = bool(params.get("skip_existing", False))
     override_tag = params.get("slot_prompt", "").strip()
@@ -1272,6 +1323,7 @@ def run_derived(
             ", nippleless, censored, barbie doll anatomy" if add_nipples else ""
         )
         def _exec_slot(**kw):
+            kw.setdefault("engine", engine_key)
             try:
                 return exec_illust_comfy(**kw)
             except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
@@ -1303,6 +1355,8 @@ def run_derived(
                 lead_parts.append(pose_only)
                 lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
+            if engine_key == "wai17" and "facing right" not in lead_str.lower() and "facing left" not in lead_str.lower():
+                lead_str = f"{lead_str}, (facing right:1.15)"
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False, balanced=True) or custom
             pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
             preset_neg = preset_cfg.get("neg", "")
@@ -1320,14 +1374,25 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            # Dual style transfer (full standing + 2x2 head/gear collage) locks hair length/silhouette, cuffs, waistband, boots
-            use_ip = min(max(ip_weight, 0.38), 0.48)
-            use_end = 0.74
-            use_wt = "style transfer"
-            use_face_ref = face_ref_fn if no_bra else fight_gear_ref_fn
-            use_face_ip = 0.28 if no_bra else min(max(ip_weight, 0.32), 0.38)
-            use_face_end = 0.74
-            use_face_wt = "style transfer"
+            if engine_key == "wai17":
+                # NOOB-IPA style transfer @0.45 keeps thin lineart & identity without thick SDXL-IPA outlines
+                use_lora = min(use_lora, 0.82)
+                use_ip = 0.45
+                use_end = 0.70
+                use_wt = "style transfer"
+                use_face_ref = ""
+                use_face_ip = 0.0
+                use_face_end = 0.70
+                use_face_wt = "style transfer"
+            else:
+                # Dual style transfer (full standing + 2x2 head/gear collage) locks hair length/silhouette, cuffs, waistband, boots
+                use_ip = min(max(ip_weight, 0.38), 0.48)
+                use_end = 0.74
+                use_wt = "style transfer"
+                use_face_ref = face_ref_fn if no_bra else fight_gear_ref_fn
+                use_face_ip = 0.28 if no_bra else min(max(ip_weight, 0.32), 0.38)
+                use_face_end = 0.74
+                use_face_wt = "style transfer"
         else:
             upper_custom = join_custom_parts(parts_obj, include_lower=False)
             pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
@@ -1352,7 +1417,17 @@ def run_derived(
                 bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
             ]))
-            if sid != "01_neutral" and neutral_init_fn:
+            if engine_key == "wai17":
+                # Verified NOOB-IPA linear @0.30 gives clean right-facing 3/4 bust matching 3.1 with silky lineart
+                if sid != "01_neutral" and neutral_init_fn:
+                    use_lora = max(0.65, min(lora_str, 0.80))
+                    denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)
+                    use_ip = 0.30
+                    init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "linear", 0.58
+                else:
+                    use_lora = max(0.65, min(lora_str, 0.80))
+                    use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, 0.30, "linear", 0.60
+            elif sid != "01_neutral" and neutral_init_fn:
                 use_lora = max(0.65, lora_str * 0.80)
                 denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)
                 use_ip = min(ip_weight, 0.34 if sid == "02_talk" else (0.40 if sid == "05_flat" else 0.38))

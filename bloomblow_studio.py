@@ -28,6 +28,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import generate_illust_frames as gi
 import generate_motion_frames as gmf
+import generate_union_motion as gum
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "studio_config.json")
@@ -920,10 +921,11 @@ def _run_motion_job(params: dict):
         os.makedirs(prev_dir, exist_ok=True)
 
         style = params.get("style", "medium")
-        if style == "_bald_base":
-            assert os.path.isfile(os.path.join(gmf.SEED_ROOT, "_bald_base", "bald-idle-1.png")), "_bald_base 소체가 없습니다."
+        engine_key, eng = gi.resolve_engine(params.get("engine", "wai17"))
+        motion_mode = (params.get("motion_mode") or ("union_pose_depth" if engine_key == "wai17" else "inpaint")).strip().lower()
+        if motion_mode not in ("union_pose_depth", "inpaint"):
+            motion_mode = "union_pose_depth" if engine_key == "wai17" else "inpaint"
         req_frames = params.get("frames") or ["all"]
-        frames = gmf.order_frames_anchor_first(gmf.list_all_frames(style) if req_frames == ["all"] else list(req_frames))
         skip_existing = bool(params.get("skip_existing", False))
         hair_back_raw = (params.get("hair_back") or params.get("hair_part") or "").strip()
         hair_bangs_raw = (params.get("hair_bangs") or "").strip()
@@ -932,6 +934,13 @@ def _run_motion_job(params: dict):
         hair_bangs = "" if hair_bangs_prompt == "__none__" else hair_bangs_prompt
         hair_sub = _validate_hair_tokens((params.get("hair_sub") or "").strip(), allow_sub=True)
         hair_part, hair_bangs, hair_sub = gmf._normalize_modular_args(hair_part, hair_sub, hair_part, hair_bangs)
+        # Prevent short_twin/bob kneeling lose-4 mismatch whenever modular hair parts are attached
+        if motion_mode == "inpaint" and (hair_part or hair_bangs or hair_sub) and style != "_bald_base":
+            _log(f"모듈형 헤어 감지 → 좌표 일치를 위해 소체를 '_bald_base'로 자동 전환 (기존: {style})")
+            style = "_bald_base"
+        if style == "_bald_base" or motion_mode == "union_pose_depth":
+            assert os.path.isfile(os.path.join(gmf.SEED_ROOT, "_bald_base", "bald-idle-1.png")), "_bald_base 소체가 없습니다."
+        frames = gmf.order_frames_anchor_first(gmf.list_all_frames("_bald_base" if motion_mode == "union_pose_depth" else style) if req_frames == ["all"] else list(req_frames))
         hair_autonomy = (params.get("hair_autonomy") or "auto").strip().lower()
         if hair_autonomy not in ("auto", "fixed", "free"):
             hair_autonomy = "auto"
@@ -939,6 +948,9 @@ def _run_motion_job(params: dict):
         if hair_part or hair_bangs_prompt or hair_sub:
             raw_hair_prompt = gmf.compose_modular_hair_prompt(raw_hair_prompt, hair_part, hair_bangs_prompt, hair_sub)
 
+        raw_lora_name = params.get("lora") or eng["lora_motion"]
+        raw_lora_str = params.get("lora_strength")
+        eff_lora_str = float(raw_lora_str if raw_lora_str not in (None, "") else (0.85 if engine_key == "wai17" else 0.9))
         args = argparse.Namespace(
             style=style,
             frames=frames,
@@ -956,9 +968,9 @@ def _run_motion_job(params: dict):
             accent_color=params.get("accent_color", ""),
             extra=params.get("extra", ""),
             ref_image=params.get("ref_image", "").strip(),
-            ip_weight=float(params.get("ip_weight", 0.45)),
-            lora=params.get("lora", r"bloomblow\bloomblow_motion_animagine31_v1.safetensors"),
-            lora_strength=float(params.get("lora_strength", 0.9)),
+            ip_weight=float(params.get("ip_weight", 0.38 if engine_key == "wai17" else 0.45)),
+            lora=raw_lora_name,
+            lora_strength=eff_lora_str,
             canny_strength=float(params.get("canny_strength", 0.55)),
             denoise=float(params.get("denoise", 1.0)),
             seed=int(params.get("seed", 42)),
@@ -968,7 +980,30 @@ def _run_motion_job(params: dict):
             hair_sub=hair_sub,
             hair_autonomy=hair_autonomy,
             split_passes=bool(params.get("split_passes", False)),
+            ckpt_name=eng["ckpt"],
+            cfg=eng["cfg"],
+            ip_file=eng["ip_file"],
         )
+        if motion_mode == "union_pose_depth":
+            _log(f"모션 모드: Union Pose+Depth 자유 생성 (engine={engine_key}, lora={os.path.basename(args.lora)}@{args.lora_strength:.2f}, frames={len(frames)})")
+            gum.run_union_motion_job(
+                args, frames, out_dir, prev_dir,
+                ckpt_name=eng["ckpt"],
+                lora_name=args.lora,
+                ip_file=eng["ip_file"],
+                cfg=eng["cfg"],
+                skip_existing=skip_existing,
+                log=_log,
+                set_total=lambda v: _set_job("total", v),
+                set_progress=lambda v: _set_job("progress", v),
+                set_current=lambda v: _set_job("current_frame", v),
+                set_last_output=lambda v: _set_job("last_output", v),
+                is_cancelled=_CANCEL.is_set,
+            )
+            if os.path.isdir(prev_dir) and any(f.endswith("_dark.png") for f in os.listdir(prev_dir)):
+                n_gif = gmf.export_motion_gifs(prev_dir, out_dir)
+                _log(f"완료: {len(frames)}개 요청 처리 및 {n_gif}종 GIF 갱신")
+            return
         if args.hair_part or args.hair_bangs or args.hair_sub:
             args.split_passes = True
         colors = gmf.resolve_outfit_colors(args)
