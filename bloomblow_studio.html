@@ -229,6 +229,33 @@
   .color-row { display: flex; gap: 5px; align-items: center; }
   .color-row select { flex: 1; }
   .color-row input[type=color] { width: 32px; height: 28px; padding: 1px; cursor: pointer; }
+  .tag-editor {
+    display: flex; flex-direction: column; gap: 4px;
+    background: #12151d; border: 1px solid var(--border); border-radius: 6px; padding: 6px;
+  }
+  .tag-editor.disabled { opacity: 0.45; pointer-events: none; }
+  .tag-row { display: flex; gap: 4px; align-items: center; }
+  .tag-row input.tag-text {
+    flex: 1; min-width: 0; padding: 3px 6px; font-size: 11.5px;
+    background: #1b202c; border: 1px solid #2b3242; border-radius: 4px; color: var(--text);
+  }
+  .tag-row button.tag-btn {
+    padding: 2px 6px; font-size: 11px; line-height: 1.25; min-width: 22px;
+    border-radius: 4px; background: #232a3a; border: 1px solid #333d52; color: var(--text); cursor: pointer;
+  }
+  .tag-row button.tag-btn:hover { background: #2e384e; }
+  .tag-row button.tag-del { color: #f87171; }
+  .tag-row span.tag-wt {
+    min-width: 34px; text-align: center; font-size: 10.5px; font-family: Consolas, monospace;
+    color: var(--muted); user-select: none;
+  }
+  .tag-row span.tag-wt.active { color: #7dd3fc; font-weight: 700; }
+  .tag-editor-foot { display: flex; gap: 6px; align-items: center; }
+  .tag-editor-foot button.tag-add {
+    padding: 2px 8px; font-size: 11px; border-radius: 4px;
+    background: #1d293b; border: 1px dashed #3b82f6; color: #93c5fd; cursor: pointer;
+  }
+  .tag-editor-foot button.tag-add:hover { background: #24354e; }
 </style>
 </head>
 <body>
@@ -499,7 +526,7 @@
               </div>
               <div class="field">
                 <label>복싱 글러브 · 커프</label>
-                <input id="partGloves" value="red boxing gloves with black cuffs" placeholder="예: white boxing gloves with navy cuffs" oninput="onSharedPromptInput()" />
+                <input id="partGloves" value="(red boxing gloves:1.15), black cuffs" placeholder="예: white boxing gloves, navy cuffs" oninput="onSharedPromptInput()" />
                 <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','red boxing gloves')">빨강</button>
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','blue boxing gloves')">파랑</button>
@@ -527,7 +554,7 @@
                     <input id="partTopless" type="checkbox" onchange="syncPartTopState(); onSharedPromptInput();" /> 상의 없음 (topless)
                   </label>
                 </div>
-                <input id="partTop" value="black sports bra with white trim" placeholder="예: navy sports bra with white trim" oninput="onSharedPromptInput()" />
+                <input id="partTop" value="(black sports bra:1.15), white trim" placeholder="예: navy sports bra, white trim" oninput="onSharedPromptInput()" />
                 <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','black sports bra')">검정 스포츠브라</button>
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','white tank top')">흰 탱크탑</button>
@@ -546,7 +573,7 @@
               </div>
               <div class="field">
                 <label>하의</label>
-                <input id="partBottom" value="black boxing shorts with white waistband" placeholder="예: white pleated miniskirt with navy waistband" oninput="onSharedPromptInput()" />
+                <input id="partBottom" value="(black boxing shorts:1.15), white waistband" placeholder="예: white pleated miniskirt, navy waistband" oninput="onSharedPromptInput()" />
                 <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','black boxing shorts')">검정 반바지</button>
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','white pleated miniskirt')">흰 주름치마</button>
@@ -568,7 +595,7 @@
             <div class="grid2">
               <div class="field">
                 <label>신발 (본체 · 끈 · 밑창)</label>
-                <input id="partBoots" value="white boxing boots with red laces and red soles" placeholder="예: white boxing boots with navy laces and navy soles" oninput="onSharedPromptInput()" />
+                <input id="partBoots" value="(white boxing boots:1.15), red laces, red soles" placeholder="예: white boxing boots, navy laces, navy soles" oninput="onSharedPromptInput()" />
                 <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','white boxing boots')">흰 부츠</button>
                   <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','black boxing boots')">검정 부츠</button>
@@ -593,6 +620,22 @@
                   <option value="slim">슬림 (약간 가늘게 · -2px)</option>
                   <option value="slender">슬렌더 (가늘게 · -4px)</option>
                 </select>
+                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">가슴:</span>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','flat chest')">빈유</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','small breasts')">작은가슴</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','medium breasts')">보통</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','large breasts')">큰가슴</button>
+                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">실루엣:</span>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','slender')">슬렌더</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','narrow waist')">잘록허리</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','curvy')">글래머</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','wide hips')">넓은골반</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','thick thighs')">탄탄허벅지</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','muscular')">근육질</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','toned')">탄탄</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','abs')">복근</button>
+                </div>
               </div>
             </div>
             <div class="field">
@@ -876,6 +919,20 @@
               <option value="magenta">마젠타 (magenta)</option>
               <option value="blue">파랑 (blue)</option>
               <option value="white">흰색 (white · ToonOut)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid2" style="margin-top:6px;">
+          <div class="field">
+            <label>승리 포즈 (win · Union 모드)</label>
+            <select id="motWinPose" onchange="scheduleSaveProjectState();">
+              <option value="default" selected>대각선 뻗기 (기본)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>패배 포즈 (lose · Union 모드)</label>
+            <select id="motLosePose" onchange="scheduleSaveProjectState();">
+              <option value="default" selected>한손 가슴 숙임 (기본)</option>
             </select>
           </div>
         </div>
@@ -1544,7 +1601,7 @@ const FIGHT_POSE_PRESETS = {
 };
 
 const PROJECT_FIELD_IDS = [
-  'engineSelect', 'motMode', 'motChromaBg', 'motFreeOutfit',
+  'engineSelect', 'motMode', 'motChromaBg', 'motWinPose', 'motLosePose', 'motFreeOutfit',
   'partHairBangs', 'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
   'illSeed', 'standLora', 'standPosePre', 'derSeed', 'derIp', 'fightPosePreset', 'fightPosePre', 'exprSeed', 'exprIp', 'exprPosePre',
   'motStyle', 'motHairBangs', 'motHairAutonomy', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
@@ -1553,22 +1610,211 @@ const PROJECT_FIELD_IDS = [
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
 ];
 
+const TAG_EDITOR_IDS = ['partHair', 'partEyes', 'partGloves', 'partTop', 'partBottom', 'partBoots', 'partExtra'];
+
+function splitTopLevelCommas(str) {
+  const out = [];
+  let buf = '';
+  let depth = 0;
+  for (const ch of String(str || '')) {
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    if (ch === ',' && depth === 0) {
+      const t = buf.trim();
+      if (t) out.push(t);
+      buf = '';
+    } else {
+      buf += ch;
+    }
+  }
+  const tail = buf.trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function parseTagItems(str) {
+  return splitTopLevelCommas(str).map(tok => {
+    const m = tok.match(/^\((.+):([0-9]+(?:\.[0-9]+)?)\)$/);
+    if (m) {
+      const w = Math.max(0.5, Math.min(1.6, parseFloat(m[2])));
+      return { text: m[1].trim(), weight: Number.isFinite(w) ? Math.round(w * 20) / 20 : 1.0 };
+    }
+    return { text: tok, weight: 1.0 };
+  }).filter(it => it.text);
+}
+
+function serializeTagItems(items) {
+  return (items || [])
+    .map(it => {
+      const t = String(it.text || '').trim();
+      if (!t) return '';
+      const w = Number.isFinite(it.weight) ? it.weight : 1.0;
+      if (Math.abs(w - 1.0) < 0.005) return t;
+      return `(${t}:${w.toFixed(2)})`;
+    })
+    .filter(Boolean)
+    .join(', ');
+}
+
+function _commitTagItems(id, items, rerender=true) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.value = serializeTagItems(items);
+  el._tagItems = items;
+  if (rerender) syncTagEditor(id, true);
+  if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
+  scheduleSaveProjectState();
+}
+
+function syncTagEditor(id, reuseLocal=false) {
+  const el = document.getElementById(id);
+  const host = document.getElementById(`te_${id}`);
+  if (!el || !host) return;
+  host.classList.toggle('disabled', !!el.disabled);
+  const items = (reuseLocal && Array.isArray(el._tagItems)) ? el._tagItems : parseTagItems(el.value);
+  el._tagItems = items;
+  host.innerHTML = '';
+  items.forEach((it, idx) => {
+    const row = document.createElement('div');
+    row.className = 'tag-row';
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'tag-text';
+    inp.value = it.text;
+    inp.placeholder = el.placeholder || '태그 입력 (Enter / , 로 추가)';
+    inp.oninput = () => {
+      if (inp.value.includes(',')) {
+        const parts = parseTagItems(inp.value);
+        if (parts.length) {
+          parts[0].weight = items[idx].weight;
+          items.splice(idx, 1, ...parts);
+          items.push({ text: '', weight: 1.0 });
+          _commitTagItems(id, items, true);
+          const next = host.querySelectorAll('input.tag-text')[idx + parts.length];
+          if (next) next.focus();
+          return;
+        }
+      }
+      items[idx].text = inp.value;
+      _commitTagItems(id, items, false);
+    };
+    inp.onkeydown = (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        items.splice(idx + 1, 0, { text: '', weight: 1.0 });
+        _commitTagItems(id, items, true);
+        const next = host.querySelectorAll('input.tag-text')[idx + 1];
+        if (next) next.focus();
+      }
+    };
+
+    const btnDec = document.createElement('button');
+    btnDec.type = 'button';
+    btnDec.className = 'tag-btn';
+    btnDec.textContent = '-';
+    btnDec.title = '가중치 -0.05';
+    btnDec.onclick = () => {
+      items[idx].weight = Math.max(0.5, Math.round(((items[idx].weight || 1.0) - 0.05) * 20) / 20);
+      _commitTagItems(id, items, true);
+    };
+
+    const wt = document.createElement('span');
+    const curW = Number.isFinite(it.weight) ? it.weight : 1.0;
+    wt.className = 'tag-wt' + (Math.abs(curW - 1.0) >= 0.005 ? ' active' : '');
+    wt.textContent = curW.toFixed(2);
+    wt.title = '클릭 시 1.00 초기화';
+    wt.style.cursor = 'pointer';
+    wt.onclick = () => {
+      items[idx].weight = 1.0;
+      _commitTagItems(id, items, true);
+    };
+
+    const btnInc = document.createElement('button');
+    btnInc.type = 'button';
+    btnInc.className = 'tag-btn';
+    btnInc.textContent = '+';
+    btnInc.title = '가중치 +0.05';
+    btnInc.onclick = () => {
+      items[idx].weight = Math.min(1.6, Math.round(((items[idx].weight || 1.0) + 0.05) * 20) / 20);
+      _commitTagItems(id, items, true);
+    };
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'tag-btn tag-del';
+    btnDel.textContent = '×';
+    btnDel.title = '태그 삭제';
+    btnDel.onclick = () => {
+      items.splice(idx, 1);
+      _commitTagItems(id, items, true);
+    };
+
+    row.append(inp, btnDec, wt, btnInc, btnDel);
+    host.appendChild(row);
+  });
+
+  const foot = document.createElement('div');
+  foot.className = 'tag-editor-foot';
+  const btnAdd = document.createElement('button');
+  btnAdd.type = 'button';
+  btnAdd.className = 'tag-add';
+  btnAdd.textContent = '+ 태그 추가';
+  btnAdd.onclick = () => {
+    items.push({ text: '', weight: 1.0 });
+    _commitTagItems(id, items, true);
+    const allInps = host.querySelectorAll('input.tag-text');
+    if (allInps.length) allInps[allInps.length - 1].focus();
+  };
+  foot.appendChild(btnAdd);
+  host.appendChild(foot);
+}
+
+function syncAllTagEditors() {
+  for (const id of TAG_EDITOR_IDS) syncTagEditor(id, false);
+}
+
+function initTagEditors() {
+  for (const id of TAG_EDITOR_IDS) {
+    const el = document.getElementById(id);
+    if (!el || document.getElementById(`te_${id}`)) continue;
+    const host = document.createElement('div');
+    host.id = `te_${id}`;
+    host.className = 'tag-editor';
+    el.insertAdjacentElement('afterend', host);
+    el.style.display = 'none';
+    syncTagEditor(id, false);
+  }
+}
+
+const DEFAULT_PRIMARY_WEIGHTS = { partGloves: 1.15, partTop: 1.15, partBottom: 1.15, partBoots: 1.15 };
+
 function setInputVal(id, val) {
   const el = document.getElementById(id);
   if (!el || el.disabled) return;
+  const defW = DEFAULT_PRIMARY_WEIGHTS[id];
+  if (defW && val) {
+    const items = parseTagItems(val);
+    if (items.length && Math.abs((items[0].weight || 1.0) - 1.0) < 0.005) {
+      items[0].weight = defW;
+      val = serializeTagItems(items);
+    }
+  }
   el.value = val;
+  syncTagEditor(id, false);
   if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
   scheduleSaveProjectState();
 }
 
 function toggleTagInInput(id, tag) {
   const el = document.getElementById(id);
-  if (!el) return;
-  const parts = el.value.split(',').map(s => s.trim()).filter(Boolean);
-  const idx = parts.findIndex(p => p.toLowerCase() === tag.toLowerCase());
-  if (idx >= 0) parts.splice(idx, 1);
-  else parts.push(tag);
-  el.value = parts.join(', ');
+  if (!el || el.disabled) return;
+  const items = parseTagItems(el.value);
+  const idx = items.findIndex(p => p.text.toLowerCase() === tag.toLowerCase());
+  if (idx >= 0) items.splice(idx, 1);
+  else items.push({ text: tag, weight: 1.0 });
+  el.value = serializeTagItems(items);
+  syncTagEditor(id, false);
   if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
   scheduleSaveProjectState();
 }
@@ -1681,6 +1927,7 @@ function applyProjectState(stData, fallbackDefaults=false) {
     if (auEl) auEl.value = 'auto';
   }
   setSelectedHairSubs(Array.isArray(src.hairSubs) ? src.hairSubs : []);
+  syncAllTagEditors();
   syncPartTopState();
   syncModularHairUi();
   updateExtractSummary();
@@ -2061,9 +2308,20 @@ async function saveProjectStateNow() {
 }
 
 async function init() {
+  initTagEditors();
   const st = await api('/api/status');
   state.styles = st.styles;
   state.hairParts = st.hair_parts || { bald_base: false, back: [], bangs: [], sub: [] };
+  state.poseVariants = st.pose_variants || { win: [], lose: [] };
+  for (const [selId, key] of [['motWinPose', 'win'], ['motLosePose', 'lose']]) {
+    const el = document.getElementById(selId);
+    if (!el) continue;
+    const list = Array.isArray(state.poseVariants[key]) ? state.poseVariants[key] : [];
+    const opts = ['<option value="random">랜덤 (시드 기반 다양화)</option>']
+      .concat(list.map(v => `<option value="${v.key}">${v.label || v.key}</option>`));
+    el.innerHTML = opts.join('');
+    el.value = 'default';
+  }
   state.colors = st.colors;
   const stSel = document.getElementById('motStyle');
   stSel.innerHTML = st.styles.map(s => `<option value="${s}">${s}</option>`).join('');
@@ -2323,6 +2581,8 @@ function syncPartTopState() {
   if (!topEl) return;
   topEl.disabled = topless;
   topEl.style.opacity = topless ? '0.45' : '1';
+  const host = document.getElementById('te_partTop');
+  if (host) host.classList.toggle('disabled', topless);
 }
 
 function readCustomParts() {
@@ -2395,6 +2655,7 @@ function writeCustomParts(parts) {
   document.getElementById('partGloves').value = parts.gloves || '';
   document.getElementById('partBoots').value = parts.boots || '';
   document.getElementById('partExtra').value = parts.extra || '';
+  syncAllTagEditors();
   syncPartTopState();
 }
 
@@ -2517,12 +2778,12 @@ function buildMotionPromptText(frameName='motion-01', hairOverride='') {
   const gloveCol = colorLabel(readColorValue('motGlove', 'motGloveHex'), colorNames);
   const cuffCol = colorLabel(readColorValue('motCuff', 'motCuffHex'), colorNames);
   const bootCol = colorLabel(readColorValue('motBoot', 'motBootHex'), colorNames);
-  const gloveTxt = `${gloveCol || 'red'} boxing gloves` + (cuffCol ? ` with ${cuffCol} cuffs` : '');
+  const gloveTxt = `${gloveCol || 'red'} boxing gloves` + (cuffCol ? `, ${cuffCol} cuffs` : '');
   const bootTxt = bootCol ? `${bootCol} boxing boots` : (matchOutfit ? 'white boxing boots' : 'blue boots');
   const topTxt = topless ? 'topless, bare chest, breasts, nipples, nsfw' : `${acc} sports bra`;
   const botTxt = skirt
     ? `${skirtPrompt}, pleated skirt, skirt hem`
-    : (matchOutfit ? `${shortsCol} boxing shorts with white trim` : 'cyan shorts');
+    : (matchOutfit ? `${shortsCol} boxing shorts, white trim` : 'cyan shorts');
   const outfitTxt = `${topTxt}, ${botTxt}, ${bootTxt}, ${gloveTxt}`;
 
   let hairPos = hairRaw;
@@ -3260,6 +3521,8 @@ function motionPayload(framesList, overrides={}) {
     engine: document.getElementById('engineSelect')?.value || 'wai17',
     motion_mode: document.getElementById('motMode')?.value || 'union_pose_depth',
     chroma_bg: document.getElementById('motChromaBg')?.value || 'auto',
+    win_pose: document.getElementById('motWinPose')?.value || 'default',
+    lose_pose: document.getElementById('motLosePose')?.value || 'default',
     free_outfit: !!document.getElementById('motFreeOutfit')?.checked,
     style: effectiveMotionStyle(),
     hair_back: hp,

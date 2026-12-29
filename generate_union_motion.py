@@ -45,19 +45,96 @@ FRAME_EXPR_MAP: dict[str, tuple[str, str]] = {
     "down_appeal": ("confident playful smirk, relaxed eyes, poised smile", "sad, crying, exhausted, pained"),
 }
 
-FLOOR_ORIENT_DESCS = {
-    "backfall-2": "backfall-2, falling backward knocked down mid air, head on left, legs on right",
-    "backfall-3": "backfall-3, falling hitting canvas on back, head on left, feet on right",
-    "backfall-4": "backfall-4, lying flat knocked down on back, on back, lying, horizontal, head on left, feet on right",
-    "canvas_rise-2": "canvas_rise-2, reclining propped on elbow on canvas, head on left, legs on right",
-    "canvas_rise-3": "canvas_rise-3, sitting up on canvas recovering, sitting, head on left, legs on right",
-    "canvas_rise-4": "canvas_rise-4, rising onto knee from canvas, head on right",
-    "goesdown-2": "goesdown-2, falling to knees collapsing down, head on right",
-    "goesdown-3": "goesdown-3, collapsed lying face down on canvas, on stomach, lying, head on right, feet on left",
-    "getup-1": "getup-1, lying face down recovering on canvas, on stomach, lying, head on right, feet on left",
-    "getup-2": "getup-2, pushing up on hands and knees, head on right",
-    "getup-3": "getup-3, getting up on one knee, head on right",
-    "getup-4": "getup-4, standing back up fighting stance, facing right, side view",
+# Complete pixel-verified per-frame pose descriptions for all 69 `_bald_base` / `_openpose_base` frames.
+# Eliminates motion-group generalization so transition frames (guard / wind-up / follow-through / floor) always match OpenPose.
+FRAME_POSE_DESCS: dict[str, str] = {
+    "back-1": "facing right, side view, stepping backward wide stance, high guard",
+    "back-2": "facing right, side view, stepping back knees together, high guard",
+    "back-3": "facing right, side view, upright fighting guard stance",
+    "backfall-2": "falling backward knocked down mid air, head on left, legs on right",
+    "backfall-3": "falling hitting canvas on back, head on left, feet on right",
+    "backfall-4": "lying flat knocked down on back, on back, lying, horizontal, head on left, feet on right",
+    "body-1": "facing right, side view, upright fighting guard stance",
+    "body-2": "facing right, side view, winding up right arm back for body blow",
+    "body-3": "facing right, side view, lunging forward low body punch",
+    "canvas_rise-2": "sitting propped up on one hand on canvas, head on left, legs on right",
+    "canvas_rise-3": "sitting up on canvas recovering, sitting, head on left, legs on right",
+    "canvas_rise-4": "rising onto one knee from canvas, one glove on floor, head on right",
+    "down_appeal-1": "front view or slight angle, standing relaxed wide stance, one glove near chest, one arm lowered",
+    "down_appeal-2": "front view, standing wide confident stance, one glove near chest, one arm lowered",
+    "down_appeal-3": "front view or slight angle, standing wide stance, one glove raised, one arm down",
+    "down_appeal-4": "facing right, slight angle, relaxed fighting guard stance",
+    "ducking-1": "facing right, side view, crouching forward ducking, high guard",
+    "ducking-2": "facing right, side view, deep crouch on one knee dodging, tight high guard",
+    "ducking-3": "facing right, side view, low crouching ducking, high guard",
+    "ducking-4": "facing right, side view, crouching guard stance rising up",
+    "getup-1": "lying face down recovering on canvas, on stomach, lying, head on right, feet on left",
+    "getup-2": "rising onto one knee, pushing up with one glove on floor, head on right",
+    "getup-3": "getting up on one knee, hunched forward, arms hanging down, head on right",
+    "getup-4": "facing right, side view, standing back up in fighting guard stance",
+    "goesdown-1": "facing right, side view, staggering forward hunched, clutching torso",
+    "goesdown-2": "kneeling on both knees leaning forward, one glove on floor, head on right",
+    "goesdown-3": "collapsed lying face down on canvas, on stomach, lying, head on right, feet on left",
+    "guard_high-1": "facing right, side view, tight high guard, fists protecting face",
+    "guard_high-2": "facing right, side view, tight high guard, fists protecting face, leaning slightly back",
+    "guard_high-3": "facing right, side view, high guard, fists protecting face",
+    "guard_low-1": "facing right, side view, low guard protecting stomach",
+    "guard_low-2": "facing right, side view, low guard leaning forward protecting torso",
+    "guard_low-3": "facing right, side view, low guard protecting body",
+    "hit_bit-1": "facing right, side view, upright fighting guard stance",
+    "hit_bit-2": "facing right, side view, head snapped far back recoiling from heavy hit",
+    "hit_body-1": "facing right, side view, hunched forward recoiling from body punch, clutching stomach",
+    "hit_hook_big-2": "facing right, side view, recoiling back from heavy hook punch, arms dropped slightly",
+    "hit_hook_small-2": "facing right, side view, head snapped back recoiling from hook punch",
+    "hit_small-1": "facing right, side view, upright fighting guard stance",
+    "hit_small-2": "facing right, side view, head tilting back recoiling from light punch",
+    "hook-1": "facing right, side view, upright fighting guard stance",
+    "hook-2": "facing right, side view, throwing wide extended horizontal punch",
+    "hook-3": "facing right, side view, hook punch follow-through across chest",
+    "idle-1": "facing right, side view, upright fighting guard stance",
+    "idle-2": "facing right, side view, upright fighting guard stance, knees slightly bent",
+    "jab-1": "facing right, side view, upright fighting guard stance",
+    "jab-2": "facing right, side view, upright fighting guard stance, leaning slightly forward",
+    "jab-3": "facing right, side view, throwing straight extended jab punch forward",
+    "lose-1": "facing right, side view, upright fighting guard stance, defeated",
+    "lose-2": "facing right, side view, standing defeated, one arm lowered, head slight bow",
+    "lose-3": "facing right, side view, standing defeated, head bowed, hands low",
+    "lose-4": "facing right, side view, hunched forward defeated, head bowed, one arm hanging",
+    "right_upper-1": "facing right, side view, upright fighting guard stance",
+    "right_upper-2": "facing right, side view, dipping low winding up uppercut, rear arm cocked",
+    "right_upper-3": "facing right, side view, throwing rising uppercut punch upward",
+    "step-1": "facing right, side view, stepping forward wide stance, high guard",
+    "step-2": "facing right, side view, mid-step forward fighting guard stance",
+    "step-3": "facing right, side view, upright fighting guard stance",
+    "step-4": "facing right, side view, stepping forward fighting guard stance",
+    "straight-1": "facing right, side view, upright fighting guard stance",
+    "straight-2": "facing right, side view, winding up rear arm back for straight punch",
+    "straight-3": "facing right, side view, throwing full extended straight punch forward",
+    "sway-1": "facing right, side view, leaning back dodging punch, high guard",
+    "sway-2": "facing right, side view, leaning far back dodging punch, hands up",
+    "sway-3": "facing right, side view, upright fighting guard stance recovering from sway",
+    "win-1": "facing right, slight angle, upright fighting guard stance, smiling",
+    "win-2": "facing right, slight angle, relaxed wide victory stance, slight smile",
+    "win-3": "facing right, slight angle, relaxed fighting guard stance, smiling",
+    "win-4": "front view or slight angle, happy victory pose, one arm raised diagonally outward",
+}
+
+# Per-frame expression overrides for transition/guard frames where the motion's climax expression would look wrong.
+FRAME_EXPR_OVERRIDE: dict[str, tuple[str, str]] = {
+    "body-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "jab-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "jab-2": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "hook-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "straight-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "right_upper-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "hit_small-1": ("alert guarded expression, focused eyes, closed mouth", "smiling brightly, sleepy, closed eyes"),
+    "hit_bit-1": ("alert guarded expression, focused eyes, closed mouth", "smiling brightly, sleepy, closed eyes"),
+    "sway-3": ("calm focused expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "getup-4": ("determined resolute expression, focused eyes, parted lips", "big smile, cheerful, closed eyes"),
+    "lose-1": ("tired downcast expression, slight frown", "smiling, happy, fierce, shouting"),
+    "lose-2": ("sad downcast expression, tired eyes, slight frown", "smiling, happy, fierce, shouting"),
+    "lose-3": ("defeated sad downcast expression, closed eyes, head bowed, slight frown", "smiling, happy, fierce, shouting"),
+    "lose-4": ("defeated sad downcast expression, closed eyes, head bowed, slight frown", "smiling, happy, fierce, shouting"),
 }
 
 
@@ -222,11 +299,99 @@ def _submit_and_wait(wf: dict, output_key: str = "16", is_cancelled=None) -> str
 # Use pre-verified assets/the-seed/_openpose_base and _depth_base (69/69 each) uniformly on every frame.
 OPENPOSE_BASE_DIR = os.path.join(gmf.SEED_ROOT, "_openpose_base")
 DEPTH_BASE_DIR = os.path.join(gmf.SEED_ROOT, "_depth_base")
-CLOSED_EYE_MOTIONS = {"hit_body", "hit_hook_big", "hit_hook_small", "backfall", "goesdown", "lose"}
-CLOSED_EYE_FRAMES = {"getup-1"}
+OPENPOSE_VARIANTS_DIR = os.path.join(OPENPOSE_BASE_DIR, "_variants")
+DEPTH_VARIANTS_DIR = os.path.join(DEPTH_BASE_DIR, "_variants")
+VARIANT_POSE_DESCS = {
+    "win": {
+        "arms_up": "front view, happy victory pose, both arms raised high in V shape",
+        "fist_up": "front view or slight angle, happy victory pose, one arm raised high",
+        "side_cheer": "facing right, slight angle, happy victory pose, arm raised cheering",
+        "calm_stand": "front view or slight angle, calm proud victory stance",
+        "guard_proud": "front view or slight angle, confident victory guard stance",
+        "hands_on_hips": "front view, confident victory pose, hands on hips",
+        "polite_bow": "slight angle, bowing politely, humble victory pose",
+        "high_single_arm": "front view, happy victory pose, one arm raised straight up",
+        "chest_fist": "slight angle, proud victory pose, fist near chest",
+    },
+    "lose": {
+        "kneel_floor": "facing right, kneeling defeat pose, both gloves resting on floor, head bowed",
+        "arms_hang": "facing right, defeated standing pose, arms hanging limp, head bowed",
+        "deep_bow": "facing right, deep defeated bow, head down, arms hanging",
+        "upright_downcast": "facing right, standing defeated, head downcast, disappointed",
+        "one_knee": "facing right, kneeling on one knee defeated, head down",
+        "hands_near_knees": "facing right, exhausted hunched defeat, hands near knees",
+    },
+}
 
 
-def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str]:
+def load_pose_variants() -> dict[str, list[dict]]:
+    """Return available win/lose pose guide variants from _openpose_base/_variants/manifest.json."""
+    man_p = os.path.join(OPENPOSE_VARIANTS_DIR, "manifest.json")
+    fallback = {
+        "win": [{"key": "default", "label": "대각선 뻗기 (기본)", "source": "builtin", "ref": ""}],
+        "lose": [{"key": "default", "label": "한손 가슴 숙임 (기본)", "source": "builtin", "ref": ""}],
+    }
+    if not os.path.isfile(man_p):
+        return fallback
+    try:
+        with open(man_p, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        out = {}
+        for mot in ("win", "lose"):
+            items = data.get(mot) if isinstance(data.get(mot), list) else []
+            valid = [it for it in items if isinstance(it, dict) and it.get("key") and (
+                it["key"] == "default" or os.path.isfile(os.path.join(OPENPOSE_VARIANTS_DIR, mot, it["key"], f"pose-{mot}-4.png"))
+            )]
+            out[mot] = valid or fallback[mot]
+        return out
+    except Exception:
+        return fallback
+
+
+def _resolve_variant_choice(mot: str, choice: str, seed: int) -> str:
+    """Resolve 'default', explicit key, or deterministic 'random' variant key for a motion job."""
+    key = str(choice or "default").strip()
+    if key == "default" or not key:
+        return "default"
+    variants = load_pose_variants().get(mot, [])
+    keys = [v["key"] for v in variants if v.get("key")]
+    if key == "random":
+        if not keys:
+            return "default"
+        import random as _rnd
+        offset = 101 if mot == "win" else 202
+        return _rnd.Random(int(seed) + offset).choice(keys)
+    return key if key in keys else "default"
+
+
+# Explicit frame-level closed-eye list (no blind motion-level override on standing transition frames).
+CLOSED_EYE_FRAMES = {
+    "hit_body-1", "hit_hook_big-2", "hit_hook_small-2",
+    "backfall-2", "backfall-3", "backfall-4",
+    "goesdown-2", "goesdown-3",
+    "getup-1",
+    "lose-3", "lose-4",
+}
+
+
+def _compose_hair_neg(hair_pos: str) -> str:
+    """Emit minimal conflict-free hairstyle negative guards so side views keep the intended silhouette."""
+    hl = (hair_pos or "").lower()
+    if any(k in hl for k in ("two-side up", "two side up")):
+        return "twintails, high twintails, ponytail, high ponytail, single ponytail"
+    if any(k in hl for k in ("twintail", "twin tail")):
+        return "ponytail, high ponytail, single ponytail"
+    if "ponytail" in hl and "twin" not in hl:
+        return "twintails, high twintails"
+    return ""
+
+
+def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str, str, str]:
+    """Return (body_front, core_outfit, extra_other, neg_parts) ordered for WAI/SDXL Chunk-1 attention.
+
+    Respects user-supplied tag weights verbatim without injecting automatic weights on outfit/gear parts.
+    """
+    import generate_illust_frames as _gi
     pos_parts = []
     neg_parts = []
     free_outfit = bool(getattr(args, "free_outfit", False))
@@ -235,20 +400,20 @@ def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str]:
         pos_parts.append("topless, bare chest, nipples")
         neg_parts.append("sports bra, bra, bandeau, bikini top")
     elif acc:
-        pos_parts.append(f"({acc} sports bra:1.15)")
+        pos_parts.append(f"{acc} sports bra")
 
     if args.skirt:
         sp = (args.skirt_prompt or f"{args.shorts_color or args.accent_color or 'white'} pleated skirt").strip()
-        pos_parts.append(f"({sp}:1.1)")
+        pos_parts.append(sp)
         neg_parts.append("boxing shorts")
     else:
         sc = (args.shorts_color or "").strip().lower()
         if sc:
-            pos_parts.append(f"({sc} boxing shorts:1.1)")
+            pos_parts.append(f"{sc} boxing shorts")
 
     gc = (args.glove_color or "").strip().lower()
     if gc:
-        pos_parts.append(f"({gc} boxing gloves:1.2)")
+        pos_parts.append(f"{gc} boxing gloves")
     if args.cuff_color:
         pos_parts.append(f"{args.cuff_color} cuffs")
 
@@ -262,11 +427,13 @@ def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str]:
         if not args.skirt:
             neg_parts.append("boxing shorts")
 
+    body_key = str(getattr(args, "body_type", "standard") or "standard").strip().lower()
+    body_tag = {"slim": "slim", "slender": "slender, thin"}.get(body_key, "")
+    extra_body, extra_other = _gi.split_body_tags(args.extra or "")
+    body_front = ", ".join(s for s in (body_tag, extra_body) if s and s.strip())
     if include_eyes and args.eye_color:
         pos_parts.append(f"{args.eye_color} eyes")
-    if args.extra:
-        pos_parts.append(args.extra.strip())
-    return ", ".join(pos_parts), ", ".join(neg_parts)
+    return body_front, ", ".join(pos_parts), extra_other, ", ".join(neg_parts)
 
 
 def run_union_motion_job(
@@ -302,6 +469,16 @@ def run_union_motion_job(
     bg_key = _pick_chroma_bg(args)
     bg_pos = f"({bg_key} background:1.35), no background"
     bg_neg = "black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background" if bg_key == "white" else "white background, black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background"
+    picked_variants = {
+        "win": _resolve_variant_choice("win", getattr(args, "win_pose", "default"), int(args.seed)),
+        "lose": _resolve_variant_choice("lose", getattr(args, "lose_pose", "default"), int(args.seed)),
+    }
+    variant_meta_map = {
+        mot: {v["key"]: v for v in load_pose_variants().get(mot, []) if v.get("key")}
+        for mot in ("win", "lose")
+    }
+    if log and (picked_variants["win"] != "default" or picked_variants["lose"] != "default"):
+        log(f"포즈 변형 선택: win={picked_variants['win']}, lose={picked_variants['lose']}")
 
     if set_total:
         set_total(len(frames))
@@ -336,25 +513,46 @@ def run_union_motion_job(
         _safe_stage_square(bald_p, bald_fn, 1024)
 
         mot = fr.split("-", 1)[0]
-        is_closed = (mot in CLOSED_EYE_MOTIONS) or (fr in CLOSED_EYE_FRAMES)
-        pose_desc = FLOOR_ORIENT_DESCS.get(fr, "front view or slight angle, happy victory pose" if mot == "win" else f"facing right, side view, {fr}")
-        expr_pos, expr_neg = FRAME_EXPR_MAP.get(mot, ("focused expression", "crying"))
-        outfit_pos, outfit_neg = _compose_mild_outfit(args, include_eyes=not is_closed)
+        ord_num = int(fr.rsplit("-", 1)[1]) if "-" in fr and fr.rsplit("-", 1)[1].isdigit() else 4
+        var_key = picked_variants.get(mot, "default")
+        is_closed = fr in CLOSED_EYE_FRAMES
+        default_desc = FRAME_POSE_DESCS.get(fr, f"facing right, side view, {fr}")
+        # Per-frame pose descriptions from manifest.json so every frame (1-4) matches its own OpenPose skeleton.
+        frame_descs = variant_meta_map.get(mot, {}).get(var_key, {}).get("frames") if var_key != "default" else None
+        if isinstance(frame_descs, dict) and str(ord_num) in frame_descs:
+            pose_desc = frame_descs[str(ord_num)]
+        else:
+            pose_desc = default_desc
+        expr_pos, expr_neg = FRAME_EXPR_OVERRIDE.get(fr) or FRAME_EXPR_MAP.get(mot, ("focused expression", "crying"))
+        body_front, outfit_pos, extra_other, outfit_neg = _compose_mild_outfit(args, include_eyes=not is_closed)
+        hair_neg = _compose_hair_neg(hair_pos)
         eye_pos = "(closed eyes:1.25), " if is_closed else ""
         eye_neg = f"(open eyes:1.25), {args.eye_color} eyes, looking at viewer" if (is_closed and args.eye_color) else ("(open eyes:1.25), looking at viewer" if is_closed else ("" if mot == "win" else "looking at viewer"))
-        nsfw_tok = "nsfw, " if args.topless else ""
-        role_tok = "" if getattr(args, "free_outfit", False) else "female boxer, "
-        # Keep mild weights (1.0~1.20 max) to avoid WAI v170 CFG skin burn!
-        pos = (
-            f"bloomblow_motion, 1girl, solo, {role_tok}{pose_desc}, {nsfw_tok}"
-            f"{expr_pos}, {eye_pos}{hair_pos}, {outfit_pos}, "
-            "flat color, cel shading, even lighting, simple background, solid background, no shadow, " + bg_pos
-        )
+        nsfw_tok = "nsfw" if args.topless else ""
+        role_tok = "" if getattr(args, "free_outfit", False) else "female boxer"
+        # WAI/SDXL Chunk-1 order: trigger -> subject -> body -> pose/expr -> nsfw/outfit -> hair -> props -> style/bg.
+        pos = ", ".join(filter(None, [
+            "bloomblow_motion, 1girl, solo",
+            role_tok,
+            body_front,
+            pose_desc,
+            expr_pos,
+            eye_pos.strip(", "),
+            nsfw_tok,
+            outfit_pos,
+            hair_pos,
+            extra_other,
+            "flat color, cel shading, even lighting, simple background, solid background, no shadow",
+            bg_pos,
+        ]))
         neg = ", ".join(filter(None, [
             "bad quality, worst quality, sketch, censor",
-            "glow, aura, halo, dramatic lighting",
+            eye_neg,
+            hair_neg,
             bg_neg,
-            outfit_neg, expr_neg, eye_neg,
+            "glow, aura, halo, dramatic lighting",
+            outfit_neg,
+            expr_neg,
             "bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
         ]))
 
@@ -363,12 +561,22 @@ def run_union_motion_job(
         ip_w = float(args.ip_weight if args.ip_weight is not None else 0.55)
         ip_end = 0.80
         use_lora = float(args.lora_strength if args.lora_strength is not None else 0.40)
-        pose_override_p = os.path.join(OPENPOSE_BASE_DIR, f"pose-{fr}.png")
+        pose_override_p = (
+            os.path.join(OPENPOSE_VARIANTS_DIR, mot, var_key, f"pose-{fr}.png")
+            if var_key != "default" else os.path.join(OPENPOSE_BASE_DIR, f"pose-{fr}.png")
+        )
+        if not os.path.isfile(pose_override_p):
+            pose_override_p = os.path.join(OPENPOSE_BASE_DIR, f"pose-{fr}.png")
         use_pre_pose = os.path.isfile(pose_override_p)
         if use_pre_pose:
             pose_fn = f"bbunion_pose_{fr}.png"
             _safe_stage_square(pose_override_p, pose_fn, 1024)
-        depth_override_p = os.path.join(DEPTH_BASE_DIR, f"depth-{fr}.png")
+        depth_override_p = (
+            os.path.join(DEPTH_VARIANTS_DIR, mot, var_key, f"depth-{fr}.png")
+            if var_key != "default" else os.path.join(DEPTH_BASE_DIR, f"depth-{fr}.png")
+        )
+        if not os.path.isfile(depth_override_p):
+            depth_override_p = os.path.join(DEPTH_BASE_DIR, f"depth-{fr}.png")
         use_pre_depth = os.path.isfile(depth_override_p)
         if use_pre_depth:
             depth_fn = f"bbunion_depth_{fr}.png"
@@ -412,7 +620,7 @@ def run_union_motion_job(
             wf["41"] = {"class_type": "SetUnionControlNetType", "inputs": {"control_net": ["12", 0], "type": "depth"}}
             wf["13b"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {
                 "positive": ["13a", 0], "negative": ["13a", 1], "control_net": ["41", 0],
-                "image": dep_img, "strength": 0.35, "start_percent": 0.0, "end_percent": 0.30,
+                "image": dep_img, "strength": 0.20, "start_percent": 0.0, "end_percent": 0.30,
             }}
             cond_pos, cond_neg = ["13b", 0], ["13b", 1]
         model_out = ["2", 0]
@@ -455,7 +663,8 @@ def run_union_motion_job(
             rgba_im.save(out_png, "PNG")
             if toonout_p:
                 try:
-                    gmf.ai_clean_frame_file(out_png, prev_png, toonout_p, style="", frame="", skirt=bool(args.skirt), topless=bool(args.topless), body_type="standard")
+                    _bt = str(getattr(args, "body_type", "standard") or "standard").strip().lower()
+                    gmf.ai_clean_frame_file(out_png, prev_png, toonout_p, style="", frame="", skirt=bool(args.skirt), topless=bool(args.topless), body_type=_bt)
                 except Exception:
                     _build_dark_preview(rgba_im).save(prev_png, "PNG")
             else:

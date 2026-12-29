@@ -76,6 +76,46 @@ BODY_PROMPT_TAGS = {
     "slender": "slender, thin",
 }
 
+_BODY_EXTRA_KEYS = (
+    "flat chest", "small breasts", "medium breasts", "large breasts", "huge breasts",
+    "gigantic breasts", "slender", "slim", "thin", "petite", "curvy", "voluptuous",
+    "plump", "chubby", "wide hips", "narrow hips", "thick thighs", "slim waist",
+    "narrow waist", "muscular", "toned", "athletic", "abs", "tall", "loli",
+)
+
+
+def split_top_level_tags(text: str) -> list[str]:
+    """Split comma-separated tags without breaking parenthesized weights like (large breasts:1.15)."""
+    out, buf, depth = [], [], 0
+    for ch in str(text or ""):
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        if ch == "," and depth == 0:
+            tok = "".join(buf).strip()
+            if tok:
+                out.append(tok)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+def split_body_tags(extra_text: str) -> tuple[str, str]:
+    """Partition extra tags into (body_tags_csv, non_body_extra_csv) for SDXL Chunk-1 placement."""
+    body_out, other_out = [], []
+    for tok in split_top_level_tags(extra_text):
+        core = re.sub(r"^\((.+):[0-9.]+\)$", r"\1", tok).strip().lower()
+        if any(k in core for k in _BODY_EXTRA_KEYS):
+            body_out.append(tok)
+        else:
+            other_out.append(tok)
+    return ", ".join(body_out), ", ".join(other_out)
+
 
 def normalize_body_type(val: str | None = "standard") -> str:
     b = str(val or "standard").strip().lower()
@@ -153,7 +193,7 @@ def parse_custom_parts(custom_prompt: str = "", raw_parts: dict | None = None) -
 def _emph_color_part(text: str, main_w: float, trim_w: float) -> str:
     """Apply CLIP attention weights to colored clothing/gear parts so adjacent parts do not bleed colors."""
     t = (text or "").strip()
-    if not t or not gmf.first_color_name(t):
+    if not t or ":" in t or not gmf.first_color_name(t):
         return t
     if " with " in t.lower():
         main_p, rest_p = re.split(r"\bwith\b", t, maxsplit=1, flags=re.IGNORECASE)
@@ -181,6 +221,10 @@ def join_custom_parts(
 ) -> str:
     """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
+    extra_body, extra_other = split_body_tags(parts.get("extra", ""))
+    if not include_lower and extra_body:
+        extra_body = ", ".join(p for p in split_top_level_tags(extra_body) if not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
+    body_front = ", ".join(s for s in (body_tag, extra_body) if s and s.strip())
     raw_hair = parts.get("hair", "")
     if (parts.get("hair_back") or "").strip():
         raw_hair = gmf.compose_modular_hair_prompt(raw_hair, parts.get("hair_back", ""), parts.get("hair_bangs", ""))
@@ -215,15 +259,19 @@ def join_custom_parts(
             bot_str = _emph_color_part(bot_str, *bot_w)
             glv_str = _emph_color_part(glv_str, *sub_w)
             bts_str = _emph_color_part(bts_str, *sub_w)
-    seq = [body_tag, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
-        hair, parts.get("eyes", ""), body_tag, top_str, bot_str, glv_str, bts_str
-    ]
-    if parts.get("extra"):
-        ext = parts.get("extra", "")
+    if include_lower:
+        seq = [body_front, parts.get("eyes", ""), top_str, bot_str, hair, glv_str, bts_str] if garments_first else [
+            body_front, top_str, bot_str, hair, parts.get("eyes", ""), glv_str, bts_str
+        ]
+    else:
+        # Bust shots (expressions): keep hair/eyes before topless so LoRA stays right-facing 3/4 with zero glove bleed.
+        seq = [hair, parts.get("eyes", ""), body_front, top_str]
+    if extra_other:
+        ext = extra_other
         if not include_lower:
-            ext = ", ".join(p.strip() for p in ext.split(",") if p.strip() and not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
+            ext = ", ".join(p for p in split_top_level_tags(ext) if p and not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
         elif balanced and ext:
-            ext = ", ".join(f"({p.strip()}:1.18)" if ":" not in p else p.strip() for p in ext.split(",") if p.strip())
+            ext = ", ".join(f"({p}:1.18)" if ":" not in p else p for p in split_top_level_tags(ext) if p)
         if ext:
             seq.append(ext)
     return ", ".join(s.strip() for s in seq if s and s.strip())
@@ -378,7 +426,11 @@ def _head_facing_delta(rgb: np.ndarray, fg_mask: np.ndarray | None = None) -> fl
     top_rgb = rgb[y0:y1]
     fg = fg_mask[y0:y1] if fg_mask is not None else np.any(top_rgb < 245, axis=-1)
     skin = _skin_pixel_mask(top_rgb, fg)
-    hair = fg & (~skin)
+    # Exclude bright neutral gloves (e.g. white boxing gloves on the right edge) from shifting hair_cx.
+    lum = top_rgb.mean(axis=-1)
+    sat = top_rgb.max(axis=-1) - top_rgb.min(axis=-1)
+    is_white_glove = (lum > 195) & (sat < 30)
+    hair = fg & (~skin) & (~is_white_glove)
     if not np.any(skin) or not np.any(hair):
         return 0.0
     return float(np.where(skin)[1].mean() - np.where(hair)[1].mean()) / max(1, w)
@@ -1384,8 +1436,10 @@ def run_derived(
                 use_face_end = 0.74
                 use_face_wt = "style transfer"
         else:
-            upper_custom = join_custom_parts(parts_obj, include_lower=False)
-            pos = f"{common_pre}, {expr_pose}, {upper_custom}{bare_extra}, {tag}, {suffix}"
+            # WAI v170: keep full user character parts (esp. glove colors) and let `upper body` prompt frame cleanly.
+            is_wai_expr = engine_key == "wai17"
+            expr_custom = join_custom_parts(parts_obj, include_lower=is_wai_expr)
+            pos = f"{common_pre}, {expr_pose}, {expr_custom}{bare_extra}, {tag}, {suffix}"
             slot_negs = []
             if sid in ("07_hit", "08_joy"):
                 slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
@@ -1397,12 +1451,18 @@ def run_derived(
                 slot_negs.append("smile, happy, gentle smile, open mouth, sad, worried, droopy eyes, half-closed eyes, shadow over eyes, gloomy, dark shadow on face")
             elif sid == "05_flat":
                 slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
+            facing_neg = (
+                "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame"
+                if is_wai_expr else
+                "(looking at viewer, eye contact:1.30), (profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame"
+            )
+            lower_neg = "" if is_wai_expr else "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35)"
             use_neg = ", ".join(filter(None, [
-                _illust_consistency_negs(parts_obj, upper_custom, include_lower=False),
+                _illust_consistency_negs(parts_obj, expr_custom, include_lower=is_wai_expr),
                 neg,
                 *slot_negs,
-                "(looking at viewer, eye contact:1.30), (profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame",
-                "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35)",
+                facing_neg,
+                lower_neg,
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
@@ -1453,10 +1513,12 @@ def run_derived(
                 cleaned_im = cutout_expr_clean(im_e, expr_model, anchor_alpha=anc_a)
             if sid == "01_neutral" and "right" in expr_pose.lower():
                 d0 = _head_facing_delta(np.asarray(cleaned_im.convert("RGB")), np.asarray(cleaned_im.getchannel("A")) > 128)
-                if d0 < 0.0 or d0 > 0.165:
+                # Allow front OR right-facing gaze; only retry when clearly looking left.
+                need_retry = (d0 < -0.08) if engine_key == "wai17" else (d0 < 0.0 or d0 > 0.165)
+                if need_retry:
                     if log:
                         reason = "과도한 우측 측면" if d0 > 0.165 else "좌측 시선"
-                        log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 자연스러운 약 3/4 각도 재시도 (seed={slot_seed + 31})...")
+                        log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 정면/우측 각도 재시도 (seed={slot_seed + 31})...")
                     src2 = _exec_slot(
                         pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
                         ref_fn=expr_face_ref_fn, ip_weight=min(max(ip_weight, 0.42), 0.50), ip_end=0.72, ip_weight_type="style transfer",
@@ -1469,7 +1531,7 @@ def run_derived(
                         with Image.open(src2) as im_e2:
                             cleaned2 = cutout_expr_clean(im_e2, expr_model, anchor_alpha=None)
                         d1 = _head_facing_delta(np.asarray(cleaned2.convert("RGB")), np.asarray(cleaned2.getchannel("A")) > 128)
-                        if (0.0 <= d1 <= 0.165) or (d0 > 0.165 and 0.0 <= d1 < d0) or (d0 < 0.0 and d1 >= 0.0):
+                        if (engine_key == "wai17" and d1 > d0) or (0.0 <= d1 <= 0.165) or (d0 > 0.165 and 0.0 <= d1 < d0) or (d0 < 0.0 and d1 >= 0.0):
                             cleaned_im = cleaned2
                         elif d0 < 0.0:
                             cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
