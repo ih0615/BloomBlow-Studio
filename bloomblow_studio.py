@@ -1008,7 +1008,7 @@ def _run_motion_job(params: dict):
 
         raw_lora_name = params.get("lora") or eng["lora_motion"]
         raw_lora_str = params.get("lora_strength")
-        eff_lora_str = float(raw_lora_str if raw_lora_str not in (None, "") else (0.85 if engine_key == "wai17" else 0.9))
+        eff_lora_str = float(raw_lora_str if raw_lora_str not in (None, "") else (0.40 if engine_key == "wai17" else 0.9))
         args = argparse.Namespace(
             style=style,
             frames=frames,
@@ -1025,8 +1025,10 @@ def _run_motion_job(params: dict):
             shorts_color=params.get("shorts_color", ""),
             accent_color=params.get("accent_color", ""),
             extra=params.get("extra", ""),
+            free_outfit=bool(params.get("free_outfit", False)),
+            chroma_bg=str(params.get("chroma_bg") or "auto").strip().lower(),
             ref_image=params.get("ref_image", "").strip(),
-            ip_weight=float(params.get("ip_weight", 0.38 if engine_key == "wai17" else 0.45)),
+            ip_weight=float(params.get("ip_weight", 0.55 if engine_key == "wai17" else 0.45)),
             lora=raw_lora_name,
             lora_strength=eff_lora_str,
             canny_strength=float(params.get("canny_strength", 0.55)),

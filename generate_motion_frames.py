@@ -2696,8 +2696,6 @@ def run_comfy(
     prefix = f"BloomBlowAutoTmp/{frame}"
     ckpt_name = getattr(args, "ckpt_name", "") or "animagine-xl-3.1.safetensors"
     is_wai = "wai" in ckpt_name.lower() or "illustrious" in ckpt_name.lower()
-    if is_wai and "halo" not in neg.lower():
-        neg = neg + ", glow, aura, halo"
     cfg_val = float(getattr(args, "cfg", 0.0) or (5.5 if is_wai else 6.5))
     ip_file = getattr(args, "ip_file", "") or ("ip_adapter_Noobtest_800000.bin" if is_wai else "ip-adapter-plus_sdxl_vit-h.safetensors")
     wf = {
@@ -2727,7 +2725,7 @@ def run_comfy(
     secondary_ip = anchor_fn if (ref_fn and anchor_fn and anchor_fn != ref_fn) else ""
     if primary_ip and float(args.ip_weight) > 0:
         if is_wai:
-            ip_wt_type, ip_w, ip_end_at = "style transfer", min(args.ip_weight, 0.42), 0.68
+            ip_wt_type, ip_w, ip_end_at = "style transfer", args.ip_weight, 0.68
         elif pass_mode == "hair":
             ip_wt_type, ip_w, ip_end_at = "linear", min(args.ip_weight, 0.42), 0.78
         elif topless and (not ref_is_topless):

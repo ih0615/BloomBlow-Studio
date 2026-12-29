@@ -94,6 +94,79 @@ def _stage_head_crop_square(ref_path: str, dst_fn: str, frac: float = 0.56, size
     return dst_fn
 
 
+def _pick_chroma_bg(args) -> str:
+    """Pick a flat chroma-key background color absent from the character's declared palette (or respect manual override)."""
+    manual = str(getattr(args, "chroma_bg", "") or "auto").strip().lower()
+    if manual in ("green", "magenta", "blue", "white"):
+        return manual
+    txt = " ".join(str(x or "") for x in [
+        args.hair_prompt, args.accent_color, args.shorts_color, args.glove_color,
+        args.cuff_color, args.boot_color, args.eye_color, getattr(args, "skirt_prompt", ""),
+        getattr(args, "extra", ""),
+    ]).lower()
+    for name, toks in (
+        ("green", ("green", "lime", "emerald", "olive", "teal", "mint", "aqua")),
+        ("magenta", ("pink", "magenta", "purple", "violet", "lavender", "rose", "fuchsia", "red", "crimson", "maroon")),
+        ("blue", ("blue", "navy", "cyan", "aqua", "teal", "azure", "indigo")),
+    ):
+        if not any(t in txt for t in toks):
+            return name
+    return "white"
+
+
+def _cutout_chromakey_rgba(rgb: np.ndarray, key: str) -> Image.Image:
+    """Interior + border chroma-key cutout with edge despill and largest-component filter."""
+    rf, gf, bf = rgb[:, :, 0].astype(np.float32), rgb[:, :, 1].astype(np.float32), rgb[:, :, 2].astype(np.float32)
+    corners = np.concatenate([
+        rgb[:16, :16].reshape(-1, 3), rgb[:16, -16:].reshape(-1, 3),
+        rgb[-16:, :16].reshape(-1, 3), rgb[-16:, -16:].reshape(-1, 3),
+    ], axis=0)
+    bg = np.median(corners, axis=0).astype(np.float32)
+    dist = np.linalg.norm(rgb.astype(np.float32) - bg[None, None, :], axis=-1)
+    if key == "green":
+        excess = gf - np.maximum(rf, bf)
+        is_core = (dist < 40.0) | ((excess > 35.0) & (gf > 95.0))
+        # Shaded olive ground shadows only count when connected to the image border.
+        is_soft = is_core | ((excess > 18.0) & (gf > 65.0))
+    elif key == "blue":
+        # Tight thresholds avoid eating cool blue-grey shading on white shorts/boots.
+        excess = bf - np.maximum(rf, gf)
+        is_core = (dist < 36.0) | ((excess > 42.0) & (bf > 105.0))
+        is_soft = is_core
+    else:  # magenta
+        excess = np.minimum(rf, bf) - gf
+        # Keep interior key very tight so anime blush, closed eyelids, and hair shine are never punched out.
+        is_core = (dist < 18.0) & (excess > 28.0)
+        # Pastel-pink gradient floors only count when border-connected.
+        is_soft = (dist < 42.0) | ((excess > 35.0) & (rf > 95.0) & (bf > 95.0)) | ((excess > 16.0) & (rf > 175.0) & (bf > 130.0))
+    _, s_lbl = cv2.connectedComponents(is_soft.astype(np.uint8))
+    b_ids = set(np.unique(s_lbl[0, :])) | set(np.unique(s_lbl[-1, :])) | set(np.unique(s_lbl[:, 0])) | set(np.unique(s_lbl[:, -1]))
+    b_ids.discard(0)
+    is_bg = is_core | np.isin(s_lbl, list(b_ids))
+    fg = (~is_bg).astype(np.uint8)
+    # Keep only the main character body so stray disconnected heads/insets in empty bg space are dropped.
+    n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
+    if n_lbl > 1:
+        main_id = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        fg = (labels == main_id).astype(np.uint8)
+    is_bg = fg == 0
+    edge = (cv2.dilate(is_bg.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~is_bg)
+    out = rgb.copy()
+    if key == "green":
+        cap = np.maximum(rf, bf) + 4.0
+        out[:, :, 1] = np.where(edge & (gf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 1])
+    elif key == "blue":
+        cap = np.maximum(rf, gf) + 4.0
+        out[:, :, 2] = np.where(edge & (bf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 2])
+    else:
+        cap = gf + 4.0
+        m_sp = edge & (rf > cap) & (bf > cap)
+        out[:, :, 0] = np.where(m_sp, np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 0])
+        out[:, :, 2] = np.where(m_sp, np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 2])
+    alpha = cv2.GaussianBlur((fg * 255).astype(np.uint8), (3, 3), 0)
+    return Image.fromarray(np.dstack([out, alpha]), mode="RGBA")
+
+
 def _cutout_flat_bg_rgba(rgb: np.ndarray, tol: float = 30.0) -> Image.Image:
     """Border-connected flat-background cutout with gentle 1px edge feather."""
     h, w = rgb.shape[:2]
@@ -146,59 +219,50 @@ def _submit_and_wait(wf: dict, output_key: str = "16", is_cancelled=None) -> str
     raise TimeoutError(f"ComfyUI Union 시간 초과 ({pid})")
 
 
-def _compose_mild_hair_neg(hair_prompt: str) -> str:
-    hp = (hair_prompt or "").lower()
-    negs = []
-    if any(k in hp for k in ("two-side up", "twin tail", "twintail", "pigtail")):
-        negs.extend(["single ponytail", "ponytail", "short hair", "bob cut", "bun", "braided hair"])
-    elif "ponytail" in hp:
-        negs.extend(["twintails", "two-side up", "short hair", "bob cut", "bun"])
-    elif "bob" in hp or "short hair" in hp:
-        negs.extend(["very long hair", "waist-length hair", "ponytail", "twintails"])
-    elif "bun" in hp:
-        negs.extend(["very long hair", "loose hair", "twintails", "ponytail"])
-    if "black hair" in hp and "blonde" not in hp:
-        negs.extend(["blonde hair", "brown hair"])
-    if "red" not in hp and "tie" in hp:
-        negs.append("red hair tie")
-    return ", ".join(negs)
+# Use pre-verified assets/the-seed/_openpose_base and _depth_base (69/69 each) uniformly on every frame.
+OPENPOSE_BASE_DIR = os.path.join(gmf.SEED_ROOT, "_openpose_base")
+DEPTH_BASE_DIR = os.path.join(gmf.SEED_ROOT, "_depth_base")
+CLOSED_EYE_MOTIONS = {"hit_body", "hit_hook_big", "hit_hook_small", "backfall", "goesdown", "lose"}
+CLOSED_EYE_FRAMES = {"getup-1"}
 
 
-def _compose_mild_outfit(args) -> tuple[str, str]:
+def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str]:
     pos_parts = []
     neg_parts = []
+    free_outfit = bool(getattr(args, "free_outfit", False))
+    acc = (args.accent_color or "").strip().lower()
     if args.topless:
         pos_parts.append("topless, bare chest, nipples")
         neg_parts.append("sports bra, bra, bandeau, bikini top")
-    else:
-        acc = (args.accent_color or "black").strip()
-        pos_parts.append(f"{acc} sports bra")
+    elif acc:
+        pos_parts.append(f"({acc} sports bra:1.15)")
 
     if args.skirt:
         sp = (args.skirt_prompt or f"{args.shorts_color or args.accent_color or 'white'} pleated skirt").strip()
-        pos_parts.append(sp)
+        pos_parts.append(f"({sp}:1.1)")
         neg_parts.append("boxing shorts")
     else:
-        sc = (args.shorts_color or args.accent_color or "red").strip()
-        pos_parts.append(f"{sc} boxing shorts")
+        sc = (args.shorts_color or "").strip().lower()
+        if sc:
+            pos_parts.append(f"({sc} boxing shorts:1.1)")
 
-    gc = (args.glove_color or args.accent_color or "red").strip()
-    pos_parts.append(f"{gc} boxing gloves")
+    gc = (args.glove_color or "").strip().lower()
+    if gc:
+        pos_parts.append(f"({gc} boxing gloves:1.2)")
     if args.cuff_color:
         pos_parts.append(f"{args.cuff_color} cuffs")
-    if gc.lower() == "white":
-        neg_parts.append("black gloves")
-    elif gc.lower() == "black":
-        neg_parts.append("white gloves")
 
-    bc = (args.boot_color or args.accent_color or "red").strip()
-    pos_parts.append(f"{bc} boxing boots")
-    if bc.lower() == "white":
-        neg_parts.append("black boots")
-    elif bc.lower() == "black":
-        neg_parts.append("white boots")
+    bc = (args.boot_color or "").strip().lower()
+    if bc:
+        pos_parts.append(f"{bc} boxing boots")
 
-    if args.eye_color:
+    if free_outfit:
+        if not args.topless:
+            neg_parts.append("sports bra")
+        if not args.skirt:
+            neg_parts.append("boxing shorts")
+
+    if include_eyes and args.eye_color:
         pos_parts.append(f"{args.eye_color} eyes")
     if args.extra:
         pos_parts.append(args.extra.strip())
@@ -228,20 +292,16 @@ def run_union_motion_job(
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(prev_dir, exist_ok=True)
 
-    head_ref_fn = ""
+    # Use full-body standing ref (not top-56% head crop) uniformly across all frames so NOOB-IPA sees full outfit colors.
+    full_ref_fn = ""
     if args.ref_image and os.path.isfile(args.ref_image):
-        head_ref_fn = _stage_head_crop_square(args.ref_image, "bbunion_stand_head_ref.png", frac=0.56, size=768)
-    idle_anchor_fn = ""
-    idle_existing = gmf.motion_frame_path(out_dir, "idle-1")
-    if skip_existing and os.path.isfile(idle_existing):
-        idle_anchor_fn = _safe_stage_square(idle_existing, "bbunion_idle_anchor.png", 768)
+        full_ref_fn = _safe_stage_square(args.ref_image, "bbunion_stand_full_ref.png", 768)
+    toonout_p = gmf.find_rembg_model(gmf.COMFY_ROOT, "birefnet-toonout.onnx") or ""
 
-    hair_raw = (args.hair_prompt or "").strip()
-    hair_pos = hair_raw
-    if any(k in hair_raw.lower() for k in ("two-side up", "twin tail", "twintail")) and "high twin tails" not in hair_raw.lower():
-        hair_pos = f"{hair_raw}, (high twin tails:1.15)"
-    hair_neg = _compose_mild_hair_neg(hair_raw)
-    outfit_pos, outfit_neg = _compose_mild_outfit(args)
+    hair_pos = (args.hair_prompt or "").strip()
+    bg_key = _pick_chroma_bg(args)
+    bg_pos = f"({bg_key} background:1.35), no background"
+    bg_neg = "black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background" if bg_key == "white" else "white background, black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background"
 
     if set_total:
         set_total(len(frames))
@@ -276,26 +336,44 @@ def run_union_motion_job(
         _safe_stage_square(bald_p, bald_fn, 1024)
 
         mot = fr.split("-", 1)[0]
-        pose_desc = FLOOR_ORIENT_DESCS.get(fr, f"facing right, side view, {fr}")
+        is_closed = (mot in CLOSED_EYE_MOTIONS) or (fr in CLOSED_EYE_FRAMES)
+        pose_desc = FLOOR_ORIENT_DESCS.get(fr, "front view or slight angle, happy victory pose" if mot == "win" else f"facing right, side view, {fr}")
         expr_pos, expr_neg = FRAME_EXPR_MAP.get(mot, ("focused expression", "crying"))
+        outfit_pos, outfit_neg = _compose_mild_outfit(args, include_eyes=not is_closed)
+        eye_pos = "(closed eyes:1.25), " if is_closed else ""
+        eye_neg = f"(open eyes:1.25), {args.eye_color} eyes, looking at viewer" if (is_closed and args.eye_color) else ("(open eyes:1.25), looking at viewer" if is_closed else ("" if mot == "win" else "looking at viewer"))
         nsfw_tok = "nsfw, " if args.topless else ""
-        # Keep mild weights (1.0~1.15) to avoid WAI v170 CFG skin burn!
+        role_tok = "" if getattr(args, "free_outfit", False) else "female boxer, "
+        # Keep mild weights (1.0~1.20 max) to avoid WAI v170 CFG skin burn!
         pos = (
-            f"bloomblow_motion, 1girl, solo, female boxer, {pose_desc}, {nsfw_tok}"
-            f"{expr_pos}, {hair_pos}, {outfit_pos}, "
-            "flat color, cel shading, even lighting, simple background, (white background:1.15)"
+            f"bloomblow_motion, 1girl, solo, {role_tok}{pose_desc}, {nsfw_tok}"
+            f"{expr_pos}, {eye_pos}{hair_pos}, {outfit_pos}, "
+            "flat color, cel shading, even lighting, simple background, solid background, no shadow, " + bg_pos
         )
         neg = ", ".join(filter(None, [
             "bad quality, worst quality, sketch, censor",
             "glow, aura, halo, dramatic lighting",
-            "black background, dark background, grey background, gray background",
-            outfit_neg, hair_neg, expr_neg,
+            bg_neg,
+            outfit_neg, expr_neg, eye_neg,
             "bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
         ]))
 
-        use_dual = bool(head_ref_fn and idle_anchor_fn and fr != "idle-1")
-        ip_w = min(max(float(args.ip_weight or 0.38), 0.25), 0.42)
-        use_lora = min(max(float(args.lora_strength or 0.85), 0.55), 0.95)
+        # Uniform style transfer from standing ref across all frames (no floor/upright split, no floating upright hair).
+        wt_type = "style transfer"
+        ip_w = float(args.ip_weight if args.ip_weight is not None else 0.55)
+        ip_end = 0.80
+        use_lora = float(args.lora_strength if args.lora_strength is not None else 0.40)
+        pose_override_p = os.path.join(OPENPOSE_BASE_DIR, f"pose-{fr}.png")
+        use_pre_pose = os.path.isfile(pose_override_p)
+        if use_pre_pose:
+            pose_fn = f"bbunion_pose_{fr}.png"
+            _safe_stage_square(pose_override_p, pose_fn, 1024)
+        depth_override_p = os.path.join(DEPTH_BASE_DIR, f"depth-{fr}.png")
+        use_pre_depth = os.path.isfile(depth_override_p)
+        if use_pre_depth:
+            depth_fn = f"bbunion_depth_{fr}.png"
+            _safe_stage_square(depth_override_p, depth_fn, 1024)
+        use_depth = True
         wf = {
             "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
             "2": {"class_type": "LoraLoader", "inputs": {
@@ -304,56 +382,66 @@ def run_union_motion_job(
             }},
             "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": pos}},
             "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
-            "30": {"class_type": "LoadImage", "inputs": {"image": bald_fn}},
-            "31": {"class_type": "DWPreprocessor", "inputs": {
-                "image": ["30", 0], "detect_hand": "enable", "detect_body": "enable", "detect_face": "enable",
-                "resolution": 1024, "scale_stick_for_xinsr_cn": "enable",
-            }},
-            "33": {"class_type": "DepthAnythingV2Preprocessor", "inputs": {"image": ["30", 0], "resolution": 1024}},
             "12": {"class_type": "ControlNetLoader", "inputs": {"control_net_name": "xinsir-controlnet-union-sdxl-1.0.safetensors"}},
             "40": {"class_type": "SetUnionControlNetType", "inputs": {"control_net": ["12", 0], "type": "openpose"}},
-            "41": {"class_type": "SetUnionControlNetType", "inputs": {"control_net": ["12", 0], "type": "depth"}},
             "13a": {"class_type": "ControlNetApplyAdvanced", "inputs": {
                 "positive": ["3", 0], "negative": ["4", 0], "control_net": ["40", 0],
                 "image": ["31", 0], "strength": 0.85, "start_percent": 0.0, "end_percent": 0.85,
-            }},
-            "13b": {"class_type": "ControlNetApplyAdvanced", "inputs": {
-                "positive": ["13a", 0], "negative": ["13a", 1], "control_net": ["41", 0],
-                "image": ["33", 0], "strength": 0.55, "start_percent": 0.0, "end_percent": 0.72,
             }},
             "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 1024, "height": 1024, "batch_size": 1}},
             "15": {"class_type": "VAEDecode", "inputs": {"samples": ["14", 0], "vae": ["1", 2]}},
             "16": {"class_type": "SaveImage", "inputs": {"images": ["15", 0], "filename_prefix": f"BloomBlowUnion/{fr}"}},
         }
+        if use_pre_pose:
+            wf["31"] = {"class_type": "LoadImage", "inputs": {"image": pose_fn}}
+        else:
+            wf["30"] = {"class_type": "LoadImage", "inputs": {"image": bald_fn}}
+            wf["31"] = {"class_type": "DWPreprocessor", "inputs": {
+                "image": ["30", 0], "detect_hand": "enable", "detect_body": "enable", "detect_face": "enable",
+                "resolution": 1024, "scale_stick_for_xinsr_cn": "enable",
+            }}
+        cond_pos, cond_neg = ["13a", 0], ["13a", 1]
+        if use_depth:
+            if use_pre_depth:
+                wf["33"] = {"class_type": "LoadImage", "inputs": {"image": depth_fn}}
+                dep_img = ["33", 0]
+            else:
+                wf.setdefault("30", {"class_type": "LoadImage", "inputs": {"image": bald_fn}})
+                wf["33"] = {"class_type": "DepthAnythingV2Preprocessor", "inputs": {"image": ["30", 0], "resolution": 1024}}
+                dep_img = ["33", 0]
+            wf["41"] = {"class_type": "SetUnionControlNetType", "inputs": {"control_net": ["12", 0], "type": "depth"}}
+            wf["13b"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {
+                "positive": ["13a", 0], "negative": ["13a", 1], "control_net": ["41", 0],
+                "image": dep_img, "strength": 0.35, "start_percent": 0.0, "end_percent": 0.30,
+            }}
+            cond_pos, cond_neg = ["13b", 0], ["13b", 1]
         model_out = ["2", 0]
-        if (head_ref_fn or idle_anchor_fn) and ip_w > 0:
+        if full_ref_fn and ip_w > 0:
             wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": ip_file}}
             wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
-            if use_dual:
-                wf["22"] = {"class_type": "LoadImage", "inputs": {"image": head_ref_fn}}
-                wf["24"] = {"class_type": "LoadImage", "inputs": {"image": idle_anchor_fn}}
-                wf["25"] = {"class_type": "ImageBatch", "inputs": {"image1": ["22", 0], "image2": ["24", 0]}}
-                ip_img = ["25", 0]
-            else:
-                wf["22"] = {"class_type": "LoadImage", "inputs": {"image": idle_anchor_fn or head_ref_fn}}
-                ip_img = ["22", 0]
+            wf["22"] = {"class_type": "LoadImage", "inputs": {"image": full_ref_fn}}
             wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
-                "model": ["2", 0], "ipadapter": ["20", 0], "image": ip_img, "clip_vision": ["21", 0],
-                "weight": ip_w, "weight_type": "style transfer", "combine_embeds": "concat",
-                "start_at": 0.0, "end_at": 0.68, "embeds_scaling": "V only",
+                "model": ["2", 0], "ipadapter": ["20", 0], "image": ["22", 0], "clip_vision": ["21", 0],
+                "weight": ip_w, "weight_type": wt_type, "combine_embeds": "concat",
+                "start_at": 0.0, "end_at": ip_end, "embeds_scaling": "K+V",
             }}
             model_out = ["23", 0]
 
+        # Curb ControlNet/CFG over-conditioning saturation spikes across pastel hair without muting high-sat colors.
+        wf["26"] = {"class_type": "RescaleCFG", "inputs": {"model": model_out, "multiplier": 0.70}}
         wf["14"] = {"class_type": "KSampler", "inputs": {
-            "model": model_out, "seed": int(args.seed), "steps": 28, "cfg": float(cfg),
+            "model": ["26", 0], "seed": int(args.seed), "steps": 28, "cfg": float(cfg),
             "sampler_name": "euler", "scheduler": "normal",
-            "positive": ["13b", 0], "negative": ["13b", 1],
+            "positive": cond_pos, "negative": cond_neg,
             "latent_image": ["5", 0], "denoise": 1.0,
         }}
 
         if log:
-            ref_tag = "dual" if use_dual else ("anchor" if idle_anchor_fn else ("head" if head_ref_fn else "none"))
-            log(f"[{idx}/{len(frames)}] Union Pose+Depth 실행 중: {fr} (ip={ref_tag}@{ip_w:.2f}, seed={args.seed})")
+            ref_tag = "full" if full_ref_fn else "none"
+            cn_tag = "pose+depth" if use_depth else "pose"
+            log(f"[{idx}/{len(frames)}] Union ({cn_tag}) 실행 중: {fr} (bg={bg_key}, wt={wt_type}, ip={ref_tag}@{ip_w:.2f}, lora={use_lora:.2f}, seed={args.seed})")
+            log(f"  POS: {pos}")
+            log(f"  NEG: {neg}")
         t0 = time.perf_counter()
         gen_p = _submit_and_wait(wf, "16", is_cancelled=is_cancelled)
         if gen_p is None:
@@ -362,11 +450,20 @@ def run_union_motion_job(
             break
         with Image.open(gen_p) as im_g:
             raw_rgb = np.asarray(im_g.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS))
-        if fr == "idle-1":
-            idle_anchor_fn = _safe_stage_square(raw_rgb, "bbunion_idle_anchor.png", 768)
-        rgba_im = _cutout_flat_bg_rgba(raw_rgb)
-        rgba_im.save(out_png, "PNG")
-        _build_dark_preview(rgba_im).save(prev_png, "PNG")
+        if bg_key == "white":
+            rgba_im = _cutout_flat_bg_rgba(raw_rgb)
+            rgba_im.save(out_png, "PNG")
+            if toonout_p:
+                try:
+                    gmf.ai_clean_frame_file(out_png, prev_png, toonout_p, style="", frame="", skirt=bool(args.skirt), topless=bool(args.topless), body_type="standard")
+                except Exception:
+                    _build_dark_preview(rgba_im).save(prev_png, "PNG")
+            else:
+                _build_dark_preview(rgba_im).save(prev_png, "PNG")
+        else:
+            rgba_im = _cutout_chromakey_rgba(raw_rgb, bg_key)
+            rgba_im.save(out_png, "PNG")
+            _build_dark_preview(rgba_im).save(prev_png, "PNG")
         done += 1
         if set_progress:
             set_progress(idx)

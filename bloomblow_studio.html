@@ -430,6 +430,33 @@
             <div class="field">
               <label>머리 색 · 질감 · 추가 태그 (자유 입력 — 아래 파츠 선택과 분리 관리)</label>
               <input id="partHair" value="blonde hair, wavy hair" placeholder="예: red hair, wavy hair, hair ribbon" oninput="onSharedPromptInput()" />
+              <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                <span style="font-size:10px;color:var(--muted);margin:0 2px;">색:</span>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','blonde hair')">금발</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','black hair')">흑발</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','brown hair')">갈발</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','silver hair')">은발</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','pink hair')">분홍</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','blue hair')">파랑</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','red hair')">빨강</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','mint green hair')">민트</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','purple hair')">보라</button>
+              </div>
+              <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                <span style="font-size:10px;color:var(--muted);margin:0 2px;">모양:</span>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','long hair')">긴머리</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','short bob')">단발</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','high ponytail')">포니테일</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','twin tails')">트윈테일</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','wavy hair')">웨이브</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','straight hair')">생머리</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','twin braids')">땋은머리</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','twin drills')">드릴</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','double bun')">트윈번</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','wolf cut')">울프컷</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','ahoge')">아호게</button>
+                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','hair ribbon')">리본</button>
+              </div>
             </div>
             <div class="grid2">
               <div class="field">
@@ -459,10 +486,37 @@
               <div class="field">
                 <label>눈</label>
                 <input id="partEyes" value="blue eyes" oninput="onSharedPromptInput()" />
+                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','blue eyes')">파랑</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','red eyes')">빨강</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','amber eyes')">금·호박</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','green eyes')">초록</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','purple eyes')">보라</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','brown eyes')">갈색</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','black eyes')">검정</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','pink eyes')">분홍</button>
+                </div>
               </div>
               <div class="field">
                 <label>복싱 글러브 · 커프</label>
                 <input id="partGloves" value="red boxing gloves with black cuffs" placeholder="예: white boxing gloves with navy cuffs" oninput="onSharedPromptInput()" />
+                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','red boxing gloves')">빨강</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','blue boxing gloves')">파랑</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','black boxing gloves')">검정</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','white boxing gloves')">흰색</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','yellow boxing gloves')">노랑</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','green boxing gloves')">초록</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','navy boxing gloves')">남색</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','pink boxing gloves')">분홍</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','purple boxing gloves')">보라</button>
+                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">커프:</span>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','black cuffs')">검정커프</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','white cuffs')">흰커프</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','red cuffs')">빨강커프</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','navy cuffs')">남색커프</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','blue cuffs')">파랑커프</button>
+                </div>
               </div>
             </div>
             <div class="grid2">
@@ -474,16 +528,63 @@
                   </label>
                 </div>
                 <input id="partTop" value="black sports bra with white trim" placeholder="예: navy sports bra with white trim" oninput="onSharedPromptInput()" />
+                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','black sports bra')">검정 스포츠브라</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','white tank top')">흰 탱크탑</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','black crop top')">검정 크롭탑</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','red bikini top')">비키니탑</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','sarashi')">붕대(사라시)</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','white sundress')">흰 원피스</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','navy swimsuit')">수영복</button>
+                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">트림:</span>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','white trim')">흰트림</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','black trim')">검정트림</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','red trim')">빨강트림</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','navy trim')">남색트림</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','gold trim')">금색트림</button>
+                </div>
               </div>
               <div class="field">
                 <label>하의</label>
                 <input id="partBottom" value="black boxing shorts with white waistband" placeholder="예: white pleated miniskirt with navy waistband" oninput="onSharedPromptInput()" />
+                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','black boxing shorts')">검정 반바지</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','white pleated miniskirt')">흰 주름치마</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','red plaid pleated miniskirt')">체크 치마</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','denim shorts')">청 핫팬츠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','black leggings')">레깅스</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','bottomless')">하의 없음</button>
+                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">허리·줄:</span>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','white waistband')">흰허리띠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','black waistband')">검정허리띠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','navy waistband')">남색허리띠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','red waistband')">빨강허리띠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','white trim')">흰줄</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','red stripe')">빨강줄</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','navy stripe')">남색줄</button>
+                </div>
               </div>
             </div>
             <div class="grid2">
               <div class="field">
                 <label>신발 (본체 · 끈 · 밑창)</label>
                 <input id="partBoots" value="white boxing boots with red laces and red soles" placeholder="예: white boxing boots with navy laces and navy soles" oninput="onSharedPromptInput()" />
+                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','white boxing boots')">흰 부츠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','black boxing boots')">검정 부츠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','red boxing boots')">빨강 부츠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','blue boxing boots')">파랑 부츠</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','barefoot')">맨발</button>
+                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">끈·밑창:</span>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','white laces')">흰끈</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','black laces')">검정끈</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','red laces')">빨강끈</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','navy laces')">남색끈</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','white soles')">흰밑창</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','black soles')">검정밑창</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','red soles')">빨강밑창</button>
+                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','navy soles')">남색밑창</button>
+                </div>
               </div>
               <div class="field">
                 <label>체형 (스탠딩 · 파생 · 모션 공유)</label>
@@ -495,7 +596,7 @@
               </div>
             </div>
             <div class="field">
-              <label>기타 특징 · 소품 (선택)</label>
+              <label>기타 특징 · 소품 (선택 · 자유 입력)</label>
               <input id="partExtra" placeholder="예: choker, scar on cheek" oninput="onSharedPromptInput()" />
             </div>
           </div>
@@ -759,12 +860,24 @@
             <span id="motHairSubsSummary" style="font-size:11.5px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">미선택</span>
           </div>
         </div>
-        <div class="field" style="margin-top:6px;">
-          <label>모션 생성 방식</label>
-          <select id="motMode" onchange="updateExtractSummary(); scheduleSaveProjectState();">
-            <option value="union_pose_depth" selected>Union Pose + Depth (자유 헤어·프레임별 표정 · 추천)</option>
-            <option value="inpaint">소체 인페인트 (모듈형 파츠 · 기존)</option>
-          </select>
+        <div class="grid2" style="margin-top:6px;">
+          <div class="field">
+            <label>모션 생성 방식</label>
+            <select id="motMode" onchange="updateExtractSummary(); scheduleSaveProjectState();">
+              <option value="union_pose_depth" selected>Union Pose + Depth (자유 헤어·프레임별 표정 · 추천)</option>
+              <option value="inpaint">소체 인페인트 (모듈형 파츠 · 기존)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>크로마키 배경색 (Union 모드)</label>
+            <select id="motChromaBg" onchange="scheduleSaveProjectState();">
+              <option value="auto" selected>자동 선택 (green → magenta → blue → white)</option>
+              <option value="green">초록 (green)</option>
+              <option value="magenta">마젠타 (magenta)</option>
+              <option value="blue">파랑 (blue)</option>
+              <option value="white">흰색 (white · ToonOut)</option>
+            </select>
+          </div>
         </div>
         <div class="field" style="margin-top:6px;">
           <label>헤어 자율성 (소체 인페인트 모드 · --hair-autonomy)</label>
@@ -831,12 +944,13 @@
           </div>
         </div>
         <div class="grid3" style="margin-top:6px;">
-          <div class="field"><label>IP Weight</label><input id="motIp" type="number" step="0.05" value="0.45" /></div>
+          <div class="field"><label>IP Weight</label><input id="motIp" type="number" step="0.05" value="0.55" /></div>
           <div class="field"><label>Denoise</label><input id="motDenoise" type="number" step="0.05" value="1.0" /></div>
           <div class="field"><label>Canny 강도</label><input id="motCanny" type="number" step="0.05" value="0.55" /></div>
         </div>
         <div class="row" style="margin-top:6px;">
           <label class="row" style="gap:5px;"><input id="motMatchOutfit" type="checkbox" checked onchange="updatePromptPreviews()" /> 의상 마테리얼 리컬러링</label>
+          <label class="row" style="gap:5px;"><input id="motFreeOutfit" type="checkbox" onchange="scheduleSaveProjectState()" /> 기본 의상 편향 제외 (free_outfit)</label>
           <label class="row" style="gap:5px;"><input id="motSkip" type="checkbox" /> 기존 스킵</label>
           <span style="font-size:11px;color:var(--muted);">체형 · topless · 스커트는 2단계 파트 입력 자동 연동</span>
         </div>
@@ -1430,7 +1544,7 @@ const FIGHT_POSE_PRESETS = {
 };
 
 const PROJECT_FIELD_IDS = [
-  'engineSelect', 'motMode',
+  'engineSelect', 'motMode', 'motChromaBg', 'motFreeOutfit',
   'partHairBangs', 'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
   'illSeed', 'standLora', 'standPosePre', 'derSeed', 'derIp', 'fightPosePreset', 'fightPosePre', 'exprSeed', 'exprIp', 'exprPosePre',
   'motStyle', 'motHairBangs', 'motHairAutonomy', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
@@ -1438,6 +1552,26 @@ const PROJECT_FIELD_IDS = [
   'bbRange', 'bbOffense', 'bbDefense', 'bbMotif', 'bbCatch', 'bbProfile', 'bbSns', 'bbHashJp', 'bbHashEn',
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
 ];
+
+function setInputVal(id, val) {
+  const el = document.getElementById(id);
+  if (!el || el.disabled) return;
+  el.value = val;
+  if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
+  scheduleSaveProjectState();
+}
+
+function toggleTagInInput(id, tag) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const parts = el.value.split(',').map(s => s.trim()).filter(Boolean);
+  const idx = parts.findIndex(p => p.toLowerCase() === tag.toLowerCase());
+  if (idx >= 0) parts.splice(idx, 1);
+  else parts.push(tag);
+  el.value = parts.join(', ');
+  if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
+  scheduleSaveProjectState();
+}
 
 function onEngineChange() {
   const eng = document.getElementById('engineSelect')?.value || 'wai17';
@@ -1450,7 +1584,7 @@ function onEngineChange() {
   if (cfgEl) cfgEl.value = isWai ? '5.5' : '6.5';
   if (loraEl) loraEl.value = isWai ? '0.80' : '0.85';
   if (standEl) standEl.value = isWai ? '0.80' : '1.05';
-  if (motIpEl) motIpEl.value = isWai ? '0.38' : '0.45';
+  if (motIpEl) motIpEl.value = isWai ? '0.55' : '0.45';
   if (modeEl && !isWai) modeEl.value = 'inpaint';
   scheduleSaveProjectState();
 }
@@ -3125,6 +3259,8 @@ function motionPayload(framesList, overrides={}) {
     project_dir: document.getElementById('projectDir').value.trim(),
     engine: document.getElementById('engineSelect')?.value || 'wai17',
     motion_mode: document.getElementById('motMode')?.value || 'union_pose_depth',
+    chroma_bg: document.getElementById('motChromaBg')?.value || 'auto',
+    free_outfit: !!document.getElementById('motFreeOutfit')?.checked,
     style: effectiveMotionStyle(),
     hair_back: hp,
     hair_bangs: hb,

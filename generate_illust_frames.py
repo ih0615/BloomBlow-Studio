@@ -908,7 +908,7 @@ ENGINE_PRESETS = {
         "stand_lora": 0.80,
         "fight_lora": 0.80,
         "expr_lora": 0.80,
-        "no_glow_neg": "glow, aura, halo",
+        "no_glow_neg": "",
     },
     "animagine31": {
         "ckpt": "animagine-xl-3.1.safetensors",
@@ -1057,11 +1057,6 @@ def run_standing(
     cfg = float(raw_cfg if raw_cfg not in (None, "") else eng["cfg"])
     raw_lora = params.get("lora_strength")
     lora_str = float(raw_lora if raw_lora not in (None, "") else eng["stand_lora"])
-    if engine_key == "wai17" and raw_cfg in (None, ""):
-        cfg = eng["cfg"]
-    if engine_key == "wai17" and raw_lora is not None and float(raw_lora) > 0.95:
-        # Clamp legacy Animagine 3.1 default 1.05 when running WAI v170 so white bg stays clean
-        lora_str = eng["stand_lora"]
     parts_obj = parse_custom_parts(params.get("custom_prompt", ""), params.get("custom_parts"))
     body_type = normalize_body_type(params.get("body_type") or parts_obj.get("body"))
     parts_obj["body"] = body_type
@@ -1223,8 +1218,6 @@ def run_derived(
     cfg = float(raw_cfg if raw_cfg not in (None, "") else eng["cfg"])
     raw_lora = params.get("lora_strength")
     lora_str = float(raw_lora if raw_lora not in (None, "") else eng["fight_lora"])
-    if engine_key == "wai17" and raw_lora is not None and float(raw_lora) > 0.95:
-        lora_str = eng["fight_lora"]
     ip_weight = float(params.get("ip_weight", 0.60))
     skip_existing = bool(params.get("skip_existing", False))
     override_tag = params.get("slot_prompt", "").strip()
@@ -1355,8 +1348,6 @@ def run_derived(
                 lead_parts.append(pose_only)
                 lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
-            if engine_key == "wai17" and "facing right" not in lead_str.lower() and "facing left" not in lead_str.lower():
-                lead_str = f"{lead_str}, (facing right:1.15)"
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False, balanced=True) or custom
             pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
             preset_neg = preset_cfg.get("neg", "")
@@ -1375,9 +1366,8 @@ def run_derived(
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
             if engine_key == "wai17":
-                # NOOB-IPA style transfer @0.45 keeps thin lineart & identity without thick SDXL-IPA outlines
-                use_lora = min(use_lora, 0.82)
-                use_ip = 0.45
+                # Respect caller lora_str & ip_weight without silent overrides/clamping.
+                use_ip = ip_weight
                 use_end = 0.70
                 use_wt = "style transfer"
                 use_face_ref = ""
@@ -1418,15 +1408,14 @@ def run_derived(
                 "choker" if "choker" not in custom.lower() else "",
             ]))
             if engine_key == "wai17":
-                # Verified NOOB-IPA linear @0.30 gives clean right-facing 3/4 bust matching 3.1 with silky lineart
                 if sid != "01_neutral" and neutral_init_fn:
-                    use_lora = max(0.65, min(lora_str, 0.80))
+                    use_lora = lora_str
                     denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)
-                    use_ip = 0.30
+                    use_ip = ip_weight
                     init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "linear", 0.58
                 else:
-                    use_lora = max(0.65, min(lora_str, 0.80))
-                    use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, 0.30, "linear", 0.60
+                    use_lora = lora_str
+                    use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, ip_weight, "linear", 0.60
             elif sid != "01_neutral" and neutral_init_fn:
                 use_lora = max(0.65, lora_str * 0.80)
                 denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)
