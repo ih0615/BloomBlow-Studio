@@ -237,19 +237,38 @@ def _cutout_chromakey_rgba(rgb: np.ndarray, key: str) -> Image.Image:
         main_id = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         fg = (labels == main_id).astype(np.uint8)
     is_bg = fg == 0
-    edge = (cv2.dilate(is_bg.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0) & (~is_bg)
+    # Despill BOTH inner foreground rim AND outer bg pixels sampled by GaussianBlur alpha feathering.
+    edge_all = cv2.dilate(is_bg.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
     out = rgb.copy()
     if key == "green":
         cap = np.maximum(rf, bf)
-        out[:, :, 1] = np.where(edge & (gf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 1])
+        # Neutralize green spill on blurred edge pixels (both inside rim and 1-2px outside fg).
+        out[:, :, 1] = np.where(edge_all & (gf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 1])
+        # Suppress olive/green tint along the very close 3px dark-hair rim.
+        rim = (cv2.dilate(is_bg.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) & (~is_bg)
+        avg_rb = (rf + bf) * 0.5
+        out[:, :, 1] = np.where(rim & (gf > avg_rb), np.clip(avg_rb, 0, 255).astype(np.uint8), out[:, :, 1])
     elif key == "blue":
         cap = np.maximum(rf, gf)
-        out[:, :, 2] = np.where(edge & (bf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 2])
+        out[:, :, 2] = np.where(edge_all & (bf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 2])
     else:
         cap = gf
-        m_sp = edge & (rf > cap) & (bf > cap)
+        m_sp = edge_all & (rf > cap) & (bf > cap)
         out[:, :, 0] = np.where(m_sp, np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 0])
         out[:, :, 2] = np.where(m_sp, np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 2])
+    # Bleed nearest despilled foreground RGB 2px outward into bg so alpha feathering never pulls raw chroma.
+    near_bg = is_bg & (cv2.dilate((~is_bg).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+    if near_bg.any() and (~is_bg).any():
+        _, nn_idx = cv2.distanceTransformWithLabels(is_bg.astype(np.uint8), cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL)
+        fg_y, fg_x = np.where(~is_bg)
+        # Map 1-based pixel labels to foreground coordinates via a quick lookup table
+        lbl_to_yx = np.zeros((int(nn_idx.max()) + 1, 2), dtype=np.int32)
+        fg_lbls = nn_idx[fg_y, fg_x]
+        lbl_to_yx[fg_lbls, 0] = fg_y
+        lbl_to_yx[fg_lbls, 1] = fg_x
+        ny, nx = np.where(near_bg)
+        src_yx = lbl_to_yx[nn_idx[ny, nx]]
+        out[ny, nx] = out[src_yx[:, 0], src_yx[:, 1]]
     alpha = cv2.GaussianBlur((fg * 255).astype(np.uint8), (3, 3), 0)
     return Image.fromarray(np.dstack([out, alpha]), mode="RGBA")
 
