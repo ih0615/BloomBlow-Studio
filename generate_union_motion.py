@@ -237,16 +237,16 @@ def _cutout_chromakey_rgba(rgb: np.ndarray, key: str) -> Image.Image:
         main_id = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         fg = (labels == main_id).astype(np.uint8)
     is_bg = fg == 0
-    edge = (cv2.dilate(is_bg.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~is_bg)
+    edge = (cv2.dilate(is_bg.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0) & (~is_bg)
     out = rgb.copy()
     if key == "green":
-        cap = np.maximum(rf, bf) + 4.0
+        cap = np.maximum(rf, bf)
         out[:, :, 1] = np.where(edge & (gf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 1])
     elif key == "blue":
-        cap = np.maximum(rf, gf) + 4.0
+        cap = np.maximum(rf, gf)
         out[:, :, 2] = np.where(edge & (bf > cap), np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 2])
     else:
-        cap = gf + 4.0
+        cap = gf
         m_sp = edge & (rf > cap) & (bf > cap)
         out[:, :, 0] = np.where(m_sp, np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 0])
         out[:, :, 2] = np.where(m_sp, np.clip(cap, 0, 255).astype(np.uint8), out[:, :, 2])
@@ -411,11 +411,10 @@ def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str, str
     bot_boots_p = str(getattr(args, "boots_prompt", "") or "").strip()
 
     acc = (args.accent_color or "").strip().lower()
-    if args.topless:
-        pos_parts.append("topless, bare chest, nipples")
-        neg_parts.append("sports bra, bra, bandeau, bikini top")
-    elif top_p:
+    if top_p:
         pos_parts.append(top_p)
+    elif args.topless:
+        pos_parts.append("topless")
     elif acc and not free_outfit:
         pos_parts.append(f"{acc} sports bra")
 
@@ -461,6 +460,20 @@ def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str, str
     body_front = ", ".join(s for s in (body_tag, explicit_body, extra_body) if s and s.strip())
     if include_eyes and args.eye_color:
         pos_parts.append(f"{args.eye_color} eyes")
+    rule_pos, rule_neg = _gi.apply_preset_rules({
+        "hair": args.hair_prompt or "",
+        "eyes": f"{args.eye_color} eyes" if args.eye_color else "",
+        "gloves": glv_p or (f"{args.glove_color} boxing gloves" if args.glove_color else ""),
+        "top": top_p or ("topless" if args.topless else ""),
+        "bottom": bot_p or (args.skirt_prompt if args.skirt else ""),
+        "boots": bot_boots_p or (f"{args.boot_color} boxing boots" if args.boot_color else ""),
+        "body_tags": str(getattr(args, "body_tags", "") or ""),
+        "extra": str(getattr(args, "extra", "") or ""),
+    })
+    if rule_pos:
+        pos_parts.append(rule_pos)
+    if rule_neg:
+        neg_parts.append(rule_neg)
     return body_front, ", ".join(pos_parts), extra_other, ", ".join(neg_parts)
 
 
@@ -497,9 +510,9 @@ def run_union_motion_job(
     bg_key = _pick_chroma_bg(args)
     bg_pos = f"({bg_key} background:1.35), no background"
     _bleed_negs = {
-        "green": "green trim, green laces, green hair tie, green ribbon, green hem, green outline, green tint",
-        "magenta": "magenta trim, magenta laces, magenta hair tie, magenta ribbon, magenta hem, magenta outline, pink tint",
-        "blue": "blue trim, blue laces, blue hair tie, blue ribbon, blue hem, blue outline, blue tint",
+        "green": "green outline, green tint",
+        "magenta": "magenta outline, pink tint",
+        "blue": "blue outline, blue tint",
     }.get(bg_key, "")
     bg_neg = (
         "black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background"
@@ -570,8 +583,9 @@ def run_union_motion_job(
         eye_neg = f"(open eyes:1.25), {args.eye_color} eyes, looking at viewer" if (is_closed and args.eye_color) else ("(open eyes:1.25), looking at viewer" if is_closed else ("" if mot == "win" else "looking at viewer"))
         nsfw_tok = "nsfw" if args.topless else ""
         role_tok = "" if getattr(args, "free_outfit", False) else "female boxer"
+        import generate_illust_frames as _gi_dedupe
         # WAI/SDXL Chunk-1 order: trigger -> subject -> body -> pose/expr -> nsfw/outfit -> hair -> props -> style/bg.
-        pos = ", ".join(filter(None, [
+        pos = _gi_dedupe.dedupe_prompt_tags(
             "bloomblow_motion, 1girl, solo",
             role_tok,
             body_front,
@@ -584,8 +598,8 @@ def run_union_motion_job(
             extra_other,
             "flat color, cel shading, even lighting, simple background, solid background, no shadow",
             bg_pos,
-        ]))
-        neg = ", ".join(filter(None, [
+        )
+        neg = _gi_dedupe.dedupe_prompt_tags(
             "bad quality, worst quality, sketch, censor",
             eye_neg,
             hair_neg,
@@ -594,7 +608,7 @@ def run_union_motion_job(
             outfit_neg,
             expr_neg,
             "bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
-        ]))
+        )
 
         # Uniform style transfer from standing ref across all frames (no floor/upright split, no floating upright hair).
         wt_type = "style transfer"

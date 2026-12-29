@@ -210,6 +210,150 @@ def _emph_color_part(text: str, main_w: float, trim_w: float) -> str:
     return f"({t}:{main_w:.2f})"
 
 
+PRESET_RULES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "preset_rules.json")
+_PRESET_RULE_GROUPS = ("hair", "eyes", "gloves", "top", "bottom", "boots", "body", "extra", "fight")
+
+
+def load_preset_rules() -> dict:
+    """Load user-configured preset expansion rules and custom preset buttons from preset_rules.json."""
+    empty = {"rules": [], "custom_presets": []}
+    if not os.path.isfile(PRESET_RULES_PATH):
+        return empty
+    try:
+        with open(PRESET_RULES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return empty
+        rules = data.get("rules") if isinstance(data.get("rules"), list) else []
+        custom = data.get("custom_presets") if isinstance(data.get("custom_presets"), list) else []
+        return {"rules": rules, "custom_presets": custom}
+    except Exception:
+        return empty
+
+
+def save_preset_rules(data: dict) -> dict:
+    """Validate and atomically persist preset_rules.json."""
+    raw_rules = data.get("rules") if isinstance(data.get("rules"), list) else []
+    raw_custom = data.get("custom_presets") if isinstance(data.get("custom_presets"), list) else []
+    clean_rules = []
+    for r in raw_rules:
+        if not isinstance(r, dict):
+            continue
+        grp = str(r.get("group") or "").strip().lower()
+        trig = str(r.get("trigger") or "").strip()
+        if grp not in _PRESET_RULE_GROUPS or not trig:
+            continue
+        clean_rules.append({
+            "id": str(r.get("id") or f"r_{grp}_{abs(hash(trig)) % 100000}").strip()[:64],
+            "group": grp,
+            "trigger": trig[:120],
+            "positive": str(r.get("positive") or "").strip()[:600],
+            "negative": str(r.get("negative") or "").strip()[:600],
+        })
+    clean_custom = []
+    for c in raw_custom:
+        if not isinstance(c, dict):
+            continue
+        grp = str(c.get("group") or "").strip().lower()
+        lbl = str(c.get("label") or "").strip()
+        val = str(c.get("value") or "").strip()
+        if grp not in _PRESET_RULE_GROUPS or not lbl or not val:
+            continue
+        clean_custom.append({
+            "id": str(c.get("id") or f"c_{grp}_{abs(hash(lbl + val)) % 100000}").strip()[:64],
+            "group": grp,
+            "section": str(c.get("section") or "사용자 추가").strip()[:40],
+            "label": lbl[:60],
+            "value": val[:200],
+            "nsfw": bool(c.get("nsfw", False)),
+        })
+    payload = {"rules": clean_rules, "custom_presets": clean_custom}
+    tmp = PRESET_RULES_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, PRESET_RULES_PATH)
+    return payload
+
+
+def dedupe_prompt_tags(*chunks: str) -> str:
+    """Merge comma-separated prompt chunks, dropping duplicate tags (keeping the higher weight when identical)."""
+    entries: list[tuple[str, float, str]] = []
+    idx_map: dict[str, int] = {}
+    for chunk in chunks:
+        if not chunk:
+            continue
+        for tok in split_top_level_tags(str(chunk)):
+            m = re.match(r"^\((.+):([0-9]+(?:\.[0-9]+)?)\)$", tok)
+            if m:
+                core = re.sub(r"\s+", " ", m.group(1).strip()).lower()
+                w = float(m.group(2))
+            else:
+                core = re.sub(r"\s+", " ", tok.strip()).lower()
+                w = 1.0
+            if not core:
+                continue
+            if core in idx_map:
+                ei = idx_map[core]
+                if w > entries[ei][1]:
+                    entries[ei] = (core, w, tok)
+            else:
+                idx_map[core] = len(entries)
+                entries.append((core, w, tok))
+    return ", ".join(t for _, _, t in entries)
+
+
+def _part_tokens_lower(text: str) -> list[str]:
+    out = []
+    for tok in split_top_level_tags(text):
+        core = re.sub(r"^\((.+):[0-9.]+\)$", r"\1", tok).strip().lower()
+        if core:
+            out.append(core)
+    return out
+
+
+def apply_preset_rules(parts_obj: dict, rules_data: dict | None = None) -> tuple[str, str]:
+    """Evaluate user-configured preset_rules.json rules against character parts and return (extra_pos, extra_neg)."""
+    data = rules_data if isinstance(rules_data, dict) else load_preset_rules()
+    rules = data.get("rules") if isinstance(data.get("rules"), list) else []
+    if not rules:
+        return "", ""
+    field_map = {
+        "hair": parts_obj.get("hair", ""),
+        "eyes": parts_obj.get("eyes", ""),
+        "gloves": parts_obj.get("gloves", ""),
+        "top": parts_obj.get("top", ""),
+        "bottom": parts_obj.get("bottom", ""),
+        "boots": parts_obj.get("boots", ""),
+        "body": parts_obj.get("body_tags", ""),
+        "extra": parts_obj.get("extra", ""),
+        "fight": parts_obj.get("_fight_pose", ""),
+    }
+    pos_out, neg_out = [], []
+    seen_pos, seen_neg = set(), set()
+    for r in rules:
+        if not isinstance(r, dict):
+            continue
+        grp = str(r.get("group") or "").strip().lower()
+        trig = str(r.get("trigger") or "").strip().lower()
+        if not grp or not trig:
+            continue
+        val_txt = str(field_map.get(grp) or "")
+        tokens = _part_tokens_lower(val_txt)
+        if not any(trig == t or trig in t for t in tokens):
+            continue
+        for tok in split_top_level_tags(str(r.get("positive") or "")):
+            tl = tok.lower()
+            if tl and tl not in seen_pos:
+                seen_pos.add(tl)
+                pos_out.append(tok)
+        for tok in split_top_level_tags(str(r.get("negative") or "")):
+            tl = tok.lower()
+            if tl and tl not in seen_neg:
+                seen_neg.add(tl)
+                neg_out.append(tok)
+    return ", ".join(pos_out), ", ".join(neg_out)
+
+
 def join_custom_parts(
     parts: dict,
     include_lower: bool = True,
@@ -679,18 +823,9 @@ _CHROMA_BG_PROMPTS = {
     "white": "simple background, white background",
 }
 _CHROMA_BG_NEGS = {
-    "green": (
-        "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, "
-        "green trim, green laces, green hair tie, green ribbon, green hem, green clothes, green skirt, green bra, green boots, green gloves, green outline, green tint"
-    ),
-    "magenta": (
-        "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, "
-        "magenta trim, magenta laces, magenta hair tie, magenta ribbon, magenta hem, magenta clothes, magenta skirt, magenta bra, magenta boots, magenta gloves, magenta outline, pink tint"
-    ),
-    "blue": (
-        "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, "
-        "blue trim, blue laces, blue hair tie, blue ribbon, blue hem, blue clothes, blue skirt, blue bra, blue boots, blue gloves, blue outline, blue tint"
-    ),
+    "green": "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, green outline, green tint",
+    "magenta": "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, magenta outline, pink tint",
+    "blue": "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, blue outline, blue tint",
     "white": "",
 }
 _CHROMA_BG_RGB = {
@@ -1225,34 +1360,24 @@ def run_standing(
     parts_obj["body"] = body_type
     custom_str = join_custom_parts(parts_obj, include_lower=True) or params.get("custom_prompt", "").strip()
     stand_body_str = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=False) or custom_str
-    cust_low = custom_str.lower()
-    no_bra = bool(parts_obj.get("topless")) or gmf.detect_topless(custom_str)
-    add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
-    stand_topless = "(topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
-    bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
+    rule_pos, rule_neg = apply_preset_rules(parts_obj)
     bg_key = _choose_illust_chroma_bg(params, parts_obj, is_expr=False)
     bg_suffix = _CHROMA_BG_PROMPTS[bg_key]
-    parts = [
+    pos = dedupe_prompt_tags(
         params.get("base_prefix", "").strip(),
-        stand_topless,
-        stand_body_str + bare_extra if stand_body_str else "",
+        stand_body_str,
+        rule_pos,
         bg_suffix,
-    ]
-    pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
+    ) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
     chroma_neg = _CHROMA_BG_NEGS.get(bg_key, "")
-    neg = ", ".join(filter(None, [
+    neg = dedupe_prompt_tags(
         _illust_consistency_negs(parts_obj, stand_body_str, include_lower=True),
         params.get("negative", "").strip(),
         "punching, throwing punch, extended arm, lunging, crouching, hunched",
         chroma_neg,
-    ]))
-    if no_bra:
-        neg = ", ".join(filter(None, [
-            neg,
-            "(sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)",
-            "nippleless, censored, barbie doll anatomy" if add_nipples else "",
-        ]))
+        rule_neg,
+    )
     out_name = params.get("filename", "").strip() or f"standing_seed{seed}.png"
     if not out_name.lower().endswith(".png"):
         out_name += ".png"
@@ -1486,14 +1611,13 @@ def run_derived(
         init_fn, mask_fn, canny_fn, denoise, use_ip = "", "", "", 1.0, ip_weight
         use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
         use_canny_str, use_canny_end = 0.45, 0.70
+        fight_rules_pos, fight_rules_neg = apply_preset_rules({"_fight_pose": tag})
         common_pre = (params.get("base_prefix") or "bloomblow_illust, 1girl, female boxer").strip()
-        cust_low = custom.lower()
-        no_bra = gmf.detect_topless(custom)
-        add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
-        bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
-        bare_neg_tags = ", sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top" + (
-            ", nippleless, censored, barbie doll anatomy" if add_nipples else ""
-        )
+        rule_pos, rule_neg = apply_preset_rules(parts_obj)
+        if kind == "fighting" and fight_rules_pos:
+            rule_pos = ", ".join(filter(None, [rule_pos, fight_rules_pos]))
+        if kind == "fighting" and fight_rules_neg:
+            rule_neg = ", ".join(filter(None, [rule_neg, fight_rules_neg]))
         def _exec_slot(**kw):
             kw.setdefault("engine", engine_key)
             try:
@@ -1526,26 +1650,21 @@ def run_derived(
                     lead_parts.extend(["facing right", "looking ahead"])
                 lead_parts.append(pose_only)
                 lead_str = ", ".join(lead_parts)
-            fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=False, garments_first=False, balanced=True) or custom
             fight_bg_suffix = _CHROMA_BG_PROMPTS[fight_bg_key]
-            pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {fight_bg_suffix}"
+            pos = dedupe_prompt_tags(common_pre, lead_str, fight_custom, rule_pos, fight_bg_suffix)
             preset_neg = preset_cfg.get("neg", "")
-            use_neg = ", ".join(filter(None, [
+            use_neg = dedupe_prompt_tags(
                 _illust_consistency_negs(parts_obj, fight_custom, include_lower=True),
                 neg,
                 "" if "looking at viewer" in pl_low else "looking at viewer, eye contact",
                 "cropped, out of frame",
                 _CHROMA_BG_NEGS.get(fight_bg_key, ""),
+                rule_neg,
                 preset_neg,
-            ]))
-            if no_bra:
-                use_neg += (
-                    ", (sports bra:1.3), (bra:1.3), (bandeau:1.25), sarashi, chest wrap, bandages, (bikini top:1.25), (tank top:1.3)"
-                    + (", nippleless, censored, barbie doll anatomy" if add_nipples else "")
-                )
+            )
             use_ref = fight_ref_fn
-            use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
+            use_lora = lora_str
             # Respect caller lora_str & ip_weight without silent overrides/clamping.
             use_ip = ip_weight
             use_end = 0.70
@@ -1558,7 +1677,7 @@ def run_derived(
             # WAI v170: keep full user character parts (esp. glove colors) and let `upper body` prompt frame cleanly.
             expr_custom = join_custom_parts(parts_obj, include_lower=True)
             expr_bg_suffix = _CHROMA_BG_PROMPTS[expr_bg_key]
-            pos = f"{common_pre}, {expr_pose}, {expr_custom}{bare_extra}, {tag}, {expr_bg_suffix}"
+            pos = dedupe_prompt_tags(common_pre, expr_pose, expr_custom, rule_pos, tag, expr_bg_suffix)
             slot_negs = []
             if sid in ("07_hit", "08_joy"):
                 slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
@@ -1571,16 +1690,16 @@ def run_derived(
             elif sid == "05_flat":
                 slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
             facing_neg = "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame"
-            use_neg = ", ".join(filter(None, [
+            use_neg = dedupe_prompt_tags(
                 _illust_consistency_negs(parts_obj, expr_custom, include_lower=True),
                 neg,
                 *slot_negs,
                 facing_neg,
                 _CHROMA_BG_NEGS.get(expr_bg_key, ""),
+                rule_neg,
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
-                bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
-            ]))
+            )
             if sid != "01_neutral" and neutral_init_fn:
                 use_lora = lora_str
                 denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)

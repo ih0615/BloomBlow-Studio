@@ -282,6 +282,11 @@
   button.preset-chip:hover { background: #252d40; }
   button.preset-chip.active { background: #1e3a5f; border-color: #38bdf8; color: #e0f2fe; font-weight: 600; }
   button.preset-chip.nsfw { color: #f87171; border-color: #7f1d1d; }
+  button.preset-chip.has-rule::after { content: '•'; color: #38bdf8; margin-left: 5px; font-weight: 700; }
+  .rule-panel { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .rule-row { background: #0f131b; border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; font-size: 11px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; }
+  .rule-row.editing { border-color: var(--accent); background: #131c2e; }
+  .rule-row code { color: #93c5fd; }
   button.preset-chip.nsfw.active { background: #450a0a; border-color: #ef4444; color: #fecaca; }
 </style>
 </head>
@@ -551,7 +556,10 @@
               </div>
             </div>
             <div class="field">
-              <label>기타 특징 · 소품</label>
+              <div class="field-head">
+                <label>기타 특징 · 소품</label>
+                <button type="button" class="preset-open" onclick="openTagPresetModal('extra')">프리셋 · 규칙</button>
+              </div>
               <input id="partExtra" placeholder="예: choker, scar on cheek, bandaid" oninput="onSharedPromptInput()" />
             </div>
           </div>
@@ -1346,14 +1354,49 @@
   </div>
 </dialog>
 
-<dialog id="tagPresetModal" style="max-width:560px;width:92vw;" onclick="if(event.target===this)this.close()">
+<dialog id="tagPresetModal" style="max-width:600px;width:94vw;" onclick="if(event.target===this)this.close()">
   <div class="panel-title">
     <span id="tpModalTitle">프롬프트 프리셋</span>
-    <button type="button" onclick="document.getElementById('tagPresetModal').close()">닫기</button>
+    <div class="row" style="gap:6px;">
+      <button type="button" id="btnToggleTpRules" onclick="togglePresetRulesPanel()" style="font-size:11px;padding:4px 9px;">⚙ 규칙 관리</button>
+      <button type="button" onclick="document.getElementById('tagPresetModal').close()">닫기</button>
+    </div>
   </div>
-  <div id="tpModalBody" style="max-height:62vh;overflow:auto;padding:2px 0 8px;"></div>
-  <div style="font-size:11px;color:var(--muted);border-top:1px solid var(--border);padding-top:8px;">
-    • 선택된 태그는 파란색으로 표시됩니다. 추가/제거 후 태그 행 편집기의 <b>- / +</b>로 가중치를 조절하세요.
+  <div id="tpModalBody" style="max-height:48vh;overflow:auto;padding:2px 0 8px;"></div>
+  <div id="tpRulesPanel" class="rule-panel" style="display:none;">
+    <div style="font-size:12px;font-weight:600;color:#e2e8f0;">저장된 자동 규칙 (preset_rules.json · 영구 저장)</div>
+    <div id="tpRulesList" style="display:flex;flex-direction:column;gap:5px;max-height:140px;overflow:auto;"></div>
+    <div style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px;">
+      <div class="grid2" style="gap:6px;">
+        <div class="field">
+          <label>트리거 태그 (입력에 포함되면 자동 적용)</label>
+          <input id="tpRuleTrigger" placeholder="예: bottomless 또는 navy swimsuit" />
+        </div>
+        <div class="field" style="align-self:end;">
+          <button type="button" id="btnSaveTpRule" class="primary" onclick="savePresetRuleFromForm()" style="width:100%;">💾 규칙 저장</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>추가 Positive 태그 (쉼표 구분)</label>
+        <input id="tpRulePos" placeholder="예: 추가할 긍정 태그" />
+      </div>
+      <div class="field">
+        <label>추가 Negative 태그 (쉼표 구분)</label>
+        <input id="tpRuleNeg" placeholder="예: 제외할 부정 태그" />
+      </div>
+    </div>
+    <div style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px;">
+      <div style="font-size:11px;font-weight:600;color:#cbd5e1;">+ 사용자 프리셋 버튼 추가</div>
+      <div class="row" style="gap:6px;flex-wrap:nowrap;">
+        <input id="tpCustomLabel" placeholder="버튼명" style="width:120px;" />
+        <input id="tpCustomValue" placeholder="삽입 태그" style="flex:1;" />
+        <label class="row" style="gap:4px;font-size:11px;white-space:nowrap;"><input id="tpCustomNsfw" type="checkbox" /> NSFW</label>
+        <button type="button" onclick="addCustomPresetChip()">추가</button>
+      </div>
+    </div>
+  </div>
+  <div style="font-size:11px;color:var(--muted);border-top:1px solid var(--border);padding-top:8px;margin-top:8px;">
+    • 선택된 태그는 파란색, 자동 규칙이 연결된 칩은 <span style="color:#38bdf8;font-weight:700;">•</span> 표시됩니다. 규칙은 <code>preset_rules.json</code>에 저장되어 모든 프로젝트에 적용됩니다.
   </div>
 </dialog>
 
@@ -1368,7 +1411,7 @@ let state = {
   activeFrame: '', activeSlot: '', activeStanding: '', spriteBg: 'dark',
   viewStanding: '', viewFighting: '', activeFighting: '', wasRunning: false, comfyStarting: false, lastProgress: -1,
   lastCompletedSeq: null, lastBbpackShown: '',
-  hairBacks: [], hairSubs: [], exprPrompts: {},
+  hairBacks: [], hairSubs: [], exprPrompts: {}, presetRules: { rules: [], custom_presets: [] },
 };
 
 async function api(url, method='GET', body=null, timeoutMs=12000) {
@@ -1497,7 +1540,29 @@ const PROJECT_FIELD_IDS = [
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
 ];
 
-const TAG_EDITOR_IDS = ['partHair', 'partEyes', 'partGloves', 'partTop', 'partBottom', 'partBoots', 'partBodyTags', 'partExtra', 'fightPosePre'];
+const TAG_EDITOR_IDS = ['partHair', 'partEyes', 'partGloves', 'partTop', 'partBottom', 'partBoots', 'partBodyTags', 'partExtra', 'fightPosePre', 'tpRulePos', 'tpRuleNeg'];
+
+function dedupePromptTags(...chunks) {
+  const entries = [];
+  const idxMap = new Map();
+  for (const chunk of chunks) {
+    if (!chunk) continue;
+    for (const tok of splitTopLevelCommas(String(chunk))) {
+      const m = tok.match(/^\((.+):([0-9]+(?:\.[0-9]+)?)\)$/);
+      const core = (m ? m[1] : tok).trim().replace(/\s+/g, ' ').toLowerCase();
+      const w = m ? parseFloat(m[2]) : 1.0;
+      if (!core) continue;
+      if (idxMap.has(core)) {
+        const ei = idxMap.get(core);
+        if (w > entries[ei].w) entries[ei] = { w, tok };
+      } else {
+        idxMap.set(core, entries.length);
+        entries.push({ w, tok });
+      }
+    }
+  }
+  return entries.map(e => e.tok).join(', ');
+}
 
 function splitTopLevelCommas(str) {
   const out = [];
@@ -1551,10 +1616,13 @@ function _commitTagItems(id, items, rerender=true) {
   if (rerender) syncTagEditor(id, true);
   if (id === 'fightPosePre') {
     if (typeof onFightPoseTagInput === 'function') onFightPoseTagInput();
-  } else if (typeof onSharedPromptInput === 'function') {
-    onSharedPromptInput();
+    scheduleSaveProjectState();
+  } else if (id === 'tpRulePos' || id === 'tpRuleNeg') {
+    // Rule form edits stay local until user clicks save.
+  } else {
+    if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
+    scheduleSaveProjectState();
   }
-  scheduleSaveProjectState();
 }
 
 function syncTagEditor(id, reuseLocal=false) {
@@ -1782,6 +1850,15 @@ const TAG_PRESET_GROUPS = {
       ]},
     ],
   },
+  extra: {
+    title: '기타 특징 · 소품 프리셋 · 규칙',
+    targetId: 'partExtra',
+    sections: [
+      { label: '자주 쓰는 소품 (추가 토글)', mode: 'toggle', items: [
+        ['초커', 'choker'], ['땀', 'sweat'], ['반창고', 'bandaid'], ['홍조', 'blush'], ['흉터', 'scar'], ['머리핀', 'hairpin'],
+      ]},
+    ],
+  },
   fight: {
     title: '파이팅 포즈 프리셋',
     targetId: 'fightPosePre',
@@ -1798,10 +1875,230 @@ const TAG_PRESET_GROUPS = {
 };
 
 let _activePresetKey = '';
+let _tpRulesOpen = false;
+let _editingRuleId = '';
+
+function evalPresetRules(parts) {
+  const rules = (state.presetRules && Array.isArray(state.presetRules.rules)) ? state.presetRules.rules : [];
+  if (!rules.length) return { pos: '', neg: '' };
+  const fieldMap = {
+    hair: parts.hair || '',
+    eyes: parts.eyes || '',
+    gloves: parts.gloves || '',
+    top: parts.top || '',
+    bottom: parts.bottom || '',
+    boots: parts.boots || '',
+    body: parts.body_tags || '',
+    extra: parts.extra || '',
+    fight: parts._fight_pose || '',
+  };
+  const posOut = [], negOut = [];
+  const seenP = new Set(), seenN = new Set();
+  for (const r of rules) {
+    const grp = String(r.group || '').toLowerCase();
+    const trig = String(r.trigger || '').trim().toLowerCase();
+    if (!grp || !trig) continue;
+    const tokens = parseTagItems(fieldMap[grp] || '').map(it => it.text.trim().toLowerCase()).filter(Boolean);
+    if (!tokens.some(t => t === trig || t.includes(trig))) continue;
+    for (const tok of splitTopLevelCommas(r.positive || '')) {
+      const k = tok.toLowerCase();
+      if (k && !seenP.has(k)) { seenP.add(k); posOut.push(tok); }
+    }
+    for (const tok of splitTopLevelCommas(r.negative || '')) {
+      const k = tok.toLowerCase();
+      if (k && !seenN.has(k)) { seenN.add(k); negOut.push(tok); }
+    }
+  }
+  return { pos: posOut.join(', '), neg: negOut.join(', ') };
+}
+
+function findRuleForVal(groupKey, val) {
+  const rules = (state.presetRules && Array.isArray(state.presetRules.rules)) ? state.presetRules.rules : [];
+  const vl = String(val || '').trim().toLowerCase();
+  if (!vl) return null;
+  return rules.find(r => r.group === groupKey && r.trigger && (vl === r.trigger.toLowerCase() || vl.includes(r.trigger.toLowerCase()))) || null;
+}
+
+function hasRuleForVal(groupKey, val) {
+  return !!findRuleForVal(groupKey, val);
+}
+
+function loadRuleIntoForm(val, explicitRule=null) {
+  const trigEl = document.getElementById('tpRuleTrigger');
+  const posEl = document.getElementById('tpRulePos');
+  const negEl = document.getElementById('tpRuleNeg');
+  const saveBtn = document.getElementById('btnSaveTpRule');
+  const hit = explicitRule || findRuleForVal(_activePresetKey, val);
+  if (hit) {
+    _editingRuleId = hit.id;
+    if (trigEl) trigEl.value = hit.trigger || '';
+    if (posEl) posEl.value = hit.positive || '';
+    if (negEl) negEl.value = hit.negative || '';
+    if (saveBtn) saveBtn.textContent = '💾 규칙 수정 저장';
+  } else {
+    _editingRuleId = '';
+    if (trigEl) trigEl.value = val || '';
+    if (posEl) posEl.value = '';
+    if (negEl) negEl.value = '';
+    if (saveBtn) saveBtn.textContent = '💾 규칙 저장';
+  }
+  if (typeof syncTagEditor === 'function') {
+    syncTagEditor('tpRulePos', false);
+    syncTagEditor('tpRuleNeg', false);
+  }
+}
+
+function togglePresetRulesPanel(force) {
+  const grp = TAG_PRESET_GROUPS[_activePresetKey];
+  if (!grp) return;
+  _tpRulesOpen = typeof force === 'boolean' ? force : !_tpRulesOpen;
+  const panel = document.getElementById('tpRulesPanel');
+  if (panel) panel.style.display = _tpRulesOpen ? 'flex' : 'none';
+  if (_tpRulesOpen) {
+    const allRules = (state.presetRules && Array.isArray(state.presetRules.rules)) ? state.presetRules.rules : [];
+    const curVal = grp.isFightPreset
+      ? (document.getElementById('fightPosePre')?.value || '')
+      : (document.getElementById(grp.targetId)?.value || '');
+    const curRule = allRules.find(r => r.group === _activePresetKey && hasRuleForVal(_activePresetKey, curVal) && curVal.toLowerCase().includes(String(r.trigger || '').toLowerCase()))
+      || allRules.find(r => r.group === _activePresetKey);
+    if (curRule) loadRuleIntoForm(curRule.trigger, curRule);
+    else {
+      const firstTok = grp.isFightPreset ? '' : (parseTagItems(curVal)[0]?.text || '');
+      loadRuleIntoForm(firstTok, null);
+    }
+    renderPresetRulesPanel();
+  }
+}
+
+async function persistPresetRules(nextData) {
+  const res = await api('/api/preset_rules', 'POST', nextData);
+  state.presetRules = {
+    rules: Array.isArray(res.rules) ? res.rules : [],
+    custom_presets: Array.isArray(res.custom_presets) ? res.custom_presets : [],
+  };
+  renderTagPresetModal();
+  updatePromptPreviews();
+}
+
+function renderPresetRulesPanel() {
+  const listEl = document.getElementById('tpRulesList');
+  if (!listEl) return;
+  const grpKey = _activePresetKey;
+  const allRules = (state.presetRules && Array.isArray(state.presetRules.rules)) ? state.presetRules.rules : [];
+  const rules = allRules.filter(r => r.group === grpKey);
+  listEl.innerHTML = '';
+  if (!rules.length) {
+    listEl.innerHTML = '<span style="font-size:11px;color:var(--muted);">이 파트에 저장된 자동 규칙이 없습니다.</span>';
+    return;
+  }
+  for (const r of rules) {
+    const row = document.createElement('div');
+    row.className = 'rule-row' + (_editingRuleId === r.id ? ' editing' : '');
+    row.onclick = () => {
+      loadRuleIntoForm(r.trigger, r);
+      renderPresetRulesPanel();
+    };
+    const top = document.createElement('div');
+    top.className = 'row';
+    top.style.cssText = 'justify-content:space-between;align-items:center;';
+    const title = document.createElement('span');
+    title.innerHTML = `트리거: <code>${r.trigger}</code>`;
+    const acts = document.createElement('div');
+    acts.className = 'row';
+    acts.style.gap = '4px';
+    const eBtn = document.createElement('button');
+    eBtn.type = 'button';
+    eBtn.style.cssText = 'padding:2px 6px;font-size:10.5px;';
+    eBtn.textContent = '수정';
+    eBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      loadRuleIntoForm(r.trigger, r);
+      renderPresetRulesPanel();
+    };
+    const dBtn = document.createElement('button');
+    dBtn.type = 'button';
+    dBtn.style.cssText = 'padding:2px 6px;font-size:10.5px;color:#fca5a5;border-color:#7f1d1d;';
+    dBtn.textContent = '삭제';
+    dBtn.onclick = async (ev) => {
+      ev.stopPropagation();
+      try {
+        if (_editingRuleId === r.id) loadRuleIntoForm('', null);
+        await persistPresetRules({
+          rules: allRules.filter(x => x.id !== r.id),
+          custom_presets: state.presetRules?.custom_presets || [],
+        });
+      } catch (e) { alert(e.message); }
+    };
+    acts.append(eBtn, dBtn);
+    top.append(title, acts);
+    row.appendChild(top);
+    if (r.positive) {
+      const pDiv = document.createElement('div');
+      pDiv.style.color = '#cbd5e1';
+      pDiv.textContent = `+ Pos: ${r.positive}`;
+      row.appendChild(pDiv);
+    }
+    if (r.negative) {
+      const nDiv = document.createElement('div');
+      nDiv.style.color = '#fca5a5';
+      nDiv.textContent = `- Neg: ${r.negative}`;
+      row.appendChild(nDiv);
+    }
+    listEl.appendChild(row);
+  }
+}
+
+async function savePresetRuleFromForm() {
+  const grpKey = _activePresetKey;
+  if (!grpKey) return;
+  const trigger = document.getElementById('tpRuleTrigger').value.trim();
+  const positive = document.getElementById('tpRulePos').value.trim();
+  const negative = document.getElementById('tpRuleNeg').value.trim();
+  if (!trigger) { alert('트리거 태그를 입력해 주세요.'); return; }
+  const allRules = [...((state.presetRules && state.presetRules.rules) || [])];
+  const id = _editingRuleId || `r_${grpKey}_${Date.now()}`;
+  const entry = { id, group: grpKey, trigger, positive, negative };
+  const idx = allRules.findIndex(r => r.id === id || (r.group === grpKey && String(r.trigger || '').toLowerCase() === trigger.toLowerCase()));
+  if (idx >= 0) allRules[idx] = entry;
+  else allRules.push(entry);
+  try {
+    await persistPresetRules({
+      rules: allRules,
+      custom_presets: state.presetRules?.custom_presets || [],
+    });
+    loadRuleIntoForm('', null);
+  } catch (e) { alert(e.message); }
+}
+
+async function addCustomPresetChip() {
+  const grpKey = _activePresetKey;
+  if (!grpKey || grpKey === 'fight') return;
+  const label = document.getElementById('tpCustomLabel').value.trim();
+  const value = document.getElementById('tpCustomValue').value.trim();
+  const nsfw = !!document.getElementById('tpCustomNsfw').checked;
+  if (!label || !value) { alert('버튼명과 삽입 태그를 모두 입력해 주세요.'); return; }
+  const nextCustom = [...((state.presetRules && state.presetRules.custom_presets) || [])];
+  nextCustom.push({ id: `c_${grpKey}_${Date.now()}`, group: grpKey, section: '사용자 추가', label, value, nsfw });
+  try {
+    await persistPresetRules({
+      rules: state.presetRules?.rules || [],
+      custom_presets: nextCustom,
+    });
+    document.getElementById('tpCustomLabel').value = '';
+    document.getElementById('tpCustomValue').value = '';
+    document.getElementById('tpCustomNsfw').checked = false;
+  } catch (e) { alert(e.message); }
+}
 
 function openTagPresetModal(key) {
   if (!TAG_PRESET_GROUPS[key]) return;
   _activePresetKey = key;
+  _editingRuleId = '';
+  _tpRulesOpen = false;
+  const panel = document.getElementById('tpRulesPanel');
+  if (panel) panel.style.display = 'none';
+  const rbtn = document.getElementById('btnToggleTpRules');
+  if (rbtn) rbtn.style.display = 'inline-block';
   renderTagPresetModal();
   const dlg = document.getElementById('tagPresetModal');
   if (dlg && !dlg.open) dlg.showModal();
@@ -1834,8 +2131,10 @@ function renderTagPresetModal() {
       const btn = document.createElement('button');
       btn.type = 'button';
       const active = grp.isFightPreset ? (curFightKey === val) : curItems.includes(val.toLowerCase());
-      btn.className = 'preset-chip' + (active ? ' active' : '') + (isNsfw ? ' nsfw' : '');
+      const hasRule = !grp.isFightPreset && hasRuleForVal(_activePresetKey, val);
+      btn.className = 'preset-chip' + (active ? ' active' : '') + (isNsfw ? ' nsfw' : '') + (hasRule ? ' has-rule' : '');
       btn.textContent = text;
+      btn.title = hasRule ? '자동 Positive/Negative 규칙 연결됨 (⚙ 규칙 관리에서 확인)' : val;
       btn.onclick = () => {
         if (grp.isFightPreset) {
           applyFightPosePreset(val);
@@ -1844,6 +2143,9 @@ function renderTagPresetModal() {
         } else {
           toggleTagInInput(grp.targetId, val);
         }
+        if (_tpRulesOpen) {
+          loadRuleIntoForm(grp.isFightPreset ? (FIGHT_POSE_PRESETS[val]?.pos || val) : val);
+        }
         renderTagPresetModal();
       };
       grid.appendChild(btn);
@@ -1851,6 +2153,54 @@ function renderTagPresetModal() {
     secDiv.appendChild(grid);
     bodyEl.appendChild(secDiv);
   }
+  const customList = (!grp.isFightPreset && state.presetRules && Array.isArray(state.presetRules.custom_presets))
+    ? state.presetRules.custom_presets.filter(c => c.group === _activePresetKey)
+    : [];
+  if (customList.length) {
+    const secDiv = document.createElement('div');
+    secDiv.className = 'preset-sec';
+    const lbl = document.createElement('div');
+    lbl.className = 'preset-sec-lbl';
+    lbl.textContent = '사용자 추가 프리셋';
+    secDiv.appendChild(lbl);
+    const grid = document.createElement('div');
+    grid.className = 'preset-grid';
+    for (const c of customList) {
+      const wrap = document.createElement('span');
+      wrap.className = 'row';
+      wrap.style.cssText = 'gap:2px;flex-wrap:nowrap;';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = curItems.includes(String(c.value || '').toLowerCase());
+      const hasRule = hasRuleForVal(_activePresetKey, c.value);
+      btn.className = 'preset-chip' + (active ? ' active' : '') + (c.nsfw ? ' nsfw' : '') + (hasRule ? ' has-rule' : '');
+      btn.textContent = c.label;
+      btn.onclick = () => {
+        toggleTagInInput(grp.targetId, c.value);
+        if (_tpRulesOpen) loadRuleIntoForm(c.value);
+        renderTagPresetModal();
+      };
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = '×';
+      del.title = '사용자 프리셋 삭제';
+      del.style.cssText = 'padding:3px 6px;font-size:11px;color:#fca5a5;border-color:#7f1d1d;';
+      del.onclick = async (ev) => {
+        ev.stopPropagation();
+        try {
+          await persistPresetRules({
+            rules: state.presetRules?.rules || [],
+            custom_presets: (state.presetRules?.custom_presets || []).filter(x => x.id !== c.id),
+          });
+        } catch (e) { alert(e.message); }
+      };
+      wrap.append(btn, del);
+      grid.appendChild(wrap);
+    }
+    secDiv.appendChild(grid);
+    bodyEl.appendChild(secDiv);
+  }
+  if (_tpRulesOpen) renderPresetRulesPanel();
 }
 
 const DEFAULT_PRIMARY_WEIGHTS = { partGloves: 1.15, partTop: 1.15, partBottom: 1.15, partBoots: 1.15 };
@@ -2528,6 +2878,13 @@ async function saveProjectStateNow() {
 async function init() {
   initTagEditors();
   const st = await api('/api/status');
+  try {
+    const pr = await api('/api/preset_rules');
+    state.presetRules = {
+      rules: Array.isArray(pr.rules) ? pr.rules : [],
+      custom_presets: Array.isArray(pr.custom_presets) ? pr.custom_presets : [],
+    };
+  } catch (e) { state.presetRules = { rules: [], custom_presets: [] }; }
   state.styles = st.styles;
   state.hairParts = st.hair_parts || { bald_base: false, back: [], bangs: [], sub: [] };
   state.poseVariants = st.pose_variants || { win: [], lose: [] };
@@ -2926,13 +3283,6 @@ function buildDerivedPromptText(slot, tagOverride='') {
   const custom = joinCustomParts(parts, true);
   const slotObj = (state.project?.derived || []).find(d => d.slot === slot);
   const tag = tagOverride || slotObj?.prompt || '<표정 태그>';
-  const custLow = custom.toLowerCase();
-  const noBra = parts.topless || NO_BRA_KEYS.some(k => custLow.includes(k));
-  const addNipples = noBra && !custLow.includes('no nipple') && !custLow.includes('nippleless');
-  const bareExtra = (addNipples && !custLow.includes('nipple')) ? ', nipples' : '';
-  const bareNeg = noBra
-    ? (', sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top' + (addNipples ? ', nippleless, censored, barbie doll anatomy' : ''))
-    : '';
   if (slot === 'fighting_pose') {
     const presetId = document.getElementById('fightPosePreset')?.value || 'high_guard';
     const presetCfg = FIGHT_POSE_PRESETS[presetId];
@@ -2948,19 +3298,21 @@ function buildDerivedPromptText(slot, tagOverride='') {
     }
     const pNeg = presetCfg ? presetCfg.neg : 'arm extended backward, extra arms, extra hands';
     const eyeNeg = plLow.includes('looking at viewer') ? '' : 'looking at viewer, eye contact, ';
+    const rEval = evalPresetRules({ ...parts, _fight_pose: poseOnly });
     return {
-      pos: `${pre}, ${leadStr}, ${custom}${bareExtra}, ${suf}`,
-      neg: `${neg}, ${eyeNeg}cropped, out of frame${pNeg ? ', ' + pNeg : ''}${bareNeg}`,
+      pos: dedupePromptTags(pre, leadStr, custom, rEval.pos, suf),
+      neg: dedupePromptTags(neg, `${eyeNeg}cropped, out of frame`, pNeg, rEval.neg),
     };
   }
   const exprCustom = joinCustomParts(parts, true);
   const exprTag = tagOverride || getExprSlotPrompt(slot) || tag;
   const exprPose = (document.getElementById('exprPosePre')?.value.trim() || DEFAULT_EXPR_POSE);
+  const rEval = evalPresetRules(parts);
   const facingNeg = '(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame';
-  let useNeg = [neg, facingNeg, 'drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi'].filter(Boolean).join(', ') + bareNeg;
-  if (slot === '07_hit' || slot === '08_joy') useNeg += ', (open eyes:1.30), wide-eyed, pupils, iris';
+  let useNeg = dedupePromptTags(neg, facingNeg, 'drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi', rEval.neg);
+  if (slot === '07_hit' || slot === '08_joy') useNeg = dedupePromptTags(useNeg, '(open eyes:1.30), wide-eyed, pupils, iris');
   return {
-    pos: `${pre}, ${exprPose}, ${exprCustom}${bareExtra}, ${exprTag}, ${suf}`,
+    pos: dedupePromptTags(pre, exprPose, exprCustom, rEval.pos, exprTag, suf),
     neg: useNeg,
   };
 }
@@ -2993,7 +3345,7 @@ function buildMotionPromptText(frameName='motion-01', hairOverride='') {
   const gloveTxt = `${gloveCol || 'red'} boxing gloves` + (cuffCol ? `, ${cuffCol} cuffs` : '');
   const bootTxt = bootCol ? `${bootCol} boxing boots` : (matchOutfit ? 'white boxing boots' : 'blue boots');
   const topParts = readCustomParts();
-  const topTxt = topless ? 'topless, bare chest, breasts, nipples, nsfw' : (topParts.top || `${acc} sports bra`);
+  const topTxt = topParts.top || (topless ? 'topless' : `${acc} sports bra`);
   const botTxt = topParts.bottom || (skirt
     ? `${skirtPrompt}, pleated skirt, skirt hem`
     : (matchOutfit ? `${shortsCol} boxing shorts, white trim` : 'cyan shorts'));
@@ -3001,7 +3353,6 @@ function buildMotionPromptText(frameName='motion-01', hairOverride='') {
 
   let hairPos = hairRaw;
   let neg = 'lowres, bad anatomy, extra arms, extra hands, blurry, watermark, text, photorealistic, 3d, chromatic aberration, color fringing, white outline, blue outline, sticker';
-  if (topless) neg += ', sports bra, bra, bandeau, sarashi, chest wrap, bandages, bikini top, tank top, nippleless, censored, barbie doll anatomy';
   if (!['blue', 'cyan', 'teal', 'aqua', 'navy', 'azure', 'indigo'].some(k => hpLow.includes(k))) neg += ', blue hair';
   if (['black', 'dark', 'brunette'].some(k => hpLow.includes(k)) && !['silver', 'grey', 'gray', 'white', 'ash'].some(k => hpLow.includes(k))) neg += ', silver hair, grey hair, gray hair, white hair';
   if (!['ponytail', 'twin', 'tied', 'bun', 'side up', 'side-up', 'half up', 'half-up', 'pigtail', 'updo', 'drill'].some(k => hpLow.includes(k))) {
@@ -3012,9 +3363,16 @@ function buildMotionPromptText(frameName='motion-01', hairOverride='') {
   const ord = mParts.pop();
   const mot = mParts.join('-');
   const motTag = /^\d+$/.test(ord) ? `motion_${mot}, frame_${ord.padStart(2, '0')}` : 'motion_<동작>, frame_<번호>';
+  const rEval = evalPresetRules(topParts);
+  const motPos = dedupePromptTags(
+    `bloomblow_motion, 1girl, female boxer, boxing gloves, facing right, side view, ${motTag}, ${hairPos}, ${outfitTxt}`,
+    rEval.pos,
+    'crisp dark outline, simple background, white background',
+  );
+  const motNeg = dedupePromptTags(neg, rEval.neg);
   return {
-    pos: `bloomblow_motion, 1girl, female boxer, boxing gloves, facing right, side view, ${motTag}, ${hairPos}, ${outfitTxt}, crisp dark outline, simple background, white background`,
-    neg,
+    pos: motPos,
+    neg: motNeg,
   };
 }
 
@@ -3084,17 +3442,19 @@ function updatePromptPreviews() {
       ? 'simple background, white background'
       : `simple background, solid background, no shadow, (${bgKey} background:1.25), no background`;
     const bgNegMap = {
-      green: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, green trim, green laces, green hair tie, green ribbon, green hem, green clothes, green skirt, green bra, green boots, green gloves, green outline, green tint',
-      magenta: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, magenta trim, magenta laces, magenta hair tie, magenta ribbon, magenta hem, magenta clothes, magenta skirt, magenta bra, magenta boots, magenta gloves, magenta outline, pink tint',
-      blue: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, blue trim, blue laces, blue hair tie, blue ribbon, blue hem, blue clothes, blue skirt, blue bra, blue boots, blue gloves, blue outline, blue tint',
+      green: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, green outline, green tint',
+      magenta: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, magenta outline, pink tint',
+      blue: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, blue outline, blue tint',
       white: '',
     };
-    const pos = [basePre, bodyStr, bgPos].filter(Boolean).join(', ');
-    const neg = [
+    const rEval = evalPresetRules(parts);
+    const pos = dedupePromptTags(basePre, bodyStr, rEval.pos, bgPos);
+    const neg = dedupePromptTags(
       document.getElementById('illNeg').value.trim(),
       'punching, throwing punch, extended arm, lunging, crouching, hunched',
       bgNegMap[bgKey] || '',
-    ].filter(Boolean).join(', ');
+      rEval.neg,
+    );
     sEl.textContent = `[Positive]\n${pos}\n\n[Negative]\n${neg}\n(※ 실제 전송 시 헤어/소품 미지정 색상 억제 태그도 앞에 자동 추가 · 배경=${bgKey})`;
   }
   const fEl = document.getElementById('fightPromptPreview');

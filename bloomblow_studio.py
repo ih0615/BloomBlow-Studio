@@ -1567,6 +1567,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_bytes(body, "text/html; charset=utf-8")
             return
 
+        if parsed.path == "/api/preset_rules":
+            self._send_json(gi.load_preset_rules())
+            return
+
         if parsed.path == "/api/status":
             styles, setup_missing = _get_cached_status_meta()
             with _LOCK:
@@ -1787,6 +1791,14 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json(_delete_project_png(body))
             except RuntimeError as exc:
                 self._send_json({"error": str(exc)}, 409)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
+        if parsed.path == "/api/preset_rules":
+            try:
+                saved = gi.save_preset_rules(body if isinstance(body, dict) else {})
+                self._send_json({"ok": True, **saved})
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 400)
             return
