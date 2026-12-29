@@ -395,36 +395,53 @@ def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str, str
     pos_parts = []
     neg_parts = []
     free_outfit = bool(getattr(args, "free_outfit", False))
+    top_p = str(getattr(args, "top_prompt", "") or "").strip()
+    bot_p = str(getattr(args, "bottom_prompt", "") or "").strip()
+    glv_p = str(getattr(args, "gloves_prompt", "") or "").strip()
+    bot_boots_p = str(getattr(args, "boots_prompt", "") or "").strip()
+
     acc = (args.accent_color or "").strip().lower()
     if args.topless:
         pos_parts.append("topless, bare chest, nipples")
         neg_parts.append("sports bra, bra, bandeau, bikini top")
-    elif acc:
+    elif top_p:
+        pos_parts.append(top_p)
+    elif acc and not free_outfit:
         pos_parts.append(f"{acc} sports bra")
 
-    if args.skirt:
+    if bot_p:
+        pos_parts.append(bot_p)
+        if args.skirt:
+            neg_parts.append("boxing shorts")
+    elif args.skirt:
         sp = (args.skirt_prompt or f"{args.shorts_color or args.accent_color or 'white'} pleated skirt").strip()
         pos_parts.append(sp)
         neg_parts.append("boxing shorts")
-    else:
+    elif not free_outfit:
         sc = (args.shorts_color or "").strip().lower()
         if sc:
             pos_parts.append(f"{sc} boxing shorts")
 
-    gc = (args.glove_color or "").strip().lower()
-    if gc:
-        pos_parts.append(f"{gc} boxing gloves")
-    if args.cuff_color:
-        pos_parts.append(f"{args.cuff_color} cuffs")
+    if glv_p:
+        pos_parts.append(glv_p)
+    else:
+        gc = (args.glove_color or "").strip().lower()
+        if gc:
+            pos_parts.append(f"{gc} boxing gloves")
+        if args.cuff_color:
+            pos_parts.append(f"{args.cuff_color} cuffs")
 
-    bc = (args.boot_color or "").strip().lower()
-    if bc:
-        pos_parts.append(f"{bc} boxing boots")
+    if bot_boots_p:
+        pos_parts.append(bot_boots_p)
+    else:
+        bc = (args.boot_color or "").strip().lower()
+        if bc:
+            pos_parts.append(f"{bc} boxing boots")
 
     if free_outfit:
-        if not args.topless:
+        if not args.topless and "sports bra" not in top_p.lower():
             neg_parts.append("sports bra")
-        if not args.skirt:
+        if not args.skirt and "boxing shorts" not in bot_p.lower():
             neg_parts.append("boxing shorts")
 
     body_key = str(getattr(args, "body_type", "standard") or "standard").strip().lower()
