@@ -201,14 +201,24 @@ def _cutout_chromakey_rgba(rgb: np.ndarray, key: str) -> Image.Image:
     bg = np.median(corners, axis=0).astype(np.float32)
     dist = np.linalg.norm(rgb.astype(np.float32) - bg[None, None, :], axis=-1)
     if key == "green":
+        bg_excess = float(bg[1] - max(bg[0], bg[2]))
+    elif key == "blue":
+        bg_excess = float(bg[2] - max(bg[0], bg[1]))
+    else:
+        bg_excess = float(min(bg[0], bg[2]) - bg[1])
+    # If the model ignored the requested chroma key and drew a neutral/white backdrop,
+    # never run interior chroma-distance keying (it punches out white gloves and skin highlights).
+    if bg_excess < 25.0:
+        return _cutout_flat_bg_rgba(rgb, tol=30.0)
+    if key == "green":
         excess = gf - np.maximum(rf, bf)
-        is_core = (dist < 40.0) | ((excess > 35.0) & (gf > 95.0))
+        is_core = ((dist < 40.0) & (excess > 28.0)) | ((excess > 35.0) & (gf > 95.0))
         # Shaded olive ground shadows only count when connected to the image border.
         is_soft = is_core | ((excess > 18.0) & (gf > 65.0))
     elif key == "blue":
         # Tight thresholds avoid eating cool blue-grey shading on white shorts/boots.
         excess = bf - np.maximum(rf, gf)
-        is_core = (dist < 36.0) | ((excess > 42.0) & (bf > 105.0))
+        is_core = ((dist < 36.0) & (excess > 28.0)) | ((excess > 42.0) & (bf > 105.0))
         is_soft = is_core
     else:  # magenta
         excess = np.minimum(rf, bf) - gf

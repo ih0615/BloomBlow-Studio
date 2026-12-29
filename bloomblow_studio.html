@@ -426,7 +426,7 @@
       </div>
       <div class="field">
         <label>크로마키 배경색 (스탠딩 · 파이팅 · 표정 · 모션 공통 · 생성 직후 투명 RGBA)</label>
-        <select id="chromaBg" onchange="scheduleSaveProjectState();">
+        <select id="chromaBg" onchange="updatePromptPreviews(); scheduleSaveProjectState();">
           <option value="auto" selected>자동 선택 (팔레트 충돌 없는 색 · 표정은 마젠타 대신 흰색 ToonOut)</option>
           <option value="green">초록 (green)</option>
           <option value="magenta">마젠타 (magenta)</option>
@@ -558,7 +558,7 @@
         </div>
         <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">결합된 프롬프트 보기</summary>
-          <pre id="standingFullPromptPreview" class="logs" style="margin-top:6px;max-height:95px;white-space:pre-wrap;"></pre>
+          <pre id="standingFullPromptPreview" class="logs" style="margin-top:6px;max-height:160px;white-space:pre-wrap;"></pre>
         </details>
         <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">스탠딩 기본 구도 · 시선 (스탠딩 전용 기본값 — 필요 시 펼쳐 수정)</summary>
@@ -585,7 +585,7 @@
           </div>
           <div class="field" style="width:66px;">
             <label>생성 수</label>
-            <select id="illBatchCount" title="연속 시드 생성 (장수)">
+            <select id="illBatchCount" title="랜덤 시드 다중 생성 (장수)">
               <option value="1" selected>1장</option>
               <option value="2">2장</option>
               <option value="4">4장</option>
@@ -672,7 +672,7 @@
           <div class="field" style="width:96px;"><label>IP Weight</label><input id="derIp" type="number" step="0.05" value="0.60" /></div>
           <div class="field" style="width:66px;">
             <label>생성 수</label>
-            <select id="fightBatchCount" title="연속 시드 생성 (장수)">
+            <select id="fightBatchCount" title="랜덤 시드 다중 생성 (장수)">
               <option value="1" selected>1장</option>
               <option value="2">2장</option>
               <option value="4">4장</option>
@@ -2814,7 +2814,7 @@ function readCustomParts() {
     hair_back: '',
     hair_bangs: '',
     eyes: document.getElementById('partEyes')?.value.trim() || '',
-    top: topless && NO_BRA_KEYS.some(k => top.toLowerCase().includes(k)) ? '' : top,
+    top,
     topless,
     body: 'standard',
     body_tags: document.getElementById('partBodyTags')?.value.trim() || '',
@@ -2841,7 +2841,7 @@ function joinCustomParts(parts, includeLower=true) {
   const bodyTag = BODY_PROMPT_TAGS[parts.body] || '';
   const { bodyCsv: extraBody, otherCsv: extraOther } = splitBodyExtraTags(parts.extra || '');
   const bodyFront = [bodyTag, parts.body_tags || '', extraBody].map(s => (s || '').trim()).filter(Boolean).join(', ');
-  const topStr = parts.topless ? 'topless' : parts.top;
+  const topStr = parts.top || (parts.topless ? 'topless' : '');
   const seq = includeLower
     ? [bodyFront, topStr, parts.bottom, parts.hair, parts.eyes, parts.gloves, parts.boots]
     : [parts.hair, parts.eyes, bodyFront, topStr];
@@ -2992,10 +2992,11 @@ function buildMotionPromptText(frameName='motion-01', hairOverride='') {
   const bootCol = colorLabel(readColorValue('motBoot', 'motBootHex'), colorNames);
   const gloveTxt = `${gloveCol || 'red'} boxing gloves` + (cuffCol ? `, ${cuffCol} cuffs` : '');
   const bootTxt = bootCol ? `${bootCol} boxing boots` : (matchOutfit ? 'white boxing boots' : 'blue boots');
-  const topTxt = topless ? 'topless, bare chest, breasts, nipples, nsfw' : `${acc} sports bra`;
-  const botTxt = skirt
+  const topParts = readCustomParts();
+  const topTxt = topless ? 'topless, bare chest, breasts, nipples, nsfw' : (topParts.top || `${acc} sports bra`);
+  const botTxt = topParts.bottom || (skirt
     ? `${skirtPrompt}, pleated skirt, skirt hem`
-    : (matchOutfit ? `${shortsCol} boxing shorts, white trim` : 'cyan shorts');
+    : (matchOutfit ? `${shortsCol} boxing shorts, white trim` : 'cyan shorts'));
   const outfitTxt = `${topTxt}, ${botTxt}, ${bootTxt}, ${gloveTxt}`;
 
   let hairPos = hairRaw;
@@ -3068,8 +3069,33 @@ function updatePromptPreviews() {
   const sEl = document.getElementById('standingFullPromptPreview');
   if (sEl) {
     const basePre = [document.getElementById('illBasePre').value.trim(), document.getElementById('standPosePre').value.trim()].filter(Boolean).join(', ');
-    const suf = document.getElementById('illBasePost').value.trim() || 'simple background, white background';
-    sEl.textContent = [basePre, joinCustomParts(readCustomParts(), true), suf].filter(Boolean).join(', ');
+    const parts = readCustomParts();
+    const bodyStr = joinCustomParts(parts, true);
+    const bgMode = document.getElementById('chromaBg')?.value || 'auto';
+    const pal = [parts.hair, parts.eyes, parts.top, parts.bottom, parts.gloves, parts.boots, parts.body_tags, parts.extra].join(' ').toLowerCase();
+    let bgKey = bgMode;
+    if (bgMode === 'auto') {
+      if (!['green', 'lime', 'emerald', 'olive', 'teal', 'mint', 'aqua'].some(t => pal.includes(t))) bgKey = 'green';
+      else if (!['pink', 'magenta', 'purple', 'violet', 'lavender', 'rose', 'fuchsia', 'red', 'crimson', 'maroon'].some(t => pal.includes(t))) bgKey = 'magenta';
+      else if (!['blue', 'navy', 'cyan', 'aqua', 'teal', 'azure', 'indigo'].some(t => pal.includes(t))) bgKey = 'blue';
+      else bgKey = 'white';
+    }
+    const bgPos = bgKey === 'white'
+      ? 'simple background, white background'
+      : `simple background, solid background, no shadow, (${bgKey} background:1.25), no background`;
+    const bgNegMap = {
+      green: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, green trim, green laces, green hair tie, green ribbon, green hem, green clothes, green skirt, green bra, green boots, green gloves, green outline, green tint',
+      magenta: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, magenta trim, magenta laces, magenta hair tie, magenta ribbon, magenta hem, magenta clothes, magenta skirt, magenta bra, magenta boots, magenta gloves, magenta outline, pink tint',
+      blue: 'white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, blue trim, blue laces, blue hair tie, blue ribbon, blue hem, blue clothes, blue skirt, blue bra, blue boots, blue gloves, blue outline, blue tint',
+      white: '',
+    };
+    const pos = [basePre, bodyStr, bgPos].filter(Boolean).join(', ');
+    const neg = [
+      document.getElementById('illNeg').value.trim(),
+      'punching, throwing punch, extended arm, lunging, crouching, hunched',
+      bgNegMap[bgKey] || '',
+    ].filter(Boolean).join(', ');
+    sEl.textContent = `[Positive]\n${pos}\n\n[Negative]\n${neg}\n(※ 실제 전송 시 헤어/소품 미지정 색상 억제 태그도 앞에 자동 추가 · 배경=${bgKey})`;
   }
   const fEl = document.getElementById('fightPromptPreview');
   if (fEl) {
@@ -3770,14 +3796,26 @@ function showPending(label) {
   pf.style.width = '100%';
 }
 
+function pickRandomSeeds(count) {
+  const used = new Set();
+  const out = [];
+  while (out.length < count) {
+    const s = Math.floor(1 + Math.random() * 99999999);
+    if (!used.has(s)) { used.add(s); out.push(s); }
+  }
+  return out;
+}
+
 async function runIllust() {
   try {
-    saveProjectStateNow();
     const count = Math.max(1, Number(document.getElementById('illBatchCount')?.value || 1));
-    const baseSeed = Number(document.getElementById('illSeed').value || 42);
-    showPending(count > 1 ? `스탠딩 ${count}장 연속 생성 요청 중...` : '스탠딩 일러스트 생성 요청 중...');
-    for (let i = 0; i < count; i++) {
-      const ov = count > 1 ? { seed: baseSeed + i, output_name: `standing_seed${baseSeed + i}.png` } : {};
+    const seedEl = document.getElementById('illSeed');
+    const seeds = count > 1 ? pickRandomSeeds(count) : [Number(seedEl.value || 42)];
+    if (count > 1 && seedEl) seedEl.value = seeds[0];
+    saveProjectStateNow();
+    showPending(count > 1 ? `스탠딩 ${count}장 랜덤 시드 생성 요청 중...` : '스탠딩 일러스트 생성 요청 중...');
+    for (const s of seeds) {
+      const ov = count > 1 ? { seed: s, output_name: `standing_seed${s}.png` } : {};
       await api('/api/workflow/illust', 'POST', illustPayload(ov));
     }
     await poll();
@@ -3813,14 +3851,16 @@ function derivedPayload(slotsList, overrides={}) {
 
 async function runFightingPose() {
   try {
-    saveProjectStateNow();
     const count = Math.max(1, Number(document.getElementById('fightBatchCount')?.value || 1));
-    const baseSeed = Number(document.getElementById('derSeed').value || 1000);
+    const seedEl = document.getElementById('derSeed');
+    const seeds = count > 1 ? pickRandomSeeds(count) : [Number(seedEl.value || 1000)];
+    if (count > 1 && seedEl) seedEl.value = seeds[0];
     const slotPrompt = document.getElementById('fightPosePre').value.trim();
-    showPending(count > 1 ? `파이팅 포즈 ${count}장 연속 생성 요청 중...` : '파이팅 포즈 생성 요청 중...');
-    for (let i = 0; i < count; i++) {
+    saveProjectStateNow();
+    showPending(count > 1 ? `파이팅 포즈 ${count}장 랜덤 시드 생성 요청 중...` : '파이팅 포즈 생성 요청 중...');
+    for (const s of seeds) {
       await api('/api/workflow/derived', 'POST', derivedPayload(['fighting_pose'], {
-        seed: baseSeed + i,
+        seed: s,
         slot_prompt: slotPrompt,
       }));
     }

@@ -143,8 +143,6 @@ def parse_custom_parts(custom_prompt: str = "", raw_parts: dict | None = None) -
         out["hair_back"] = str(raw_parts.get("hair_back") or "").strip()
         out["hair_bangs"] = str(raw_parts.get("hair_bangs") or "").strip()
         out["topless"] = bool(raw_parts.get("topless", False)) or gmf.detect_topless(out["top"])
-        if out["topless"] and gmf.detect_topless(out["top"]):
-            out["top"] = ""
         out["body"] = normalize_body_type(raw_parts.get("body"))
         return out
 
@@ -253,8 +251,9 @@ def join_custom_parts(
     top_w = (1.18, 1.15) if balanced else (1.30, 1.10)
     bot_w = (1.18, 1.24) if balanced else (1.30, 1.26)
     sub_w = (1.15, 1.20) if balanced else (1.25, 1.15)
-    top_str = "topless" if parts.get("topless") else (
-        _emph_color_part(parts.get("top", ""), *top_w) if (emphasize_parts and parts.get("top")) else parts.get("top", "")
+    top_raw = str(parts.get("top") or "").strip()
+    top_str = (top_raw or "topless") if parts.get("topless") else (
+        _emph_color_part(top_raw, *top_w) if (emphasize_parts and top_raw) else top_raw
     )
     bot_str, glv_str, bts_str = "", "", ""
     if include_lower:
@@ -737,6 +736,22 @@ def _cutout_illust_chroma(
         return cutout_portrait_clean(im, comfy_dir=comfy_dir)
     import generate_union_motion as gum
     rgb = np.asarray(im.convert("RGB"))
+    corners = np.concatenate([
+        rgb[:16, :16].reshape(-1, 3), rgb[:16, -16:].reshape(-1, 3),
+        rgb[-16:, :16].reshape(-1, 3), rgb[-16:, -16:].reshape(-1, 3),
+    ], axis=0)
+    bg = np.median(corners, axis=0).astype(np.float32)
+    if key == "green":
+        bg_excess = float(bg[1] - max(bg[0], bg[2]))
+    elif key == "blue":
+        bg_excess = float(bg[2] - max(bg[0], bg[1]))
+    else:
+        bg_excess = float(min(bg[0], bg[2]) - bg[1])
+    # Fallback to ToonOut when the model ignored the chroma key and drew a white/neutral backdrop.
+    if bg_excess < 25.0:
+        if is_expr:
+            return cutout_expr_clean(im, expr_model, anchor_alpha=anchor_alpha)
+        return cutout_portrait_clean(im, comfy_dir=comfy_dir)
     chroma_im = gum._cutout_chromakey_rgba(rgb, key)
     if is_expr and key == "magenta" and expr_model:
         try:
@@ -1209,7 +1224,7 @@ def run_standing(
     body_type = normalize_body_type(params.get("body_type") or parts_obj.get("body"))
     parts_obj["body"] = body_type
     custom_str = join_custom_parts(parts_obj, include_lower=True) or params.get("custom_prompt", "").strip()
-    stand_body_str = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True) or custom_str
+    stand_body_str = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=False) or custom_str
     cust_low = custom_str.lower()
     no_bra = bool(parts_obj.get("topless")) or gmf.detect_topless(custom_str)
     add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
@@ -1512,7 +1527,7 @@ def run_derived(
                 lead_parts.append(pose_only)
                 lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
-            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False, balanced=True) or custom
+            fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=False, garments_first=False, balanced=True) or custom
             fight_bg_suffix = _CHROMA_BG_PROMPTS[fight_bg_key]
             pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {fight_bg_suffix}"
             preset_neg = preset_cfg.get("neg", "")
