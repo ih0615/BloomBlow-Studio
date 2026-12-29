@@ -429,8 +429,9 @@ def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str, str
 
     body_key = str(getattr(args, "body_type", "standard") or "standard").strip().lower()
     body_tag = {"slim": "slim", "slender": "slender, thin"}.get(body_key, "")
+    explicit_body = str(getattr(args, "body_tags", "") or "").strip()
     extra_body, extra_other = _gi.split_body_tags(args.extra or "")
-    body_front = ", ".join(s for s in (body_tag, extra_body) if s and s.strip())
+    body_front = ", ".join(s for s in (body_tag, explicit_body, extra_body) if s and s.strip())
     if include_eyes and args.eye_color:
         pos_parts.append(f"{args.eye_color} eyes")
     return body_front, ", ".join(pos_parts), extra_other, ", ".join(neg_parts)
@@ -468,7 +469,19 @@ def run_union_motion_job(
     hair_pos = (args.hair_prompt or "").strip()
     bg_key = _pick_chroma_bg(args)
     bg_pos = f"({bg_key} background:1.35), no background"
-    bg_neg = "black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background" if bg_key == "white" else "white background, black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background"
+    _bleed_negs = {
+        "green": "green trim, green laces, green hair tie, green ribbon, green hem, green outline, green tint",
+        "magenta": "magenta trim, magenta laces, magenta hair tie, magenta ribbon, magenta hem, magenta outline, pink tint",
+        "blue": "blue trim, blue laces, blue hair tie, blue ribbon, blue hem, blue outline, blue tint",
+    }.get(bg_key, "")
+    bg_neg = (
+        "black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background"
+        if bg_key == "white"
+        else ", ".join(filter(None, [
+            "white background, black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background",
+            _bleed_negs,
+        ]))
+    )
     picked_variants = {
         "win": _resolve_variant_choice("win", getattr(args, "win_pose", "default"), int(args.seed)),
         "lose": _resolve_variant_choice("lose", getattr(args, "lose_pose", "default"), int(args.seed)),

@@ -180,6 +180,14 @@
   .expr-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .expr-grid .sprite-card { padding: 4px; gap: 3px; }
   .expr-grid .sprite-meta { font-size: 10px; }
+  .expr-prompt-box { background: #141720; border: 1px solid var(--border); border-radius: 6px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px; }
+  .expr-prompt-list { display: flex; flex-direction: column; gap: 5px; }
+  .expr-prompt-row { display: grid; grid-template-columns: 112px 1fr auto; gap: 6px; align-items: center; }
+  .expr-prompt-row label { font-size: 11px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .expr-prompt-row.modified label { color: #93c5fd; font-weight: 600; }
+  .expr-prompt-row input { font-size: 11px; padding: 4px 7px; width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .expr-prompt-row button.expr-reset { padding: 3px 7px; font-size: 11px; color: var(--muted); }
+  .expr-prompt-row button.expr-reset:disabled { opacity: 0.35; cursor: default; }
   .sprite-card {
     background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px;
     display: flex; flex-direction: column; gap: 6px; cursor: pointer; transition: border-color .15s;
@@ -256,6 +264,25 @@
     background: #1d293b; border: 1px dashed #3b82f6; color: #93c5fd; cursor: pointer;
   }
   .tag-editor-foot button.tag-add:hover { background: #24354e; }
+  .field-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; }
+  .field-head label { margin: 0; }
+  button.preset-open {
+    padding: 2px 8px; font-size: 11px; border-radius: 4px;
+    background: #1b2434; border: 1px solid #334155; color: #93c5fd; cursor: pointer; white-space: nowrap;
+  }
+  button.preset-open:hover { background: #24324a; }
+  .preset-sec { padding: 8px 0; border-top: 1px solid var(--border); }
+  .preset-sec:first-child { border-top: none; padding-top: 2px; }
+  .preset-sec-lbl { font-size: 11px; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
+  .preset-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  button.preset-chip {
+    padding: 5px 10px; font-size: 12px; border-radius: 6px;
+    background: #1b202c; border: 1px solid #333d52; color: var(--text); cursor: pointer;
+  }
+  button.preset-chip:hover { background: #252d40; }
+  button.preset-chip.active { background: #1e3a5f; border-color: #38bdf8; color: #e0f2fe; font-weight: 600; }
+  button.preset-chip.nsfw { color: #f87171; border-color: #7f1d1d; }
+  button.preset-chip.nsfw.active { background: #450a0a; border-color: #ef4444; color: #fecaca; }
 </style>
 </head>
 <body>
@@ -377,7 +404,7 @@
       </div>
       <div style="font-size:11px;color:var(--muted);line-height:1.6;">
         • <b>프로그램 내장 관리:</b> <code>assets/the-seed</code>(소체 10종) · <code>loras/</code>(BloomBlow 일러/모션 LoRA)<br/>
-        • <b>ComfyUI 자동 세팅 대상:</b> <code>comfyui-ipadapter</code> · <code>comfyui_controlnet_aux</code> 노드 + <code>waiIllustriousSDXL_v170</code> · <code>xinsir-controlnet-union-sdxl-1.0</code> · <code>CLIP-ViT-H-14</code> · <code>ip_adapter_Noobtest_800000</code> · <code>controlnet-canny-sdxl-1.0</code> (백업: <code>animagine-xl-3.1</code> · <code>ip-adapter-plus_sdxl_vit-h</code>) · <code>BiRefNet-ToonOut</code> · <code>isnet-anime</code> (표정/모션 누끼)
+        • <b>ComfyUI 자동 세팅 대상:</b> <code>comfyui-ipadapter</code> · <code>comfyui_controlnet_aux</code> 노드 + <code>waiIllustriousSDXL_v170</code> · <code>xinsir-controlnet-union-sdxl-1.0</code> · <code>CLIP-ViT-H-14</code> · <code>ip_adapter_Noobtest_800000</code> · <code>controlnet-canny-sdxl-1.0</code> · <code>BiRefNet-ToonOut</code> · <code>isnet-anime</code> (표정/모션 누끼)
       </div>
     </div>
 
@@ -388,15 +415,24 @@
       </div>
       <div class="field" style="margin-bottom:6px;">
         <label>생성 엔진 (체크포인트 · LoRA · IP-Adapter 자동 연동)</label>
-        <select id="engineSelect" onchange="onEngineChange()">
-          <option value="wai17" selected>WAI-illustrious-SDXL v170 (추천 · NOOB-IPA)</option>
-          <option value="animagine31">Animagine XL 3.1 (레거시 백업)</option>
-        </select>
+        <div style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:12px;color:#e2e8f0;">
+          <b>WAI-illustrious-SDXL v170</b> <span style="color:var(--muted);font-size:11px;margin-left:6px;">(NOOB-IPA · Union Pose/Depth)</span>
+        </div>
       </div>
       <div class="grid3">
         <div class="field"><label>Steps</label><input id="illSteps" type="number" value="26" /></div>
         <div class="field"><label>CFG</label><input id="illCfg" type="number" step="0.5" value="5.5" /></div>
         <div class="field"><label>LoRA 강도</label><input id="illLora" type="number" step="0.05" value="0.80" /></div>
+      </div>
+      <div class="field">
+        <label>크로마키 배경색 (스탠딩 · 파이팅 · 표정 · 모션 공통 · 생성 직후 투명 RGBA)</label>
+        <select id="chromaBg" onchange="scheduleSaveProjectState();">
+          <option value="auto" selected>자동 선택 (팔레트 충돌 없는 색 · 표정은 마젠타 대신 흰색 ToonOut)</option>
+          <option value="green">초록 (green)</option>
+          <option value="magenta">마젠타 (magenta)</option>
+          <option value="blue">파랑 (blue)</option>
+          <option value="white">흰색 (white · BiRefNet-ToonOut)</option>
+        </select>
       </div>
       <div class="field">
         <label>공통 기본 접두 (일러스트 공통 트리거)</label>
@@ -426,7 +462,7 @@
           <span id="standStageName">스탠딩 미리보기</span>
           <span class="tag">휠 스크롤: 이전/다음 전환 · 클릭: 재뽑기</span>
         </div>
-        <div id="standStage" class="pick-stage" onwheel="wheelPick('standing', event)" onclick="openActivePickModal('standing')">
+        <div id="standStage" class="pick-stage sprite-bg-box" onwheel="wheelPick('standing', event)" onclick="openActivePickModal('standing')">
           <span style="color:#64748b;font-size:12px;">오른쪽에서 스탠딩을 생성하면 여기에 크게 표시됩니다.</span>
         </div>
         <div class="row" style="justify-content:space-between;">
@@ -440,6 +476,11 @@
             <button onclick="openActivePickModal('standing')">⚙ 상세 · 재뽑기</button>
             <button id="btnDelStanding" onclick="deleteViewing('standing')" style="color:#fca5a5;border-color:#7f1d1d;">🗑 삭제</button>
           </div>
+        </div>
+        <div class="row" style="justify-content:flex-end;gap:6px;">
+          <button id="btnAiCleanStanding" onclick="runPortraitAiClean('standing')" title="CPU(ONNX)로 배경을 투명 RGBA로 제거 (원본 자동 백업)">✨ 배경 제거 (CPU)</button>
+          <button id="btnAiRevertStanding" onclick="runPortraitAiRevert('standing')" style="display:none;" title="배경 제거/편집 직전 원본으로 복구">↩ 원복</button>
+          <button id="btnEditStandingAlpha" onclick="openPortraitAlphaEditor('standing')" title="확대/축소 알파 지우개 · 복구 브러시">🖌 알파 지우개</button>
         </div>
       </div>
 
@@ -455,202 +496,69 @@
           <label>내 캐릭터 외형 · 의상 (파트별 입력 — 2·3·4·5단계 자동 공유)</label>
           <div style="display:flex;flex-direction:column;gap:7px;background:#141720;border:1px solid var(--border);border-radius:6px;padding:9px;">
             <div class="field">
-              <label>머리 색 · 질감 · 추가 태그 (자유 입력 — 아래 파츠 선택과 분리 관리)</label>
+              <div class="field-head">
+                <label>머리 색 · 질감 · 추가 태그 (자유 입력)</label>
+                <button type="button" class="preset-open" onclick="openTagPresetModal('hair')">프리셋</button>
+              </div>
               <input id="partHair" value="blonde hair, wavy hair" placeholder="예: red hair, wavy hair, hair ribbon" oninput="onSharedPromptInput()" />
-              <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                <span style="font-size:10px;color:var(--muted);margin:0 2px;">색:</span>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','blonde hair')">금발</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','black hair')">흑발</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','brown hair')">갈발</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','silver hair')">은발</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','pink hair')">분홍</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','blue hair')">파랑</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','red hair')">빨강</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','mint green hair')">민트</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','purple hair')">보라</button>
-              </div>
-              <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                <span style="font-size:10px;color:var(--muted);margin:0 2px;">모양:</span>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','long hair')">긴머리</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','short bob')">단발</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','high ponytail')">포니테일</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','twin tails')">트윈테일</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','wavy hair')">웨이브</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','straight hair')">생머리</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','twin braids')">땋은머리</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','twin drills')">드릴</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','double bun')">트윈번</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','wolf cut')">울프컷</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','ahoge')">아호게</button>
-                <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partHair','hair ribbon')">리본</button>
-              </div>
             </div>
             <div class="grid2">
               <div class="field">
-                <label>뒷머리 파츠 (복수 조합 가능)</label>
-                <div class="row" style="gap:6px;flex-wrap:nowrap;">
-                  <button type="button" id="btnPickPartBacks" onclick="openHairPartsModal('back', 'part')" style="white-space:nowrap;">뒷머리 선택 (0)</button>
-                  <span id="partHairBacksSummary" style="font-size:11.5px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">미선택 (레거시 소체 13종)</span>
+                <div class="field-head">
+                  <label>눈</label>
+                  <button type="button" class="preset-open" onclick="openTagPresetModal('eyes')">프리셋</button>
                 </div>
-              </div>
-              <div class="field">
-                <label>앞머리 파츠 (모듈 · 2~5단계 공통)</label>
-                <select id="partHairBangs" onchange="onPartModularHairChange()"></select>
-              </div>
-            </div>
-            <div class="field">
-              <label>서브 파츠 (69프레임 · 복수 선택)</label>
-              <div class="row" style="gap:6px;flex-wrap:nowrap;">
-                <button type="button" id="btnPickPartSubs" onclick="openHairPartsModal('sub', 'part')" style="white-space:nowrap;">서브 선택 (0)</button>
-                <span id="partHairSubsSummary" style="font-size:11.5px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">미선택</span>
-              </div>
-            </div>
-            <div class="field" style="background:#0f131b;border:1px solid var(--border);border-radius:5px;padding:6px 8px;">
-              <label style="margin:0 0 2px;font-size:11px;color:#93c5fd;">최종 헤어 프롬프트 미리보기 (자동 조합 · 생성 시 전송)</label>
-              <div id="partHairComposedPreview" style="font-size:11.5px;color:#cbd5e1;word-break:break-word;"></div>
-            </div>
-            <div class="grid2">
-              <div class="field">
-                <label>눈</label>
                 <input id="partEyes" value="blue eyes" oninput="onSharedPromptInput()" />
-                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','blue eyes')">파랑</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','red eyes')">빨강</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','amber eyes')">금·호박</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','green eyes')">초록</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','purple eyes')">보라</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','brown eyes')">갈색</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','black eyes')">검정</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partEyes','pink eyes')">분홍</button>
-                </div>
               </div>
               <div class="field">
-                <label>복싱 글러브 · 커프</label>
-                <input id="partGloves" value="(red boxing gloves:1.15), black cuffs" placeholder="예: white boxing gloves, navy cuffs" oninput="onSharedPromptInput()" />
-                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','red boxing gloves')">빨강</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','blue boxing gloves')">파랑</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','black boxing gloves')">검정</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','white boxing gloves')">흰색</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','yellow boxing gloves')">노랑</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','green boxing gloves')">초록</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','navy boxing gloves')">남색</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','pink boxing gloves')">분홍</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partGloves','purple boxing gloves')">보라</button>
-                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">커프:</span>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','black cuffs')">검정커프</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','white cuffs')">흰커프</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','red cuffs')">빨강커프</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','navy cuffs')">남색커프</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partGloves','blue cuffs')">파랑커프</button>
+                <div class="field-head">
+                  <label>복싱 글러브 · 커프</label>
+                  <button type="button" class="preset-open" onclick="openTagPresetModal('gloves')">프리셋</button>
                 </div>
+                <input id="partGloves" value="(red boxing gloves:1.15), black cuffs" placeholder="예: white boxing gloves, navy cuffs" oninput="onSharedPromptInput()" />
               </div>
             </div>
             <div class="grid2">
               <div class="field">
-                <div class="row" style="justify-content:space-between;align-items:center;">
-                  <label style="margin:0;">상의</label>
-                  <label class="row" style="gap:4px;font-size:11px;color:var(--warn);margin:0;cursor:pointer;">
-                    <input id="partTopless" type="checkbox" onchange="syncPartTopState(); onSharedPromptInput();" /> 상의 없음 (topless)
-                  </label>
+                <div class="field-head">
+                  <label>상의</label>
+                  <button type="button" class="preset-open" onclick="openTagPresetModal('top')">프리셋</button>
                 </div>
                 <input id="partTop" value="(black sports bra:1.15), white trim" placeholder="예: navy sports bra, white trim" oninput="onSharedPromptInput()" />
-                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','black sports bra')">검정 스포츠브라</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','white tank top')">흰 탱크탑</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','black crop top')">검정 크롭탑</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','red bikini top')">비키니탑</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','sarashi')">붕대(사라시)</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','white sundress')">흰 원피스</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partTop','navy swimsuit')">수영복</button>
-                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">트림:</span>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','white trim')">흰트림</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','black trim')">검정트림</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','red trim')">빨강트림</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','navy trim')">남색트림</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partTop','gold trim')">금색트림</button>
-                </div>
               </div>
               <div class="field">
-                <label>하의</label>
-                <input id="partBottom" value="(black boxing shorts:1.15), white waistband" placeholder="예: white pleated miniskirt, navy waistband" oninput="onSharedPromptInput()" />
-                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','black boxing shorts')">검정 반바지</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','white pleated miniskirt')">흰 주름치마</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','red plaid pleated miniskirt')">체크 치마</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','denim shorts')">청 핫팬츠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','black leggings')">레깅스</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBottom','bottomless')">하의 없음</button>
-                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">허리·줄:</span>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','white waistband')">흰허리띠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','black waistband')">검정허리띠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','navy waistband')">남색허리띠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','red waistband')">빨강허리띠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','white trim')">흰줄</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','red stripe')">빨강줄</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBottom','navy stripe')">남색줄</button>
+                <div class="field-head">
+                  <label>하의</label>
+                  <button type="button" class="preset-open" onclick="openTagPresetModal('bottom')">프리셋</button>
                 </div>
+                <input id="partBottom" value="(black boxing shorts:1.15), white waistband" placeholder="예: white pleated miniskirt, navy waistband" oninput="onSharedPromptInput()" />
               </div>
             </div>
             <div class="grid2">
               <div class="field">
-                <label>신발 (본체 · 끈 · 밑창)</label>
-                <input id="partBoots" value="(white boxing boots:1.15), red laces, red soles" placeholder="예: white boxing boots, navy laces, navy soles" oninput="onSharedPromptInput()" />
-                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','white boxing boots')">흰 부츠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','black boxing boots')">검정 부츠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','red boxing boots')">빨강 부츠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','blue boxing boots')">파랑 부츠</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="setInputVal('partBoots','barefoot')">맨발</button>
-                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">끈·밑창:</span>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','white laces')">흰끈</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','black laces')">검정끈</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','red laces')">빨강끈</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','navy laces')">남색끈</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','white soles')">흰밑창</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','black soles')">검정밑창</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','red soles')">빨강밑창</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partBoots','navy soles')">남색밑창</button>
+                <div class="field-head">
+                  <label>신발 (본체 · 끈 · 밑창)</label>
+                  <button type="button" class="preset-open" onclick="openTagPresetModal('boots')">프리셋</button>
                 </div>
+                <input id="partBoots" value="(white boxing boots:1.15), red laces, red soles" placeholder="예: white boxing boots, navy laces, navy soles" oninput="onSharedPromptInput()" />
               </div>
               <div class="field">
-                <label>체형 (스탠딩 · 파생 · 모션 공유)</label>
-                <select id="partBody" onchange="onSharedPromptInput()">
-                  <option value="standard">기본 (표준 소체)</option>
-                  <option value="slim">슬림 (약간 가늘게 · -2px)</option>
-                  <option value="slender">슬렌더 (가늘게 · -4px)</option>
-                </select>
-                <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap;">
-                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">가슴:</span>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','flat chest')">빈유</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','small breasts')">작은가슴</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','medium breasts')">보통</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','large breasts')">큰가슴</button>
-                  <span style="font-size:10px;color:var(--muted);margin:0 2px;">실루엣:</span>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','slender')">슬렌더</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','narrow waist')">잘록허리</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','curvy')">글래머</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','wide hips')">넓은골반</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','thick thighs')">탄탄허벅지</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','muscular')">근육질</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','toned')">탄탄</button>
-                  <button type="button" style="padding:2px 6px;font-size:11px;" onclick="toggleTagInInput('partExtra','abs')">복근</button>
+                <div class="field-head">
+                  <label>체형</label>
+                  <button type="button" class="preset-open" onclick="openTagPresetModal('body')">프리셋</button>
                 </div>
+                <input id="partBodyTags" placeholder="예: slender, medium breasts" oninput="onSharedPromptInput()" />
               </div>
             </div>
             <div class="field">
-              <label>기타 특징 · 소품 (선택 · 자유 입력)</label>
-              <input id="partExtra" placeholder="예: choker, scar on cheek" oninput="onSharedPromptInput()" />
+              <label>기타 특징 · 소품</label>
+              <input id="partExtra" placeholder="예: choker, scar on cheek, bandaid" oninput="onSharedPromptInput()" />
             </div>
           </div>
         </div>
         <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
-          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">결합된 프롬프트 보기 · 한 줄 프롬프트 일괄 붙여넣기</summary>
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">결합된 프롬프트 보기</summary>
           <pre id="standingFullPromptPreview" class="logs" style="margin-top:6px;max-height:95px;white-space:pre-wrap;"></pre>
-          <div class="row" style="margin-top:6px;">
-            <input id="illCustomPaste" style="flex:1;" placeholder="기존 한 줄 프롬프트를 붙여넣고 오른쪽 버튼으로 파트별 자동 분배" />
-            <button onclick="pastePromptToParts()">파트별 분배</button>
-          </div>
         </details>
         <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;">
           <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">스탠딩 기본 구도 · 시선 (스탠딩 전용 기본값 — 필요 시 펼쳐 수정)</summary>
@@ -669,7 +577,7 @@
           </div>
           <div class="field" style="width:92px;">
             <label>스탠딩 LoRA</label>
-            <input id="standLora" type="number" step="0.05" min="0.3" max="1.5" value="0.80" title="스탠딩 전용 LoRA 강도 (WAI v170 권장 0.80 / Animagine 3.1 권장 1.05)" />
+            <input id="standLora" type="number" step="0.05" min="0.3" max="1.5" value="0.80" title="스탠딩 전용 LoRA 강도 (WAI v170 권장 0.80)" />
           </div>
           <div class="field" style="flex:1;">
             <label>저장 파일명 (비우면 standing_seed&lt;시드&gt;.png)</label>
@@ -707,7 +615,7 @@
           <span id="fightStageName">파이팅 포즈 미리보기</span>
           <span class="tag">휠 스크롤: 이전/다음 전환 · 클릭: 재뽑기</span>
         </div>
-        <div id="fightStage" class="pick-stage" onwheel="wheelPick('fighting', event)" onclick="openActivePickModal('fighting')">
+        <div id="fightStage" class="pick-stage sprite-bg-box" onwheel="wheelPick('fighting', event)" onclick="openActivePickModal('fighting')">
           <span style="color:#64748b;font-size:12px;">오른쪽에서 파이팅 포즈를 생성하면 여기에 크게 표시됩니다.</span>
         </div>
         <div class="row" style="justify-content:space-between;">
@@ -721,6 +629,11 @@
             <button onclick="openActivePickModal('fighting')">⚙ 상세 · 재뽑기</button>
             <button id="btnDelFighting" onclick="deleteViewing('fighting')" style="color:#fca5a5;border-color:#7f1d1d;">🗑 삭제</button>
           </div>
+        </div>
+        <div class="row" style="justify-content:flex-end;gap:6px;">
+          <button id="btnAiCleanFighting" onclick="runPortraitAiClean('fighting')" title="CPU(ONNX)로 배경을 투명 RGBA로 제거 (원본 자동 백업)">✨ 배경 제거 (CPU)</button>
+          <button id="btnAiRevertFighting" onclick="runPortraitAiRevert('fighting')" style="display:none;" title="배경 제거/편집 직전 원본으로 복구">↩ 원복</button>
+          <button id="btnEditFightingAlpha" onclick="openPortraitAlphaEditor('fighting')" title="확대/축소 알파 지우개 · 복구 브러시">🖌 알파 지우개</button>
         </div>
       </div>
 
@@ -737,21 +650,15 @@
           <input id="standRef" placeholder="스탠딩 목록에서 Ref 채택 또는 경로 입력" />
         </div>
         <div class="field">
-          <label>파이팅 포즈 스타일 프리셋 (본체 193종 기반)</label>
-          <select id="fightPosePreset" onchange="onFightPosePresetChange()">
-            <option value="high_guard" selected>하이 가드 — 직립 표준 (양손 가슴·턱 앞)</option>
-            <option value="compact_guard">전진 가드 — 낮은 중심 · 인파이터</option>
-            <option value="lead_guard">리드 가드 — 앞손 견제 · 아웃복서</option>
-            <option value="low_guard">로우 가드 — 한 손 내림 · 카운터</option>
-            <option value="custom">직접 입력</option>
-          </select>
+          <div class="field-head">
+            <label>파이팅 포즈 태그</label>
+            <button type="button" class="preset-open" onclick="openTagPresetModal('fight')">프리셋</button>
+          </div>
+          <input id="fightPosePreset" type="hidden" value="high_guard" />
+          <input id="fightPosePre" value="fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn" oninput="onFightPoseTagInput()" />
         </div>
         <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
-          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">자세 전용 태그 · 결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
-          <div class="field" style="margin-top:8px;">
-            <label>자세 전용 태그 (포즈 묘사만 입력)</label>
-            <input id="fightPosePre" value="fullbody_standing, standing, (full body:1.25), (eye-level:1.25), looking at viewer, shiny skin, guard up, hands raised near chin, slight side turn" oninput="onFightPoseTagInput()" />
-          </div>
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">결합 프롬프트 보기 (fighting_pose · fighting stance 자동 결합)</summary>
           <pre id="fightPromptPreview" class="logs" style="margin-top:6px;max-height:110px;white-space:pre-wrap;"></pre>
         </details>
         <div class="row">
@@ -762,7 +669,15 @@
               <button onclick="randSeed('derSeed')" title="랜덤">🎲</button>
             </div>
           </div>
-          <div class="field" style="width:110px;"><label>IP Weight</label><input id="derIp" type="number" step="0.05" value="0.60" /></div>
+          <div class="field" style="width:96px;"><label>IP Weight</label><input id="derIp" type="number" step="0.05" value="0.60" /></div>
+          <div class="field" style="width:66px;">
+            <label>생성 수</label>
+            <select id="fightBatchCount" title="연속 시드 생성 (장수)">
+              <option value="1" selected>1장</option>
+              <option value="2">2장</option>
+              <option value="4">4장</option>
+            </select>
+          </div>
           <div class="field" style="flex:1;align-self:end;">
             <button id="btnRunFighting" class="primary" style="width:100%;" onclick="runFightingPose()">▶ 파이팅 포즈 추가 생성</button>
           </div>
@@ -772,7 +687,7 @@
           <div id="fightingBox" class="pick-list"></div>
         </div>
         <div style="font-size:11px;color:var(--muted);line-height:1.45;">
-          • 🎲 시드를 바꿔 여러 장 뽑고 휠로 비교한 뒤, 마음에 드는 포즈를 모션 Ref · 내보내기 대표 포즈로 채택하세요.
+          • 🎲 시드를 바꾸거나 생성 수를 2·4장으로 설정해 여러 장 뽑고 휠로 비교한 뒤, 마음에 드는 포즈를 모션 Ref · 내보내기 대표 포즈로 채택하세요.
         </div>
       </div>
     </div>
@@ -795,7 +710,7 @@
       <div class="row" style="justify-content:space-between;background:#141720;border:1px solid var(--border);border-radius:6px;padding:8px 10px;">
         <div style="font-size:12px;">
           <b>기준 스탠딩 Ref:</b> <code id="exprStandRefLabel">미선택</code>
-          <span style="color:var(--muted);font-size:11px;margin-left:8px;">(공통 프롬프트 중 상반신·헤어·눈만 반영, 하의·신발·글러브 제외)</span>
+          <span id="exprStandRefHint" style="color:var(--muted);font-size:11px;margin-left:8px;">(WAI v170: 전체 의상·글러브 색상 유지 + 상반신 구도 태그 적용)</span>
         </div>
         <div class="row" style="gap:6px;">
           <button id="btnAiCleanExpr" onclick="runAiClean('expr_all')" title="남는 CPU(ONNX)로 표정 배경 할로·닫힌 구멍 정리 후 시트 재조립">✨ 표정 AI 배경 정리 (CPU)</button>
@@ -820,17 +735,24 @@
         <label>표정 8종 (<span id="derivedDoneCount">0</span>/8) — 클릭하면 크게 보기 / 개별 재뽑기</label>
         <div id="derivedGallery" class="expr-grid"></div>
       </div>
+      <div class="expr-prompt-box">
+        <div class="row" style="justify-content:space-between;align-items:center;">
+          <span style="font-size:12px;font-weight:600;color:#e2e8f0;">표정 프롬프트 (공통 구도 + 슬롯별 적용 태그)</span>
+          <button type="button" onclick="resetAllExprPrompts()" style="padding:3px 8px;font-size:11px;" title="8종 표정 태그와 공통 구도를 기본값으로 복원">↺ 전체 기본값 복원</button>
+        </div>
+        <div class="field">
+          <label>공통 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
+          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible" oninput="updatePromptPreviews(); scheduleSaveProjectState();" />
+        </div>
+        <div id="exprPromptInputs" class="expr-prompt-list"></div>
+        <details style="background:#0f1219;border:1px solid var(--border);border-radius:6px;padding:6px 8px;" ontoggle="if(this.open) updatePromptPreviews()">
+          <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">결합 프롬프트 보기 (01_neutral 기준 Positive / Negative)</summary>
+          <pre id="exprPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
+        </details>
+      </div>
       <details id="sheetPreviewWrap" open style="display:none;background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 9px;">
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">4×2 완성 시트 (1536×1024 RGBA) 보기</summary>
         <img id="sheetPreviewImg" class="sprite-bg-box" style="width:100%;margin-top:8px;border:1px solid var(--border);border-radius:6px;" />
-      </details>
-      <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:7px 9px;" ontoggle="if(this.open) updatePromptPreviews()">
-        <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">표정 기본 구도 · 프롬프트 보기 (우측 시선 · 상반신 고정 — 필요 시 펼쳐 수정)</summary>
-        <div class="field" style="margin-top:8px;">
-          <label>표정 전용 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
-          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible" oninput="updatePromptPreviews()" />
-        </div>
-        <pre id="exprPromptPreview" class="logs" style="margin-top:6px;max-height:150px;white-space:pre-wrap;"></pre>
       </details>
     </div>
     <div class="step-nav">
@@ -885,68 +807,17 @@
         </div>
         <div class="grid2" style="margin-top:6px;">
           <div class="field">
-            <label>뒷머리 파츠 (모듈 · --hair-part)</label>
-            <div class="row" style="gap:6px;flex-wrap:nowrap;">
-              <button type="button" id="btnPickMotBacks" onclick="openHairPartsModal('back', 'mot')" style="white-space:nowrap;">뒷머리 선택 (0)</button>
-              <span id="motHairBacksSummary" style="font-size:11.5px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">미선택 (레거시 소체 13종)</span>
-            </div>
-          </div>
-          <div class="field">
-            <label>앞머리 파츠 (모듈 · --hair-sub)</label>
-            <select id="motHairBangs" onchange="onModularHairChange()"></select>
-          </div>
-        </div>
-        <div class="field" style="margin-top:6px;">
-          <label>서브 파츠 (69프레임 · 복수 선택)</label>
-          <div class="row" style="gap:6px;flex-wrap:nowrap;">
-            <button type="button" id="btnPickMotSubs" onclick="openHairPartsModal('sub', 'mot')" style="white-space:nowrap;">서브 선택 (0)</button>
-            <span id="motHairSubsSummary" style="font-size:11.5px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">미선택</span>
-          </div>
-        </div>
-        <div class="grid2" style="margin-top:6px;">
-          <div class="field">
-            <label>모션 생성 방식</label>
-            <select id="motMode" onchange="updateExtractSummary(); scheduleSaveProjectState();">
-              <option value="union_pose_depth" selected>Union Pose + Depth (자유 헤어·프레임별 표정 · 추천)</option>
-              <option value="inpaint">소체 인페인트 (모듈형 파츠 · 기존)</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>크로마키 배경색 (Union 모드)</label>
-            <select id="motChromaBg" onchange="scheduleSaveProjectState();">
-              <option value="auto" selected>자동 선택 (green → magenta → blue → white)</option>
-              <option value="green">초록 (green)</option>
-              <option value="magenta">마젠타 (magenta)</option>
-              <option value="blue">파랑 (blue)</option>
-              <option value="white">흰색 (white · ToonOut)</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid2" style="margin-top:6px;">
-          <div class="field">
-            <label>승리 포즈 (win · Union 모드)</label>
+            <label>승리 포즈 (win)</label>
             <select id="motWinPose" onchange="scheduleSaveProjectState();">
               <option value="default" selected>대각선 뻗기 (기본)</option>
             </select>
           </div>
           <div class="field">
-            <label>패배 포즈 (lose · Union 모드)</label>
+            <label>패배 포즈 (lose)</label>
             <select id="motLosePose" onchange="scheduleSaveProjectState();">
               <option value="default" selected>한손 가슴 숙임 (기본)</option>
             </select>
           </div>
-        </div>
-        <div class="field" style="margin-top:6px;">
-          <label>헤어 자율성 (소체 인페인트 모드 · --hair-autonomy)</label>
-          <select id="motHairAutonomy" onchange="updateExtractSummary(); scheduleSaveProjectState();">
-            <option value="auto">자동 (묶음·땋음 고정 / 풀린·번 자유)</option>
-            <option value="fixed">고정 (파츠 형태 엄격 유지)</option>
-            <option value="free">자유 (스탠딩 실루엣 추종)</option>
-          </select>
-        </div>
-        <div class="field" style="margin-top:6px;">
-          <label>레거시 소체 스타일 (모듈 미사용 시만 적용)</label>
-          <select id="motStyle" onchange="loadProject(); updateExtractSummary();"></select>
         </div>
         <div class="field" style="margin-top:6px;">
           <label>헤어 자유 입력 (색 · 질감 · 추가 태그)</label>
@@ -1007,8 +878,8 @@
         </div>
         <div class="row" style="margin-top:6px;">
           <label class="row" style="gap:5px;"><input id="motMatchOutfit" type="checkbox" checked onchange="updatePromptPreviews()" /> 의상 마테리얼 리컬러링</label>
-          <label class="row" style="gap:5px;"><input id="motFreeOutfit" type="checkbox" onchange="scheduleSaveProjectState()" /> 기본 의상 편향 제외 (free_outfit)</label>
-          <label class="row" style="gap:5px;"><input id="motSkip" type="checkbox" /> 기존 스킵</label>
+          <label class="row" style="gap:5px;"><input id="motFreeOutfit" type="checkbox" onchange="scheduleSaveProjectState()" /> 기본 브라·반바지 억제 (자유 의상)</label>
+          <label class="row" style="gap:5px;"><input id="motSkip" type="checkbox" /> 생성된 프레임 건너뛰기</label>
           <span style="font-size:11px;color:var(--muted);">체형 · topless · 스커트는 2단계 파트 입력 자동 연동</span>
         </div>
       </details>
@@ -1254,6 +1125,11 @@
       </div>
       <button class="primary" onclick="if(state.activeStanding){ selectRef(state.activeStanding, 'both'); document.getElementById('standingModal').close(); }">📌 기준 Ref로 채택 (파이팅·표정·모션)</button>
       <button id="btnRunStOne" onclick="runStandingFromModal()">▶ 이 설정으로 스탠딩 다시 생성</button>
+      <div class="row" style="gap:6px;">
+        <button id="btnAiCleanStModal" onclick="runPortraitAiClean('standing', state.activeStanding)" style="flex:1;">✨ 배경 제거 (CPU)</button>
+        <button id="btnAiRevertStModal" onclick="runPortraitAiRevert('standing', state.activeStanding)" style="display:none;">↩ 원복</button>
+        <button id="btnEditStAlphaModal" onclick="openAlphaEditorFromModal('standing')" title="확대/축소 알파 지우개 · 복구 브러시">🖌 알파 지우개</button>
+      </div>
       <div id="stModalProgWrap" style="display:none;flex-direction:column;gap:5px;">
         <span id="stModalStatus" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
         <div class="prog-track"><div id="stModalProg" class="prog-fill active" style="width:100%;"></div></div>
@@ -1282,7 +1158,7 @@
       </div>
       <div class="field">
         <label>표정 / 포즈 태그</label>
-        <textarea id="derOneTag" oninput="updateDerivedModalPromptPreview()"></textarea>
+        <textarea id="derOneTag" oninput="onDerivedModalTagInput()"></textarea>
       </div>
       <details style="background:#141720;border:1px solid var(--border);border-radius:6px;padding:6px 8px;" ontoggle="if(this.open) updateDerivedModalPromptPreview()">
         <summary style="cursor:pointer;font-size:11px;color:var(--muted);font-weight:600;">이 슬롯 기본 결합 프롬프트 보기</summary>
@@ -1290,9 +1166,9 @@
       </details>
       <button id="btnRunDerOne" class="primary" onclick="runSingleDerived()">▶ 이 파생 일러스트만 재실행</button>
       <div id="exprModalAiRow" class="row" style="display:none;">
-        <button id="btnAiCleanDerOne" onclick="runAiClean('expr_one')" style="flex:1;">✨ 이 표정 AI 배경 정리 (CPU)</button>
-        <button id="btnAiRevertDerOne" onclick="runAiRevert('expr_one')" style="display:none;">↩ AI 원복</button>
-        <button id="btnEditDerAlpha" onclick="openAlphaEditorFromModal('expr')" style="display:none;" title="확대/축소 알파 지우개 · 복구 브러시">🖌 알파 지우개</button>
+        <button id="btnAiCleanDerOne" onclick="runAiClean(state.activeSlot === 'fighting_pose' ? 'fighting_one' : 'expr_one')" style="flex:1;">✨ 이 이미지 AI 배경 정리 (CPU)</button>
+        <button id="btnAiRevertDerOne" onclick="runAiRevert(state.activeSlot === 'fighting_pose' ? 'fighting_one' : 'expr_one')" style="display:none;">↩ AI 원복</button>
+        <button id="btnEditDerAlpha" onclick="openAlphaEditorFromModal(state.activeSlot === 'fighting_pose' ? 'fighting' : 'expr')" style="display:none;" title="확대/축소 알파 지우개 · 복구 브러시">🖌 알파 지우개</button>
       </div>
       <div id="derModalProgWrap" style="display:none;flex-direction:column;gap:5px;">
         <span id="derModalStatus" style="font-size:12px;color:var(--accent);font-weight:600;"></span>
@@ -1470,6 +1346,17 @@
   </div>
 </dialog>
 
+<dialog id="tagPresetModal" style="max-width:560px;width:92vw;" onclick="if(event.target===this)this.close()">
+  <div class="panel-title">
+    <span id="tpModalTitle">프롬프트 프리셋</span>
+    <button type="button" onclick="document.getElementById('tagPresetModal').close()">닫기</button>
+  </div>
+  <div id="tpModalBody" style="max-height:62vh;overflow:auto;padding:2px 0 8px;"></div>
+  <div style="font-size:11px;color:var(--muted);border-top:1px solid var(--border);padding-top:8px;">
+    • 선택된 태그는 파란색으로 표시됩니다. 추가/제거 후 태그 행 편집기의 <b>- / +</b>로 가중치를 조절하세요.
+  </div>
+</dialog>
+
 <script>
 const COLOR_HEX = {
   teal:'#0c909e', cyan:'#0ca5be', blue:'#206cd7', navy:'#1c2c60', black:'#2a2e36',
@@ -1481,7 +1368,7 @@ let state = {
   activeFrame: '', activeSlot: '', activeStanding: '', spriteBg: 'dark',
   viewStanding: '', viewFighting: '', activeFighting: '', wasRunning: false, comfyStarting: false, lastProgress: -1,
   lastCompletedSeq: null, lastBbpackShown: '',
-  hairBacks: [], hairSubs: [],
+  hairBacks: [], hairSubs: [], exprPrompts: {},
 };
 
 async function api(url, method='GET', body=null, timeoutMs=12000) {
@@ -1601,16 +1488,16 @@ const FIGHT_POSE_PRESETS = {
 };
 
 const PROJECT_FIELD_IDS = [
-  'engineSelect', 'motMode', 'motChromaBg', 'motWinPose', 'motLosePose', 'motFreeOutfit',
-  'partHairBangs', 'partHair', 'partEyes', 'partTop', 'partTopless', 'partBottom', 'partGloves', 'partBoots', 'partBody', 'partExtra',
+  'chromaBg', 'motWinPose', 'motLosePose', 'motFreeOutfit',
+  'partHair', 'partEyes', 'partTop', 'partBottom', 'partGloves', 'partBoots', 'partBodyTags', 'partExtra',
   'illSeed', 'standLora', 'standPosePre', 'derSeed', 'derIp', 'fightPosePreset', 'fightPosePre', 'exprSeed', 'exprIp', 'exprPosePre',
-  'motStyle', 'motHairBangs', 'motHairAutonomy', 'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
+  'motHair', 'motSeed', 'motIp', 'motDenoise', 'motCanny',
   'motMatchOutfit', 'bbFamily', 'bbGiven', 'bbNameOrder', 'bbAge', 'bbCountry', 'bbClass', 'bbArch', 'bbGrowth',
   'bbRange', 'bbOffense', 'bbDefense', 'bbMotif', 'bbCatch', 'bbProfile', 'bbSns', 'bbHashJp', 'bbHashEn',
   'bbGardenRole', 'bbGardenPlace', 'bbGardenBand', 'bbCreator', 'bbFile', 'bbNote', 'bbRights',
 ];
 
-const TAG_EDITOR_IDS = ['partHair', 'partEyes', 'partGloves', 'partTop', 'partBottom', 'partBoots', 'partExtra'];
+const TAG_EDITOR_IDS = ['partHair', 'partEyes', 'partGloves', 'partTop', 'partBottom', 'partBoots', 'partBodyTags', 'partExtra', 'fightPosePre'];
 
 function splitTopLevelCommas(str) {
   const out = [];
@@ -1662,7 +1549,11 @@ function _commitTagItems(id, items, rerender=true) {
   el.value = serializeTagItems(items);
   el._tagItems = items;
   if (rerender) syncTagEditor(id, true);
-  if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
+  if (id === 'fightPosePre') {
+    if (typeof onFightPoseTagInput === 'function') onFightPoseTagInput();
+  } else if (typeof onSharedPromptInput === 'function') {
+    onSharedPromptInput();
+  }
   scheduleSaveProjectState();
 }
 
@@ -1787,13 +1678,189 @@ function initTagEditors() {
   }
 }
 
+const TAG_PRESET_GROUPS = {
+  hair: {
+    title: '헤어 프롬프트 프리셋',
+    targetId: 'partHair',
+    sections: [
+      { label: '색', mode: 'toggle', items: [
+        ['금발', 'blonde hair'], ['흑발', 'black hair'], ['갈발', 'brown hair'], ['은발', 'silver hair'],
+        ['분홍', 'pink hair'], ['파랑', 'blue hair'], ['빨강', 'red hair'], ['민트', 'mint green hair'], ['보라', 'purple hair'],
+      ]},
+      { label: '모양 · 스타일', mode: 'toggle', items: [
+        ['긴머리', 'long hair'], ['초장발', 'very long hair'], ['단발', 'short bob'], ['투사이드업', 'two-side up'],
+        ['포니테일', 'high ponytail'], ['트윈테일', 'twintails'], ['웨이브', 'wavy hair'], ['생머리', 'straight hair'],
+        ['땋은머리', 'twin braids'], ['드릴', 'twin drills'], ['트윈번', 'double bun'], ['울프컷', 'wolf cut'],
+        ['가르마 앞머리', 'parted bangs'], ['옆머리', 'sidelocks'], ['아호게', 'ahoge'], ['리본', 'hair ribbon'],
+      ]},
+    ],
+  },
+  eyes: {
+    title: '눈 색 프리셋',
+    targetId: 'partEyes',
+    sections: [
+      { label: '눈 색 (단일 선택)', mode: 'set', items: [
+        ['파랑', 'blue eyes'], ['빨강', 'red eyes'], ['금·호박', 'amber eyes'], ['초록', 'green eyes'],
+        ['보라', 'purple eyes'], ['갈색', 'brown eyes'], ['검정', 'black eyes'], ['분홍', 'pink eyes'],
+      ]},
+    ],
+  },
+  gloves: {
+    title: '복싱 글러브 · 커프 프리셋',
+    targetId: 'partGloves',
+    sections: [
+      { label: '본체 (교체)', mode: 'set', items: [
+        ['빨강', 'red boxing gloves'], ['파랑', 'blue boxing gloves'], ['검정', 'black boxing gloves'],
+        ['흰색', 'white boxing gloves'], ['노랑', 'yellow boxing gloves'], ['초록', 'green boxing gloves'],
+        ['남색', 'navy boxing gloves'], ['분홍', 'pink boxing gloves'], ['보라', 'purple boxing gloves'],
+      ]},
+      { label: '커프 (추가 토글)', mode: 'toggle', items: [
+        ['검정커프', 'black cuffs'], ['흰커프', 'white cuffs'], ['빨강커프', 'red cuffs'],
+        ['남색커프', 'navy cuffs'], ['파랑커프', 'blue cuffs'],
+      ]},
+    ],
+  },
+  top: {
+    title: '상의 · 트림 프리셋',
+    targetId: 'partTop',
+    sections: [
+      { label: '상의 (교체)', mode: 'set', items: [
+        ['검정 스포츠브라', 'black sports bra'], ['흰 탱크탑', 'white tank top'], ['검정 크롭탑', 'black crop top'],
+        ['비키니탑', 'red bikini top'], ['붕대(사라시)', 'sarashi'], ['흰 원피스', 'white sundress'],
+        ['수영복', 'navy swimsuit'], ['상의 탈의 (NSFW)', 'topless', true],
+      ]},
+      { label: '트림 (추가 토글)', mode: 'toggle', items: [
+        ['흰트림', 'white trim'], ['검정트림', 'black trim'], ['빨강트림', 'red trim'],
+        ['남색트림', 'navy trim'], ['금색트림', 'gold trim'],
+      ]},
+    ],
+  },
+  bottom: {
+    title: '하의 · 허리 · 줄 프리셋',
+    targetId: 'partBottom',
+    sections: [
+      { label: '하의 (교체)', mode: 'set', items: [
+        ['검정 반바지', 'black boxing shorts'], ['흰 주름치마', 'white pleated miniskirt'],
+        ['체크 치마', 'red plaid pleated miniskirt'], ['청 핫팬츠', 'denim shorts'],
+        ['레깅스', 'black leggings'], ['하의 탈의 (NSFW)', 'bottomless', true],
+      ]},
+      { label: '허리 (추가 토글)', mode: 'toggle', items: [
+        ['흰허리띠', 'white waistband'], ['검정허리띠', 'black waistband'],
+        ['남색허리띠', 'navy waistband'], ['빨강허리띠', 'red waistband'],
+      ]},
+      { label: '줄 · 트림 (추가 토글)', mode: 'toggle', items: [
+        ['흰줄', 'white trim'], ['빨강줄', 'red stripe'], ['남색줄', 'navy stripe'],
+      ]},
+    ],
+  },
+  boots: {
+    title: '신발 · 끈 · 밑창 프리셋',
+    targetId: 'partBoots',
+    sections: [
+      { label: '본체 (교체)', mode: 'set', items: [
+        ['흰 부츠', 'white boxing boots'], ['검정 부츠', 'black boxing boots'],
+        ['빨강 부츠', 'red boxing boots'], ['파랑 부츠', 'blue boxing boots'], ['맨발', 'barefoot'],
+      ]},
+      { label: '끈 (추가 토글)', mode: 'toggle', items: [
+        ['흰끈', 'white laces'], ['검정끈', 'black laces'], ['빨강끈', 'red laces'], ['남색끈', 'navy laces'],
+      ]},
+      { label: '밑창 (추가 토글)', mode: 'toggle', items: [
+        ['흰밑창', 'white soles'], ['검정밑창', 'black soles'], ['빨강밑창', 'red soles'], ['남색밑창', 'navy soles'],
+      ]},
+    ],
+  },
+  body: {
+    title: '체형 프리셋',
+    targetId: 'partBodyTags',
+    sections: [
+      { label: '가슴', mode: 'toggle', items: [
+        ['빈유', 'flat chest'], ['작은가슴', 'small breasts'], ['보통', 'medium breasts'], ['큰가슴', 'large breasts'],
+      ]},
+      { label: '실루엣', mode: 'toggle', items: [
+        ['슬림', 'slim'], ['슬렌더', 'slender'], ['잘록허리', 'narrow waist'], ['글래머', 'curvy'],
+        ['넓은골반', 'wide hips'], ['탄탄허벅지', 'thick thighs'], ['근육질', 'muscular'], ['탄탄', 'toned'], ['복근', 'abs'],
+      ]},
+    ],
+  },
+  fight: {
+    title: '파이팅 포즈 프리셋',
+    targetId: 'fightPosePre',
+    isFightPreset: true,
+    sections: [
+      { label: '스탠스 프리셋 (클릭 시 교체)', mode: 'fight', items: [
+        ['하이 가드 — 직립 표준', 'high_guard'],
+        ['전진 가드 — 낮은 중심 · 인파이터', 'compact_guard'],
+        ['리드 가드 — 앞손 견제 · 아웃복서', 'lead_guard'],
+        ['로우 가드 — 한 손 내림 · 카운터', 'low_guard'],
+      ]},
+    ],
+  },
+};
+
+let _activePresetKey = '';
+
+function openTagPresetModal(key) {
+  if (!TAG_PRESET_GROUPS[key]) return;
+  _activePresetKey = key;
+  renderTagPresetModal();
+  const dlg = document.getElementById('tagPresetModal');
+  if (dlg && !dlg.open) dlg.showModal();
+}
+
+function renderTagPresetModal() {
+  const grp = TAG_PRESET_GROUPS[_activePresetKey];
+  if (!grp) return;
+  const titleEl = document.getElementById('tpModalTitle');
+  const bodyEl = document.getElementById('tpModalBody');
+  if (titleEl) titleEl.textContent = grp.title;
+  if (!bodyEl) return;
+  bodyEl.innerHTML = '';
+
+  const curTarget = document.getElementById(grp.targetId);
+  const curItems = grp.isFightPreset ? [] : parseTagItems(curTarget?.value || '').map(it => it.text.toLowerCase());
+  const curFightKey = grp.isFightPreset ? (document.getElementById('fightPosePreset')?.value || '') : '';
+
+  for (const sec of grp.sections) {
+    const secDiv = document.createElement('div');
+    secDiv.className = 'preset-sec';
+    const lbl = document.createElement('div');
+    lbl.className = 'preset-sec-lbl';
+    lbl.textContent = sec.label;
+    secDiv.appendChild(lbl);
+
+    const grid = document.createElement('div');
+    grid.className = 'preset-grid';
+    for (const [text, val, isNsfw] of sec.items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = grp.isFightPreset ? (curFightKey === val) : curItems.includes(val.toLowerCase());
+      btn.className = 'preset-chip' + (active ? ' active' : '') + (isNsfw ? ' nsfw' : '');
+      btn.textContent = text;
+      btn.onclick = () => {
+        if (grp.isFightPreset) {
+          applyFightPosePreset(val);
+        } else if (sec.mode === 'set') {
+          setInputVal(grp.targetId, val);
+        } else {
+          toggleTagInInput(grp.targetId, val);
+        }
+        renderTagPresetModal();
+      };
+      grid.appendChild(btn);
+    }
+    secDiv.appendChild(grid);
+    bodyEl.appendChild(secDiv);
+  }
+}
+
 const DEFAULT_PRIMARY_WEIGHTS = { partGloves: 1.15, partTop: 1.15, partBottom: 1.15, partBoots: 1.15 };
 
 function setInputVal(id, val) {
   const el = document.getElementById(id);
   if (!el || el.disabled) return;
   const defW = DEFAULT_PRIMARY_WEIGHTS[id];
-  if (defW && val) {
+  const lowVal = String(val || '').trim().toLowerCase();
+  if (defW && val && !['topless', 'bottomless', 'barefoot', 'nude', 'naked'].includes(lowVal)) {
     const items = parseTagItems(val);
     if (items.length && Math.abs((items[0].weight || 1.0) - 1.0) < 0.005) {
       items[0].weight = defW;
@@ -1816,22 +1883,6 @@ function toggleTagInInput(id, tag) {
   el.value = serializeTagItems(items);
   syncTagEditor(id, false);
   if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
-  scheduleSaveProjectState();
-}
-
-function onEngineChange() {
-  const eng = document.getElementById('engineSelect')?.value || 'wai17';
-  const isWai = eng === 'wai17';
-  const cfgEl = document.getElementById('illCfg');
-  const loraEl = document.getElementById('illLora');
-  const standEl = document.getElementById('standLora');
-  const modeEl = document.getElementById('motMode');
-  const motIpEl = document.getElementById('motIp');
-  if (cfgEl) cfgEl.value = isWai ? '5.5' : '6.5';
-  if (loraEl) loraEl.value = isWai ? '0.80' : '0.85';
-  if (standEl) standEl.value = isWai ? '0.80' : '1.05';
-  if (motIpEl) motIpEl.value = isWai ? '0.55' : '0.45';
-  if (modeEl && !isWai) modeEl.value = 'inpaint';
   scheduleSaveProjectState();
 }
 const PROJECT_COLOR_FIELDS = [
@@ -1869,6 +1920,149 @@ function visibleMotionImgPath(f) {
   return f.preview_path || (f.exists ? f.out_path : '');
 }
 
+const DEFAULT_EXPR_POSE = 'solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible';
+const DEFAULT_EXPR_SLOTS = [
+  { slot: '01_neutral', label: '01 미소(평상)', prompt: 'gentle confident slight smile, calm gaze, closed mouth' },
+  { slot: '02_talk', label: '02 말하기(필살)', prompt: '(open mouth, shouting:1.18), spirited confident expression, slightly furrowed determined brows, sharp focused eyes' },
+  { slot: '03_angry', label: '03 진지(분노)', prompt: 'angry, furrowed V-shaped eyebrows, sharp focused eyes, downturned mouth, firm frown, closed mouth' },
+  { slot: '04_cheer', label: '04 쾌활(우세)', prompt: '(cheerful bright smile, open mouth happy smile:1.22), sparkling confident gaze' },
+  { slot: '05_flat', label: '05 무표정(중립)', prompt: 'calm neutral expression, natural open eyes, relaxed eyebrows, composed gaze, straight neutral closed mouth' },
+  { slot: '06_pinch', label: '06 위기(핀치)', prompt: 'worried strained expression, slightly furrowed brows, sweat drop, parted lips' },
+  { slot: '07_hit', label: '07 피격(다운)', prompt: '(closed eyes, squeezed shut eyes:1.28), (clenched teeth, pained grimace:1.18), furrowed knit eyebrows, tense pained expression, blush, sweat' },
+  { slot: '08_joy', label: '08 환희(KO승)', prompt: '(closed eyes, happy curved closed eyes:1.30), wide relieved joyful smile, light blush' },
+];
+
+function getExprSlotMetaList() {
+  const projExpr = (state.project?.derived || []).filter(d => d.kind === 'expr');
+  if (projExpr.length) {
+    return projExpr.map(d => {
+      const def = DEFAULT_EXPR_SLOTS.find(x => x.slot === d.slot);
+      return { slot: d.slot, label: d.label || def?.label || d.slot, defaultPrompt: d.prompt || def?.prompt || '' };
+    });
+  }
+  return DEFAULT_EXPR_SLOTS.map(d => ({ slot: d.slot, label: d.label, defaultPrompt: d.prompt }));
+}
+
+function getExprSlotDefault(slot) {
+  const hit = getExprSlotMetaList().find(x => x.slot === slot);
+  return hit ? hit.defaultPrompt : '';
+}
+
+function getExprSlotPrompt(slot) {
+  const ov = state.exprPrompts && typeof state.exprPrompts[slot] === 'string' ? state.exprPrompts[slot].trim() : '';
+  return ov || getExprSlotDefault(slot);
+}
+
+function collectExprPrompts() {
+  const out = {};
+  for (const m of getExprSlotMetaList()) {
+    const val = getExprSlotPrompt(m.slot);
+    if (val) out[m.slot] = val;
+  }
+  return out;
+}
+
+function renderExprPromptInputs() {
+  const host = document.getElementById('exprPromptInputs');
+  if (!host) return;
+  const list = getExprSlotMetaList();
+  if (host.children.length === list.length && document.activeElement && document.activeElement.tagName === 'INPUT' && host.contains(document.activeElement)) {
+    return;
+  }
+  host.innerHTML = '';
+  for (const item of list) {
+    const curVal = getExprSlotPrompt(item.slot);
+    const isMod = curVal !== item.defaultPrompt;
+    const row = document.createElement('div');
+    row.className = 'expr-prompt-row' + (isMod ? ' modified' : '');
+    row.dataset.slot = item.slot;
+    const lbl = document.createElement('label');
+    lbl.textContent = item.label;
+    lbl.title = `${item.slot} — 클릭 시 기본값 비교: ${item.defaultPrompt}`;
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.id = `exprTag_${item.slot}`;
+    inp.value = curVal;
+    inp.placeholder = item.defaultPrompt;
+    inp.oninput = () => {
+      const v = inp.value.trim();
+      if (!state.exprPrompts) state.exprPrompts = {};
+      if (!v || v === item.defaultPrompt) delete state.exprPrompts[item.slot];
+      else state.exprPrompts[item.slot] = v;
+      const changed = !!(state.exprPrompts[item.slot]);
+      row.classList.toggle('modified', changed);
+      btn.disabled = !changed;
+      if (state.activeSlot === item.slot) {
+        const mt = document.getElementById('derOneTag');
+        if (mt && mt.value !== inp.value) mt.value = inp.value;
+      }
+      updatePromptPreviews();
+      scheduleSaveProjectState();
+    };
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'expr-reset';
+    btn.textContent = '↺';
+    btn.title = '이 표정 태그 기본값으로 복원';
+    btn.disabled = !isMod;
+    btn.onclick = () => resetExprPrompt(item.slot);
+    row.appendChild(lbl);
+    row.appendChild(inp);
+    row.appendChild(btn);
+    host.appendChild(row);
+  }
+}
+
+function resetExprPrompt(slot) {
+  if (state.exprPrompts) delete state.exprPrompts[slot];
+  const def = getExprSlotDefault(slot);
+  if (state.activeSlot === slot) {
+    const mt = document.getElementById('derOneTag');
+    if (mt) mt.value = def;
+  }
+  renderExprPromptInputs();
+  updatePromptPreviews();
+  scheduleSaveProjectState();
+}
+
+function resetAllExprPrompts() {
+  state.exprPrompts = {};
+  const ep = document.getElementById('exprPosePre');
+  if (ep) ep.value = DEFAULT_EXPR_POSE;
+  if (state.activeSlot && state.activeSlot !== 'fighting_pose') {
+    const mt = document.getElementById('derOneTag');
+    if (mt) mt.value = getExprSlotDefault(state.activeSlot);
+  }
+  renderExprPromptInputs();
+  updatePromptPreviews();
+  scheduleSaveProjectState();
+}
+
+function onDerivedModalTagInput() {
+  const slot = state.activeSlot;
+  const val = document.getElementById('derOneTag').value;
+  if (slot && slot !== 'fighting_pose') {
+    const trimmed = val.trim();
+    const def = getExprSlotDefault(slot);
+    if (!state.exprPrompts) state.exprPrompts = {};
+    if (!trimmed || trimmed === def) delete state.exprPrompts[slot];
+    else state.exprPrompts[slot] = trimmed;
+    const inp = document.getElementById(`exprTag_${slot}`);
+    if (inp) {
+      inp.value = trimmed || def;
+      const row = inp.closest('.expr-prompt-row');
+      const changed = !!(state.exprPrompts[slot]);
+      if (row) {
+        row.classList.toggle('modified', changed);
+        const rbtn = row.querySelector('button.expr-reset');
+        if (rbtn) rbtn.disabled = !changed;
+      }
+    }
+    scheduleSaveProjectState();
+  }
+  updateDerivedModalPromptPreview();
+}
+
 function collectProjectState() {
   const out = {};
   for (const id of PROJECT_FIELD_IDS) {
@@ -1886,6 +2080,7 @@ function collectProjectState() {
   out.motHairPart = curBacks.join(',');
   out.partHairBack = curBacks.join(',');
   out.hairSubs = getSelectedHairSubs();
+  out.exprPrompts = { ...(state.exprPrompts || {}) };
   return out;
 }
 
@@ -1927,9 +2122,37 @@ function applyProjectState(stData, fallbackDefaults=false) {
     if (auEl) auEl.value = 'auto';
   }
   setSelectedHairSubs(Array.isArray(src.hairSubs) ? src.hairSubs : []);
+  // Legacy project compatibility: migrate old partTopless checkbox into partTop='topless'.
+  if (src.partTopless) {
+    const tEl = document.getElementById('partTop');
+    if (tEl && !NO_BRA_KEYS.some(k => tEl.value.toLowerCase().includes(k))) {
+      tEl.value = 'topless';
+    }
+  }
+  const savedExprPrompts = {};
+  if (src.exprPrompts && typeof src.exprPrompts === 'object') {
+    for (const [k, v] of Object.entries(src.exprPrompts)) {
+      if (typeof v === 'string' && v.trim()) savedExprPrompts[k] = v.trim();
+    }
+  }
+  // Legacy project compatibility: migrate old partBody/partExtra body tags into dedicated partBodyTags.
+  if (!('partBodyTags' in src)) {
+    const btEl = document.getElementById('partBodyTags');
+    const exEl = document.getElementById('partExtra');
+    const legacyTag = BODY_PROMPT_TAGS[src.partBody] || '';
+    const { bodyCsv, otherCsv } = splitBodyExtraTags(exEl?.value || '');
+    const mergedBody = [legacyTag, bodyCsv].filter(Boolean).join(', ');
+    if (btEl) btEl.value = mergedBody;
+    if (exEl) exEl.value = otherCsv;
+  }
+  if (!('chromaBg' in src) && src.motChromaBg) {
+    const cbEl = document.getElementById('chromaBg');
+    if (cbEl) cbEl.value = src.motChromaBg;
+  }
+  state.exprPrompts = savedExprPrompts;
   syncAllTagEditors();
   syncPartTopState();
-  syncModularHairUi();
+  renderExprPromptInputs();
   updateExtractSummary();
   updatePromptPreviews();
 }
@@ -2185,12 +2408,7 @@ function applyHairPartsModal() {
 }
 
 function getComposedMotionHairPrompt(hairOverride='') {
-  const baseFree = (hairOverride || document.getElementById('motHair')?.value.trim() || '');
-  const backs = getSelectedHairBacks();
-  if (!backs.length) return baseFree;
-  const bangs = document.getElementById('motHairBangs')?.value || '';
-  const subs = getSelectedHairSubs();
-  return composeModularHairPrompt(baseFree, backs, bangs, subs);
+  return (hairOverride || document.getElementById('motHair')?.value.trim() || '');
 }
 
 function composeModularHairPrompt(freeHair, hairBack, hairBangs, hairSub='') {
@@ -2224,7 +2442,7 @@ function composeModularHairPrompt(freeHair, hairBack, hairBangs, hairSub='') {
 }
 
 function effectiveMotionStyle() {
-  return getSelectedHairBacks().length ? '_bald_base' : (document.getElementById('motStyle')?.value || 'medium');
+  return '_bald_base';
 }
 
 function syncModularHairUi() {
@@ -2324,26 +2542,13 @@ async function init() {
   }
   state.colors = st.colors;
   const stSel = document.getElementById('motStyle');
-  stSel.innerHTML = st.styles.map(s => `<option value="${s}">${s}</option>`).join('');
-  stSel.value = st.styles.includes('medium') ? 'medium' : st.styles[0];
-  const hbSel = document.getElementById('motHairBangs');
-  const pBangs = document.getElementById('partHairBangs');
-  const bangsOpts =
-    '<option value="">미지정 (프롬프트 그대로)</option>' +
-    '<option value="__none__">이마 노출 (no bangs)</option>' +
-    state.hairParts.bangs.map(p => `<option value="${p}">${HAIR_PART_LABELS[p] || p}</option>`).join('');
-  if (pBangs) pBangs.innerHTML = bangsOpts;
-  if (hbSel) hbSel.innerHTML = bangsOpts;
-  if (state.hairParts.bald_base && state.hairParts.back.length) {
-    const defHair = (document.getElementById('partHair')?.value || '') + ', side-swept bangs';
-    const inf = inferModularHairFromText(defHair, defHair);
-    const initBacks = inf.back ? [inf.back] : ['back_bob'];
-    const initBangs = inf.bangs || 'bangs_sideswept';
-    setSelectedHairBacks(initBacks);
-    if (hbSel) hbSel.value = initBangs;
-    if (pBangs) pBangs.value = initBangs;
-    const motEl = document.getElementById('motHair');
-    if (motEl) motEl.value = document.getElementById('partHair')?.value.trim() || '';
+  if (stSel) {
+    stSel.innerHTML = st.styles.map(s => `<option value="${s}">${s}</option>`).join('');
+    stSel.value = st.styles.includes('medium') ? 'medium' : st.styles[0];
+  }
+  const motElInit = document.getElementById('motHair');
+  if (motElInit && !motElInit.value.trim()) {
+    motElInit.value = document.getElementById('partHair')?.value.trim() || '';
   }
   syncModularHairUi();
 
@@ -2574,35 +2779,45 @@ const TOP_CHUNK_KEYS = [
 ];
 const NO_BRA_KEYS = ['topless', 'nude', 'naked', 'no bra', 'bare chest'];
 const BODY_PROMPT_TAGS = { standard: '', slim: 'slim', slender: 'slender, thin' };
+const BODY_EXTRA_KEYS = [
+  'flat chest', 'small breasts', 'medium breasts', 'large breasts', 'huge breasts',
+  'gigantic breasts', 'slender', 'slim', 'thin', 'petite', 'curvy', 'voluptuous',
+  'plump', 'chubby', 'wide hips', 'narrow hips', 'thick thighs', 'slim waist',
+  'narrow waist', 'muscular', 'toned', 'athletic', 'abs', 'tall', 'loli',
+];
+
+function splitBodyExtraTags(text) {
+  const bodyOut = [], otherOut = [];
+  for (const tok of splitTopLevelCommas(text)) {
+    const core = tok.replace(/^\((.+):[0-9.]+\)$/, '$1').trim().toLowerCase();
+    if (BODY_EXTRA_KEYS.some(k => core.includes(k))) bodyOut.push(tok);
+    else otherOut.push(tok);
+  }
+  return { bodyCsv: bodyOut.join(', '), otherCsv: otherOut.join(', ') };
+}
 
 function syncPartTopState() {
-  const topless = !!document.getElementById('partTopless')?.checked;
   const topEl = document.getElementById('partTop');
   if (!topEl) return;
-  topEl.disabled = topless;
-  topEl.style.opacity = topless ? '0.45' : '1';
+  topEl.disabled = false;
+  topEl.style.opacity = '1';
   const host = document.getElementById('te_partTop');
-  if (host) host.classList.toggle('disabled', topless);
+  if (host) host.classList.remove('disabled');
 }
 
 function readCustomParts() {
   const top = document.getElementById('partTop')?.value.trim() || '';
-  const topless = !!document.getElementById('partTopless')?.checked || NO_BRA_KEYS.some(k => top.toLowerCase().includes(k));
-  const body = document.getElementById('partBody')?.value || 'standard';
-  const freeHair = document.getElementById('partHair')?.value.trim() || '';
-  const hairBacks = getSelectedHairBacks();
-  const hairBack = hairBacks.join(',');
-  const hairBangs = hairBacks.length ? (document.getElementById('partHairBangs')?.value || '') : '';
-  const hairSub = hairBacks.length ? getSelectedHairSubs().join(',') : '';
-  const hair = hairBacks.length ? composeModularHairPrompt(freeHair, hairBacks, hairBangs, hairSub) : freeHair;
+  const topless = NO_BRA_KEYS.some(k => top.toLowerCase().includes(k));
+  const hair = document.getElementById('partHair')?.value.trim() || '';
   return {
     hair,
-    hair_back: hairBack,
-    hair_bangs: hairBangs,
+    hair_back: '',
+    hair_bangs: '',
     eyes: document.getElementById('partEyes')?.value.trim() || '',
     top: topless && NO_BRA_KEYS.some(k => top.toLowerCase().includes(k)) ? '' : top,
     topless,
-    body: Object.prototype.hasOwnProperty.call(BODY_PROMPT_TAGS, body) ? body : 'standard',
+    body: 'standard',
+    body_tags: document.getElementById('partBodyTags')?.value.trim() || '',
     bottom: document.getElementById('partBottom')?.value.trim() || '',
     gloves: document.getElementById('partGloves')?.value.trim() || '',
     boots: document.getElementById('partBoots')?.value.trim() || '',
@@ -2624,14 +2839,20 @@ function readMotionFlags() {
 
 function joinCustomParts(parts, includeLower=true) {
   const bodyTag = BODY_PROMPT_TAGS[parts.body] || '';
-  const seq = [parts.hair, parts.eyes, bodyTag, parts.topless ? 'topless' : parts.top];
-  if (includeLower) {
-    seq.push(parts.bottom, parts.gloves, parts.boots);
-    if (parts.extra) seq.push(parts.extra);
-  } else if (parts.extra) {
-    const cleanExtra = parts.extra.split(',').map(s => s.trim())
-      .filter(p => p && !LOWER_AND_HAND_KEYS.some(k => p.toLowerCase().includes(k))).join(', ');
-    if (cleanExtra) seq.push(cleanExtra);
+  const { bodyCsv: extraBody, otherCsv: extraOther } = splitBodyExtraTags(parts.extra || '');
+  const bodyFront = [bodyTag, parts.body_tags || '', extraBody].map(s => (s || '').trim()).filter(Boolean).join(', ');
+  const topStr = parts.topless ? 'topless' : parts.top;
+  const seq = includeLower
+    ? [bodyFront, topStr, parts.bottom, parts.hair, parts.eyes, parts.gloves, parts.boots]
+    : [parts.hair, parts.eyes, bodyFront, topStr];
+  if (extraOther) {
+    if (includeLower) {
+      seq.push(extraOther);
+    } else {
+      const cleanExtra = splitTopLevelCommas(extraOther)
+        .filter(p => p && !LOWER_AND_HAND_KEYS.some(k => p.toLowerCase().includes(k))).join(', ');
+      if (cleanExtra) seq.push(cleanExtra);
+    }
   }
   return seq.map(s => (s || '').trim()).filter(Boolean).join(', ');
 }
@@ -2647,10 +2868,10 @@ function writeCustomParts(parts) {
     syncModularHairUi();
   }
   document.getElementById('partEyes').value = parts.eyes || '';
-  document.getElementById('partTop').value = parts.top || '';
-  document.getElementById('partTopless').checked = !!parts.topless;
-  const bodyEl = document.getElementById('partBody');
-  if (bodyEl) bodyEl.value = Object.prototype.hasOwnProperty.call(BODY_PROMPT_TAGS, parts.body) ? parts.body : 'standard';
+  document.getElementById('partTop').value = parts.topless && !NO_BRA_KEYS.some(k => (parts.top || '').toLowerCase().includes(k))
+    ? 'topless' : (parts.top || '');
+  const btEl = document.getElementById('partBodyTags');
+  if (btEl) btEl.value = [BODY_PROMPT_TAGS[parts.body] || '', parts.body_tags || ''].filter(Boolean).join(', ');
   document.getElementById('partBottom').value = parts.bottom || '';
   document.getElementById('partGloves').value = parts.gloves || '';
   document.getElementById('partBoots').value = parts.boots || '';
@@ -2660,20 +2881,17 @@ function writeCustomParts(parts) {
 }
 
 function parsePromptToParts(text) {
-  const b = { hair: [], eyes: [], top: [], bottom: [], gloves: [], boots: [], extra: [] };
+  const b = { body_tags: [], hair: [], eyes: [], top: [], bottom: [], gloves: [], boots: [], extra: [] };
   let topless = false;
   let body = 'standard';
-  for (const raw of (text || '').split(',')) {
+  for (const raw of splitTopLevelCommas(text || '')) {
     const c = raw.trim();
     if (!c) continue;
-    const cl = c.toLowerCase();
-    if (cl === 'slender' || cl === 'thin' || cl === 'slim') {
-      if (cl === 'slender' || cl === 'thin') body = 'slender';
-      else if (body === 'standard') body = 'slim';
+    const cl = c.replace(/^\((.+):[0-9.]+\)$/, '$1').trim().toLowerCase();
+    if (BODY_EXTRA_KEYS.some(k => cl.includes(k))) {
+      b.body_tags.push(c);
       continue;
     }
-    if (['slender', 'skinny', 'narrow waist', 'thin arms'].some(w => cl.includes(w))) body = 'slender';
-    else if (/\bslim\b/.test(cl) && body === 'standard') body = 'slim';
     if (NO_BRA_KEYS.some(k => cl.includes(k))) {
       topless = true;
       if (NO_BRA_KEYS.includes(cl)) continue;
@@ -2692,20 +2910,12 @@ function parsePromptToParts(text) {
     top: b.top.join(', '),
     topless,
     body,
+    body_tags: b.body_tags.join(', '),
     bottom: b.bottom.join(', '),
     gloves: b.gloves.join(', '),
     boots: b.boots.join(', '),
     extra: b.extra.join(', '),
   };
-}
-
-function pastePromptToParts() {
-  const raw = document.getElementById('illCustomPaste').value.trim();
-  if (!raw) return;
-  writeCustomParts(parsePromptToParts(raw));
-  state.promptDirty = true;
-  applyPartsToMotion(readCustomParts(), '한 줄 붙여넣기 분배');
-  updatePromptPreviews();
 }
 
 function buildDerivedPromptText(slot, tagOverride='') {
@@ -2743,12 +2953,14 @@ function buildDerivedPromptText(slot, tagOverride='') {
       neg: `${neg}, ${eyeNeg}cropped, out of frame${pNeg ? ', ' + pNeg : ''}${bareNeg}`,
     };
   }
-  const upperCustom = joinCustomParts(parts, false);
-  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || 'solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible');
-  let useNeg = `${neg}, full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35), drop shadow, background shadow, (looking at viewer, eye contact:1.30), (profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi${bareNeg}`;
-  if (slot === '07_hit' || slot === '08_joy') useNeg += ', open eyes, wide-eyed, pupils, iris';
+  const exprCustom = joinCustomParts(parts, true);
+  const exprTag = tagOverride || getExprSlotPrompt(slot) || tag;
+  const exprPose = (document.getElementById('exprPosePre')?.value.trim() || DEFAULT_EXPR_POSE);
+  const facingNeg = '(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame';
+  let useNeg = [neg, facingNeg, 'drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi'].filter(Boolean).join(', ') + bareNeg;
+  if (slot === '07_hit' || slot === '08_joy') useNeg += ', (open eyes:1.30), wide-eyed, pupils, iris';
   return {
-    pos: `${pre}, ${exprPose}, ${upperCustom}${bareExtra}, ${tag}, ${suf}`,
+    pos: `${pre}, ${exprPose}, ${exprCustom}${bareExtra}, ${exprTag}, ${suf}`,
     neg: useNeg,
   };
 }
@@ -2819,10 +3031,17 @@ function updateFrameModalPromptPreview() {
   el.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}`;
 }
 
+function applyFightPosePreset(pid) {
+  const sel = document.getElementById('fightPosePreset');
+  if (sel) sel.value = pid;
+  onFightPosePresetChange();
+}
+
 function onFightPosePresetChange() {
   const pid = document.getElementById('fightPosePreset').value;
   if (FIGHT_POSE_PRESETS[pid]) {
     document.getElementById('fightPosePre').value = FIGHT_POSE_PRESETS[pid].pos;
+    syncTagEditor('fightPosePre', false);
   }
   updatePromptPreviews();
   scheduleSaveProjectState();
@@ -2857,9 +3076,13 @@ function updatePromptPreviews() {
     const r = buildDerivedPromptText('fighting_pose');
     fEl.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}`;
   }
+  const eHint = document.getElementById('exprStandRefHint');
+  if (eHint) {
+    eHint.textContent = '(WAI v170: 전체 의상·글러브 색상 유지 + 상반신 구도 태그 적용)';
+  }
   const eEl = document.getElementById('exprPromptPreview');
   if (eEl) {
-    const r = buildDerivedPromptText('01_neutral', '<슬롯별 표정 태그>');
+    const r = buildDerivedPromptText('01_neutral');
     eEl.textContent = `[Positive]\n${r.pos}\n\n[Negative]\n${r.neg}\n(※ 07_hit / 08_joy에는 감은 눈 유지용 open eyes, wide-eyed, pupils, iris 자동 추가)`;
   }
   const mEl = document.getElementById('motionPromptPreview');
@@ -2872,9 +3095,6 @@ function updatePromptPreviews() {
 }
 
 function updateExtractSummary(sourceNote='') {
-  const st = document.getElementById('motStyle').value;
-  const hp = getSelectedHairBacks().join(',');
-  const hb = hp ? (document.getElementById('motHairBangs')?.value || '') : '';
   const { body_type: body, topless, skirt: skirtOn } = readMotionFlags();
   const hair = getComposedMotionHairPrompt();
   const acc = readColorValue('motAccent', 'motAccentHex') || 'black';
@@ -2884,46 +3104,10 @@ function updateExtractSummary(sourceNote='') {
   const eye = readColorValue('motEye', 'motEyeHex') || '원본';
   const cuff = readColorValue('motCuff', 'motCuffHex') || '원본';
   const refName = (document.getElementById('motRef').value.trim().split(/[/\\]/).pop()) || '미지정';
-  const bangsLabel = hb === '__none__' ? ' + 이마 노출' : (hb ? ` + <code>${hb}</code>` : '');
-  const bodyLabel = hp
-    ? `<code>_bald_base</code> · <code>${hp}</code>${bangsLabel}`
-    : `<code>${st}</code>`;
   document.getElementById('extractSummary').innerHTML =
     `<b>기준:</b> ${refName} ${sourceNote ? `<span style="color:var(--muted);font-size:11px;">(${sourceNote})</span>` : ''}<br/>` +
-    `<b>소체:</b> ${bodyLabel}${body !== 'standard' ? ` · <code>${body}</code>` : ''}${topless ? ' · <code>topless</code>' : ''}${skirtOn ? ' · <code>skirt</code>' : ''} · <b>상의:</b> <code>${acc}</code> · <b>하의:</b> <code>${shortsCol}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
+    `<b>모드:</b> <code>Union Pose + Depth</code>${body !== 'standard' ? ` · <code>${body}</code>` : ''}${topless ? ' · <code>topless</code>' : ''}${skirtOn ? ' · <code>skirt</code>' : ''} · <b>상의:</b> <code>${acc}</code> · <b>하의:</b> <code>${shortsCol}</code> · <b>글러브:</b> <code>${glove}</code> · <b>커프:</b> <code>${cuff}</code> · <b>부츠:</b> <code>${boot}</code> · <b>눈:</b> <code>${eye}</code><br/>` +
     `<b>헤어:</b> <span style="color:#cbd5e1;">${hair || '(없음)'}</span>`;
-  const hl = hair.toLowerCase();
-  const hasLongTwin = (hl.includes('twintail') || hl.includes('twin tail') || hl.includes('twin-tail')) && ['very long', 'waist-length', 'waist length', 'hip-length', 'long hair', 'long twin'].some(k => hl.includes(k));
-  const hasBaseSub = ['very_long', 'wolf_cut', 'long', 'medium', 'short', 'bob'].includes(st) && (
-    [
-      'two-side up', 'two side up', 'half twin', 'half-twin',
-      'twin bun', 'twin buns', 'double bun', 'two bun',
-      'twin drill', 'twin drills', 'drill hair',
-      'twin braid', 'twin braids', 'double braid',
-      'low twintail', 'low twintails', 'low twin tail', 'low twin tails', 'low twin-tail', 'low pigtails',
-      'short ponytail', 'short pony tail', 'short pony',
-    ].some(k => hl.includes(k)) || hasLongTwin
-  );
-  const hasTopBun = st !== 'bun' && ['top bun', 'topknot', 'top knot', 'half bun', 'half-up bun', 'half up bun'].some(k => hl.includes(k));
-  const hasSideBraid = st !== 'braid' && ['side braid', 'single side braid', 'shoulder braid', 'ribbon braid'].some(k => hl.includes(k));
-  const hasAccSub = [
-    'ahoge', 'cowlick', 'antenna hair',
-    'hime cut', 'hime', 'sidelocks', 'blunt sidelocks',
-    'hair over one eye', 'one eye covered', 'one-eye bangs', 'one eye bangs', 'peekaboo bangs',
-    'hairband', 'headband', 'alice band', 'hair band', 'circlet', 'tiara',
-  ].some(k => hl.includes(k));
-  const hasSubPart = hasBaseSub || hasTopBun || hasSideBraid || hasAccSub;
-  const isCustomNonPreset = !hp && (
-    (!hasSubPart && st !== 'half_up' && ['drill', 'half twin', 'half-twin', 'half up', 'half-up', 'twin braid', 'double braid', 'twin bun', 'double bun', 'two bun', 'blunt', 'two-side up', 'two side up'].some(k => hl.includes(k))) ||
-    (st === 'short_twin' && (hl.includes('long') || hl.includes('waist-length'))) ||
-    ((hl.includes('twintail') || hl.includes('twin tail') || hl.includes('pigtail')) && st !== 'short_twin' && !hasSubPart)
-  );
-  if (isCustomNonPreset) {
-    document.getElementById('extractSummary').insertAdjacentHTML(
-      'beforeend',
-      `<br/><span style="color:#fbbf24;font-size:11px;">⚠️ 비프리셋 커스텀 헤어: 기본 소체(<code>${st}</code>)에 없는 2갈래/장발/특수 구조는 눕기·피격 모션에서 단순화될 수 있습니다.</span>`
-    );
-  }
   updatePromptPreviews();
 }
 
@@ -3006,7 +3190,7 @@ async function applyPartsToMotion(parts, sourceNote='파트 입력 자동 연동
   const fullText = joinCustomParts(parts || {}, true);
   const st = inferStyleFromText(fullText, hairPrompt);
   const stSel = document.getElementById('motStyle');
-  if (state.styles.includes(st)) stSel.value = st;
+  if (stSel && state.styles.includes(st)) stSel.value = st;
   if (state.hairParts?.bald_base) {
     const inf = (parts && 'hair_back' in parts && parts.hair_back)
       ? { back: parts.hair_back, bangs: parts.hair_bangs || '' }
@@ -3060,7 +3244,7 @@ async function extractFromRef(pathArg='', syncShared=false) {
     const prevEff = effectiveMotionStyle();
     const res = await api(`/api/extract_ref?path=${encodeURIComponent(p)}`);
     const stSel = document.getElementById('motStyle');
-    if (res.style && state.styles.includes(res.style)) stSel.value = res.style;
+    if (stSel && res.style && state.styles.includes(res.style)) stSel.value = res.style;
     if (state.hairParts?.bald_base) {
       const hbSel = document.getElementById('motHairBangs');
       const pBangs = document.getElementById('partHairBangs');
@@ -3155,7 +3339,7 @@ function getPickMeta(kind) {
     isAdopted: p => (state.activeFighting === p) || (document.getElementById('motRef').value.trim() === p),
     adoptLabel: (adopted) => adopted ? '✔ 모션 Ref + 대표 포즈됨' : '✔ 모션 Ref + 대표 포즈 채택',
     adoptFn: p => selectRef(p, 'motion'),
-    openModal: item => openDerivedModal({ ...fpSlot, path: item.path, mtime: item.mtime }),
+    openModal: item => openDerivedModal({ ...fpSlot, path: item.path, backup_path: item.backup_path || '', mtime: item.mtime }),
   };
 }
 
@@ -3231,6 +3415,12 @@ function renderPickPane(kind, emptyListMsg) {
     idxEl.textContent = '0 / 0';
     adoptBtn.disabled = true;
     if (delBtn) delBtn.disabled = true;
+    const clBtn = document.getElementById(kind === 'standing' ? 'btnAiCleanStanding' : 'btnAiCleanFighting');
+    const rvBtn = document.getElementById(kind === 'standing' ? 'btnAiRevertStanding' : 'btnAiRevertFighting');
+    const edBtn = document.getElementById(kind === 'standing' ? 'btnEditStandingAlpha' : 'btnEditFightingAlpha');
+    if (clBtn) clBtn.disabled = true;
+    if (rvBtn) rvBtn.style.display = 'none';
+    if (edBtn) edBtn.disabled = true;
     return;
   }
 
@@ -3246,6 +3436,12 @@ function renderPickPane(kind, emptyListMsg) {
   idxEl.textContent = `${viewIdx + 1} / ${m.list.length}`;
   adoptBtn.disabled = false;
   if (delBtn) delBtn.disabled = false;
+  const clBtn = document.getElementById(kind === 'standing' ? 'btnAiCleanStanding' : 'btnAiCleanFighting');
+  const rvBtn = document.getElementById(kind === 'standing' ? 'btnAiRevertStanding' : 'btnAiRevertFighting');
+  const edBtn = document.getElementById(kind === 'standing' ? 'btnEditStandingAlpha' : 'btnEditFightingAlpha');
+  if (clBtn) clBtn.disabled = false;
+  if (rvBtn) rvBtn.style.display = cur.backup_path ? 'inline-block' : 'none';
+  if (edBtn) edBtn.disabled = false;
   adoptBtn.textContent = m.adoptLabel(curAdopted);
 
   listEl.innerHTML = '';
@@ -3301,6 +3497,8 @@ function openStandingModal(item) {
   document.getElementById('stOneFile').value = item.name;
   const m = item.name.match(/seed(\d+)/i);
   document.getElementById('stOneSeed').value = m ? m[1] : document.getElementById('illSeed').value;
+  const rv = document.getElementById('btnAiRevertStModal');
+  if (rv) rv.style.display = item.backup_path ? 'inline-block' : 'none';
   document.getElementById('standingModal').showModal();
 }
 
@@ -3310,7 +3508,8 @@ function illustPayload(overrides={}) {
   const parts = readCustomParts();
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
-    engine: document.getElementById('engineSelect')?.value || 'wai17',
+    engine: 'wai17',
+    chroma_bg: document.getElementById('chromaBg')?.value || 'auto',
     base_prefix: basePre,
     custom_parts: parts,
     custom_prompt: joinCustomParts(parts, true),
@@ -3408,6 +3607,7 @@ function renderDerived() {
   } else {
     wrap.style.display = 'none';
   }
+  renderExprPromptInputs();
   syncAiScopeUI();
 }
 
@@ -3421,16 +3621,21 @@ function openDerivedModal(d) {
     const baseExprSeed = Number(document.getElementById('exprSeed')?.value || 2000);
     document.getElementById('derOneSeed').value = baseExprSeed + exprIdx * 7;
     document.getElementById('derOneIp').value = document.getElementById('exprIp')?.value || '0.40';
+    document.getElementById('derOneTag').value = getExprSlotPrompt(d.slot);
   } else {
     document.getElementById('derOneSeed').value = document.getElementById('derSeed').value;
     document.getElementById('derOneIp').value = document.getElementById('derIp').value;
+    document.getElementById('derOneTag').value = d.prompt;
   }
-  document.getElementById('derOneTag').value = d.prompt;
   const bakExprs = state.project?.ai_backup_exprs || [];
-  document.getElementById('exprModalAiRow').style.display = d.kind === 'expr' ? 'flex' : 'none';
-  document.getElementById('btnAiRevertDerOne').style.display = (d.kind === 'expr' && bakExprs.includes(d.slot)) ? 'inline-block' : 'none';
+  const isFightModal = d.kind !== 'expr';
+  state.activeFightingPath = isFightModal ? (d.path || '') : '';
+  const hasFightBak = isFightModal && !!(d.backup_path || ((state.project?.fighting_poses || []).find(x => x.path === d.path)?.backup_path));
+  document.getElementById('exprModalAiRow').style.display = d.path ? 'flex' : 'none';
+  document.getElementById('btnAiCleanDerOne').textContent = isFightModal ? '✨ 배경 제거 (CPU)' : '✨ 이 표정 AI 배경 정리 (CPU)';
+  document.getElementById('btnAiRevertDerOne').style.display = (isFightModal ? hasFightBak : bakExprs.includes(d.slot)) ? 'inline-block' : 'none';
   const editDerBtn = document.getElementById('btnEditDerAlpha');
-  if (editDerBtn) editDerBtn.style.display = (d.kind === 'expr' && d.path) ? 'inline-block' : 'none';
+  if (editDerBtn) editDerBtn.style.display = d.path ? 'inline-block' : 'none';
   updateDerivedModalPromptPreview();
   document.getElementById('derivedModal').showModal();
 }
@@ -3518,9 +3723,9 @@ function motionPayload(framesList, overrides={}) {
   const hSubList = hp ? [hbAsset, ...getSelectedHairSubs()].filter(Boolean) : [];
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
-    engine: document.getElementById('engineSelect')?.value || 'wai17',
-    motion_mode: document.getElementById('motMode')?.value || 'union_pose_depth',
-    chroma_bg: document.getElementById('motChromaBg')?.value || 'auto',
+    engine: 'wai17',
+    motion_mode: 'union_pose_depth',
+    chroma_bg: document.getElementById('chromaBg')?.value || 'auto',
     win_pose: document.getElementById('motWinPose')?.value || 'default',
     lose_pose: document.getElementById('motLosePose')?.value || 'default',
     free_outfit: !!document.getElementById('motFreeOutfit')?.checked,
@@ -3532,6 +3737,7 @@ function motionPayload(framesList, overrides={}) {
     hair_autonomy: document.getElementById('motHairAutonomy')?.value || 'auto',
     frames: framesList,
     hair_prompt: getComposedMotionHairPrompt(overrides.hair_prompt || ''),
+    body_tags: document.getElementById('partBodyTags')?.value.trim() || '',
     extra: document.getElementById('partExtra')?.value.trim() || '',
     ref_image: document.getElementById('motRef').value.trim(),
     ip_weight: Number(overrides.ip_weight ?? document.getElementById('motIp').value),
@@ -3578,7 +3784,8 @@ function derivedPayload(slotsList, overrides={}) {
   const parts = readCustomParts();
   return {
     project_dir: document.getElementById('projectDir').value.trim(),
-    engine: document.getElementById('engineSelect')?.value || 'wai17',
+    engine: 'wai17',
+    chroma_bg: document.getElementById('chromaBg')?.value || 'auto',
     ref_image: (document.getElementById('standRef').value || document.getElementById('motRef').value).trim(),
     base_prefix: document.getElementById('illBasePre').value.trim(),
     custom_parts: parts,
@@ -3595,6 +3802,7 @@ function derivedPayload(slotsList, overrides={}) {
     lora_strength: Number(document.getElementById('illLora').value),
     ip_weight: Number(overrides.ip_weight ?? document.getElementById('derIp').value),
     slot_prompt: overrides.slot_prompt || '',
+    slot_prompts: collectExprPrompts(),
     skip_existing: false,
   };
 }
@@ -3602,10 +3810,16 @@ function derivedPayload(slotsList, overrides={}) {
 async function runFightingPose() {
   try {
     saveProjectStateNow();
-    showPending('파이팅 포즈 생성 요청 중...');
-    await api('/api/workflow/derived', 'POST', derivedPayload(['fighting_pose'], {
-      slot_prompt: document.getElementById('fightPosePre').value.trim(),
-    }));
+    const count = Math.max(1, Number(document.getElementById('fightBatchCount')?.value || 1));
+    const baseSeed = Number(document.getElementById('derSeed').value || 1000);
+    const slotPrompt = document.getElementById('fightPosePre').value.trim();
+    showPending(count > 1 ? `파이팅 포즈 ${count}장 연속 생성 요청 중...` : '파이팅 포즈 생성 요청 중...');
+    for (let i = 0; i < count; i++) {
+      await api('/api/workflow/derived', 'POST', derivedPayload(['fighting_pose'], {
+        seed: baseSeed + i,
+        slot_prompt: slotPrompt,
+      }));
+    }
     await poll();
   } catch (e) { alert(e.message); await poll(); }
 }
@@ -3711,7 +3925,60 @@ function buildAiScopePayload(scope) {
   };
 }
 
+async function runPortraitAiClean(kind, pathOverride='') {
+  const m = getPickMeta(kind);
+  const targetPath = (pathOverride || state[m.viewKey] || '').trim();
+  if (!targetPath) return;
+  try {
+    const label = kind === 'standing' ? '스탠딩' : '파이팅 포즈';
+    showPending(`${label} CPU AI 배경 제거 요청 중...`);
+    await api('/api/workflow/ai_clean', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+      target: kind,
+      path: targetPath,
+    });
+    await poll();
+  } catch (e) { alert(e.message); await poll(); }
+}
+
+async function runPortraitAiRevert(kind, pathOverride='') {
+  const m = getPickMeta(kind);
+  const targetPath = (pathOverride || state[m.viewKey] || '').trim();
+  if (!targetPath) return;
+  try {
+    const res = await api('/api/workflow/ai_revert', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+      target: kind,
+      path: targetPath,
+    });
+    await loadProject();
+    if (kind === 'standing' && document.getElementById('standingModal').open) {
+      const it = (state.project?.illusts || []).find(x => x.path === targetPath);
+      if (it) document.getElementById('stModalImg').src = imgUrl(it.path, Date.now());
+      const rv = document.getElementById('btnAiRevertStModal');
+      if (rv) rv.style.display = it?.backup_path ? 'inline-block' : 'none';
+    } else if (kind === 'fighting' && document.getElementById('derivedModal').open) {
+      const it = (state.project?.fighting_poses || []).find(x => x.path === targetPath);
+      if (it) document.getElementById('derModalImg').src = imgUrl(it.path, Date.now());
+      const rv = document.getElementById('btnAiRevertDerOne');
+      if (rv) rv.style.display = it?.backup_path ? 'inline-block' : 'none';
+    }
+    document.getElementById('jobTitle').textContent = res.count ? `${kind === 'standing' ? '스탠딩' : '파이팅 포즈'} 원본 복구 완료` : '복구할 백업 없음';
+  } catch (e) { alert(e.message); }
+}
+
+function openPortraitAlphaEditor(kind) {
+  const m = getPickMeta(kind);
+  const cur = m.list.find(x => x.path === state[m.viewKey]) || m.list[0];
+  if (!cur) return;
+  openAlphaEditorForItem(kind, cur.path, cur.backup_path || '', cur.name);
+}
+
 async function runAiClean(scope) {
+  if (scope === 'fighting_one') {
+    await runPortraitAiClean('fighting', state.activeFightingPath || state.viewFighting);
+    return;
+  }
   const pl = buildAiScopePayload(scope);
   if ((pl.isExpr && !pl.slots.length) || (!pl.isExpr && !pl.frames.length)) return;
   try {
@@ -3729,6 +3996,10 @@ async function runAiClean(scope) {
 }
 
 async function runAiRevert(scope) {
+  if (scope === 'fighting_one') {
+    await runPortraitAiRevert('fighting', state.activeFightingPath || state.viewFighting);
+    return;
+  }
   const pl = buildAiScopePayload(scope);
   if ((pl.isExpr && !pl.slots.length) || (!pl.isExpr && !pl.frames.length)) return;
   try {
@@ -4030,6 +4301,19 @@ function loadImgEl(src) {
 }
 
 async function openAlphaEditorFromModal(kind) {
+  if (kind === 'standing') {
+    const it = (state.project?.illusts || []).find(x => x.path === state.activeStanding);
+    if (!it) return;
+    await openAlphaEditorForItem('standing', it.path, it.backup_path || '', it.name);
+    return;
+  }
+  if (kind === 'fighting') {
+    const tp = state.activeFightingPath || state.viewFighting;
+    const it = (state.project?.fighting_poses || []).find(x => x.path === tp);
+    if (!it) return;
+    await openAlphaEditorForItem('fighting', it.path, it.backup_path || '', it.name);
+    return;
+  }
   let targetPath = '', backupPath = '', label = '';
   if (kind === 'expr') {
     const d = (state.project?.derived || []).find(x => x.slot === state.activeSlot);
@@ -4044,6 +4328,10 @@ async function openAlphaEditorFromModal(kind) {
     backupPath = f.backup_path || '';
     label = f.frame;
   } else return;
+  await openAlphaEditorForItem(kind, targetPath, backupPath, label);
+}
+
+async function openAlphaEditorForItem(kind, targetPath, backupPath, label) {
 
   try {
     document.getElementById('aeStatus').textContent = '이미지 로딩 중...';
@@ -4519,6 +4807,12 @@ async function saveAlphaEditor() {
     if (ae.kind === 'expr' && document.getElementById('derivedModal').open) {
       document.getElementById('derModalImg').src = imgUrl(ae.path, now);
       document.getElementById('btnAiRevertDerOne').style.display = 'inline-block';
+    } else if (ae.kind === 'fighting' && document.getElementById('derivedModal').open) {
+      document.getElementById('derModalImg').src = imgUrl(ae.path, now);
+      document.getElementById('btnAiRevertDerOne').style.display = 'inline-block';
+    } else if (ae.kind === 'standing' && document.getElementById('standingModal').open) {
+      document.getElementById('stModalImg').src = imgUrl(ae.path, now);
+      document.getElementById('btnAiRevertStModal').style.display = 'inline-block';
     } else if (ae.kind === 'frame' && document.getElementById('frameModal').open) {
       const found = (state.project?.frames || []).find(x => x.frame === state.activeFrame);
       const vp = visibleMotionImgPath(found) || ae.path;

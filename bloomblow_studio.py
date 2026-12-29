@@ -74,13 +74,6 @@ COMFY_MODELS = [
     ("controlnet-canny-sdxl-1.0", "xinsir/controlnet-canny-sdxl-1.0", "diffusion_pytorch_model.safetensors",
      os.path.join("models", "controlnet", "controlnet-canny-sdxl-1.0.safetensors"),
      "bf47cd757ceaf2572c53321329ef819ea38c09a6e3783588387913cd94dff47c"),
-    # Animagine XL 3.1 (legacy backup engine)
-    ("animagine-xl-3.1", "cagliostrolab/animagine-xl-3.1", "animagine-xl-3.1.safetensors",
-     os.path.join("models", "checkpoints", "animagine-xl-3.1.safetensors"),
-     "e3c47aedb06418c6c331443cd89f2b3b3b34b7ed2102a3d4c4408a8d35aad6b0"),
-    ("ip-adapter-plus_sdxl_vit-h", "h94/IP-Adapter", "sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors",
-     os.path.join("models", "ipadapter", "ip-adapter-plus_sdxl_vit-h.safetensors"),
-     "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581"),
 ]
 
 COMFY_DIR = gmf.COMFY_ROOT
@@ -978,37 +971,16 @@ def _run_motion_job(params: dict):
         os.makedirs(out_dir, exist_ok=True)
         os.makedirs(prev_dir, exist_ok=True)
 
-        style = params.get("style", "medium")
-        engine_key, eng = gi.resolve_engine(params.get("engine", "wai17"))
-        motion_mode = (params.get("motion_mode") or ("union_pose_depth" if engine_key == "wai17" else "inpaint")).strip().lower()
-        if motion_mode not in ("union_pose_depth", "inpaint"):
-            motion_mode = "union_pose_depth" if engine_key == "wai17" else "inpaint"
+        style = "_bald_base"
+        engine_key, eng = gi.resolve_engine("wai17")
         req_frames = params.get("frames") or ["all"]
         skip_existing = bool(params.get("skip_existing", False))
-        hair_back_raw = (params.get("hair_back") or params.get("hair_part") or "").strip()
-        hair_bangs_raw = (params.get("hair_bangs") or "").strip()
-        hair_part = _validate_hair_tokens(hair_back_raw, allow_sub=False)
-        hair_bangs_prompt = "__none__" if hair_bangs_raw == "__none__" else _validate_hair_tokens(hair_bangs_raw, allow_sub=False)
-        hair_bangs = "" if hair_bangs_prompt == "__none__" else hair_bangs_prompt
-        hair_sub = _validate_hair_tokens((params.get("hair_sub") or "").strip(), allow_sub=True)
-        hair_part, hair_bangs, hair_sub = gmf._normalize_modular_args(hair_part, hair_sub, hair_part, hair_bangs)
-        # Prevent short_twin/bob kneeling lose-4 mismatch whenever modular hair parts are attached
-        if motion_mode == "inpaint" and (hair_part or hair_bangs or hair_sub) and style != "_bald_base":
-            _log(f"모듈형 헤어 감지 → 좌표 일치를 위해 소체를 '_bald_base'로 자동 전환 (기존: {style})")
-            style = "_bald_base"
-        if style == "_bald_base" or motion_mode == "union_pose_depth":
-            assert os.path.isfile(os.path.join(gmf.SEED_ROOT, "_bald_base", "bald-idle-1.png")), "_bald_base 소체가 없습니다."
-        frames = gmf.order_frames_anchor_first(gmf.list_all_frames("_bald_base" if motion_mode == "union_pose_depth" else style) if req_frames == ["all"] else list(req_frames))
-        hair_autonomy = (params.get("hair_autonomy") or "auto").strip().lower()
-        if hair_autonomy not in ("auto", "fixed", "free"):
-            hair_autonomy = "auto"
+        assert os.path.isfile(os.path.join(gmf.SEED_ROOT, "_bald_base", "bald-idle-1.png")), "_bald_base 소체가 없습니다."
+        frames = gmf.order_frames_anchor_first(gmf.list_all_frames("_bald_base") if req_frames == ["all"] else list(req_frames))
         raw_hair_prompt = params.get("hair_prompt", "silver hair, wavy hair, side-swept bangs")
-        if hair_part or hair_bangs_prompt or hair_sub:
-            raw_hair_prompt = gmf.compose_modular_hair_prompt(raw_hair_prompt, hair_part, hair_bangs_prompt, hair_sub)
-
         raw_lora_name = params.get("lora") or eng["lora_motion"]
         raw_lora_str = params.get("lora_strength")
-        eff_lora_str = float(raw_lora_str if raw_lora_str not in (None, "") else (0.40 if engine_key == "wai17" else 0.9))
+        eff_lora_str = float(raw_lora_str if raw_lora_str not in (None, "") else 0.40)
         args = argparse.Namespace(
             style=style,
             frames=frames,
@@ -1016,6 +988,7 @@ def _run_motion_job(params: dict):
             skirt=bool(params.get("skirt", False)),
             topless=bool(params.get("topless", False)),
             body_type=params.get("body_type", "standard"),
+            body_tags=str(params.get("body_tags") or "").strip(),
             skirt_prompt=params.get("skirt_prompt", "teal pleated miniskirt, white waistband"),
             match_outfit=bool(params.get("match_outfit", True)),
             eye_color=params.get("eye_color", ""),
@@ -1030,131 +1003,31 @@ def _run_motion_job(params: dict):
             win_pose=str(params.get("win_pose") or "default").strip(),
             lose_pose=str(params.get("lose_pose") or "default").strip(),
             ref_image=params.get("ref_image", "").strip(),
-            ip_weight=float(params.get("ip_weight", 0.55 if engine_key == "wai17" else 0.45)),
+            ip_weight=float(params.get("ip_weight", 0.55)),
             lora=raw_lora_name,
             lora_strength=eff_lora_str,
             canny_strength=float(params.get("canny_strength", 0.55)),
             denoise=float(params.get("denoise", 1.0)),
             seed=int(params.get("seed", 42)),
-            hair_back=hair_part,
-            hair_bangs=hair_bangs,
-            hair_part=hair_part,
-            hair_sub=hair_sub,
-            hair_autonomy=hair_autonomy,
-            split_passes=bool(params.get("split_passes", False)),
             ckpt_name=eng["ckpt"],
             cfg=eng["cfg"],
             ip_file=eng["ip_file"],
         )
-        if motion_mode == "union_pose_depth":
-            _log(f"모션 모드: Union Pose+Depth 자유 생성 (engine={engine_key}, lora={os.path.basename(args.lora)}@{args.lora_strength:.2f}, frames={len(frames)})")
-            gum.run_union_motion_job(
-                args, frames, out_dir, prev_dir,
-                ckpt_name=eng["ckpt"],
-                lora_name=args.lora,
-                ip_file=eng["ip_file"],
-                cfg=eng["cfg"],
-                skip_existing=skip_existing,
-                log=_log,
-                set_total=lambda v: _set_job("total", v),
-                set_progress=lambda v: _set_job("progress", v),
-                set_current=lambda v: _set_job("current_frame", v),
-                set_last_output=lambda v: _set_job("last_output", v),
-                is_cancelled=_CANCEL.is_set,
-            )
-            if os.path.isdir(prev_dir) and any(f.endswith("_dark.png") for f in os.listdir(prev_dir)):
-                n_gif = gmf.export_motion_gifs(prev_dir, out_dir)
-                _log(f"완료: {len(frames)}개 요청 처리 및 {n_gif}종 GIF 갱신")
-            return
-        if args.hair_part or args.hair_bangs or args.hair_sub:
-            args.split_passes = True
-        colors = gmf.resolve_outfit_colors(args)
-
-        work_prefix = f"bbstudio_{style}"
-        ref_fn = ""
-        head_ref_fn = ""
-        if args.ref_image:
-            assert os.path.exists(args.ref_image), f"참조 일러스트가 없습니다: {args.ref_image}"
-            ref_fn = gmf.stage_ip_ref_square(args.ref_image, f"{work_prefix}_ref.png")
-            if args.split_passes:
-                hp_crop = 0.46 if any(k in (args.hair_prompt or "").lower() for k in ("very long", "waist", "hip", "long hair")) else 0.35
-                head_ref_fn = gmf.stage_head_crop_ref(args.ref_image, f"{work_prefix}_headref.png", crop_frac=hp_crop)
-        anchor_fn = ""
-        anc_p1, anc_p2 = "", ""
-
-        with _LOCK:
-            _JOB["total"] = len(frames)
-            _JOB["progress"] = 0
-
-        for idx, fr in enumerate(frames, 1):
-            if _CANCEL.is_set():
-                _log(f"중지됨 ({idx - 1}/{len(frames)})")
-                break
-            out_png = gmf.motion_frame_path(out_dir, fr, create_dir=True)
-            existing_png = gmf.motion_frame_path(out_dir, fr)
-            prev_png = os.path.join(prev_dir, f"{fr}_dark.png")
-            with _LOCK:
-                _JOB["current_frame"] = fr
-            if skip_existing and os.path.exists(existing_png):
-                with _LOCK:
-                    _JOB["progress"] = idx
-                _log(f"[{idx}/{len(frames)}] 스킵: {fr}")
-                continue
-            if args.split_passes:
-                _hp_tag = "+".join(x for x in (args.hair_part, args.hair_bangs, args.hair_sub) if x)
-                _auto_tag = f" · {args.hair_autonomy}" if (style == "_bald_base" and args.hair_part) else ""
-                _log(f"[{idx}/{len(frames)}] 워크플로우 2(2-Pass{f' · {_hp_tag}' if _hp_tag else ''}{_auto_tag}) 실행 중: {fr} (seed={args.seed})")
-                try:
-                    gen_path, anc_p1, anc_p2, ctx, _, _ = gmf.run_split_frame(
-                        args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,
-                    )
-                except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
-                    if _ensure_comfy_recovery(exc):
-                        gen_path, anc_p1, anc_p2, ctx, _, _ = gmf.run_split_frame(
-                            args, colors, fr, work_prefix, ref_fn, head_ref_fn, anc_p1, anc_p2,
-                        )
-                    else:
-                        raise
-            else:
-                idle_p = gmf.motion_frame_path(out_dir, "idle-1")
-                if not anchor_fn and fr != "idle-1" and os.path.isfile(idle_p):
-                    anchor_fn = gmf.stage_ip_ref_square(idle_p, f"{work_prefix}_anchor.png")
-                cur_anchor = "" if fr == "idle-1" else anchor_fn
-                _log(f"[{idx}/{len(frames)}] 워크플로우 2 실행 중: {fr} (seed={args.seed})")
-                base_fn, mask_fn, canny_fn, ctx = gmf.prepare_inputs(
-                    style,
-                    fr,
-                    args.skirt,
-                    work_prefix,
-                    skirt_rgb=colors["skirt_rgb"],
-                    match_outfit=args.match_outfit,
-                    hair_prompt=args.hair_prompt,
-                    eye_rgb=colors["eye_rgb"],
-                    cuff_rgb=colors["cuff_rgb"],
-                    glove_rgb=colors["glove_rgb"],
-                    boot_rgb=colors["boot_rgb"],
-                    topless=args.topless,
-                    body_type=args.body_type,
-                    shorts_rgb=colors["shorts_rgb"],
-                    trim_rgb=colors["trim_rgb"],
-                    sole_rgb=colors["sole_rgb"],
-                    extra_prompt=getattr(args, "extra", ""),
-                )
-                try:
-                    gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
-                except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
-                    if _ensure_comfy_recovery(exc):
-                        gen_path = gmf.run_comfy(base_fn, mask_fn, canny_fn, ref_fn, fr, args, has_eyes=ctx["has_eyes"], anchor_fn=cur_anchor)
-                    else:
-                        raise
-            gmf.composite_output(ctx, gen_path, args.skirt, out_png, prev_png, topless=args.topless)
-            bak_p = os.path.join(out_dir, "_before_ai", f"{fr}.png")
-            if os.path.isfile(bak_p):
-                os.remove(bak_p)
-            with _LOCK:
-                _JOB["progress"] = idx
-                _JOB["last_output"] = prev_png
-
+        _log(f"모션 모드: Union Pose+Depth 자유 생성 (engine={engine_key}, lora={os.path.basename(args.lora)}@{args.lora_strength:.2f}, frames={len(frames)})")
+        gum.run_union_motion_job(
+            args, frames, out_dir, prev_dir,
+            ckpt_name=eng["ckpt"],
+            lora_name=args.lora,
+            ip_file=eng["ip_file"],
+            cfg=eng["cfg"],
+            skip_existing=skip_existing,
+            log=_log,
+            set_total=lambda v: _set_job("total", v),
+            set_progress=lambda v: _set_job("progress", v),
+            set_current=lambda v: _set_job("current_frame", v),
+            set_last_output=lambda v: _set_job("last_output", v),
+            is_cancelled=_CANCEL.is_set,
+        )
         if os.path.isdir(prev_dir) and any(f.endswith("_dark.png") for f in os.listdir(prev_dir)):
             n_gif = gmf.export_motion_gifs(prev_dir, out_dir)
             _log(f"완료: {len(frames)}개 요청 처리 및 {n_gif}종 GIF 갱신")
@@ -1224,6 +1097,27 @@ def _run_ai_clean_job(params: dict):
         if params.get("target") == "expr":
             _run_ai_clean_expr(base_dir, params)
             return
+        if params.get("target") in ("standing", "fighting"):
+            target_kind = params["target"]
+            target_path = (params.get("path") or "").strip()
+            assert target_path and _is_safe_path(target_path) and os.path.isfile(target_path), "정리할 이미지 파일을 찾을 수 없습니다."
+            parent_dir = os.path.dirname(target_path)
+            stem = os.path.splitext(os.path.basename(target_path))[0]
+            bak_png = os.path.join(parent_dir, "_before_ai", f"{stem}.png")
+            gmf.ensure_birefnet_toonout_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
+            gmf.ensure_isnet_anime_model(COMFY_DIR, log=_log, is_cancelled=_CANCEL.is_set)
+            with _LOCK:
+                _JOB["total"] = 1
+                _JOB["progress"] = 0
+                _JOB["current_frame"] = os.path.basename(target_path)
+            label = "스탠딩" if target_kind == "standing" else "파이팅 포즈"
+            _log(f"{label} CPU AI 배경 제거 중: {os.path.basename(target_path)}")
+            gi.ai_clean_portrait_file(target_path, comfy_dir=COMFY_DIR, backup_path=bak_png)
+            with _LOCK:
+                _JOB["progress"] = 1
+                _JOB["last_output"] = target_path
+            _log(f"{label} 배경 제거 완료: {os.path.basename(target_path)}")
+            return
 
         prev_dir = os.path.join(out_dir, "_dark_preview")
         bak_dir = os.path.join(out_dir, "_before_ai")
@@ -1283,7 +1177,22 @@ def _ai_revert_frames(params: dict) -> int:
     project_dir = params["project_dir"]
     assert _is_safe_path(project_dir), f"허용되지 않은 경로: {project_dir}"
     base_dir, out_dir = _resolve_motions_dir(project_dir)
-    is_expr = params.get("target") == "expr"
+    target_kind = params.get("target")
+    if target_kind in ("standing", "fighting"):
+        target_path = (params.get("path") or "").strip()
+        assert target_path and _is_safe_path(target_path), "허용되지 않은 이미지 경로"
+        parent_dir = os.path.dirname(target_path)
+        stem = os.path.splitext(os.path.basename(target_path))[0]
+        bak_dir = os.path.join(parent_dir, "_before_ai")
+        bak_png = os.path.join(bak_dir, f"{stem}.png")
+        if not os.path.isfile(bak_png):
+            return 0
+        shutil.copy2(bak_png, target_path)
+        os.remove(bak_png)
+        if os.path.isdir(bak_dir) and not os.listdir(bak_dir):
+            os.rmdir(bak_dir)
+        return 1
+    is_expr = target_kind == "expr"
     if is_expr:
         new_expr = gi.project_illust_dirs(base_dir)["expressions"]
         old_expr = os.path.join(base_dir, "derived")
@@ -1473,7 +1382,13 @@ def _scan_project(project_dir: str, style: str) -> dict:
                     rp = os.path.normcase(os.path.realpath(p))
                     if os.path.isfile(p) and (allow_hyphen or "-" not in fn[:-4]) and rp not in seen_illust_paths:
                         seen_illust_paths.add(rp)
-                        illusts.append({"name": fn, "path": p, "mtime": os.path.getmtime(p)})
+                        bak_p = os.path.join(folder, "_before_ai", f"{os.path.splitext(fn)[0]}.png")
+                        illusts.append({
+                            "name": fn,
+                            "path": p,
+                            "backup_path": bak_p if os.path.isfile(bak_p) else "",
+                            "mtime": os.path.getmtime(p),
+                        })
 
     all_frames = gmf.list_all_frames(style) if os.path.isdir(os.path.join(gmf.SEED_ROOT, style)) else []
     bak_dir = os.path.join(motions_dir, "_before_ai")
@@ -1530,11 +1445,23 @@ def _scan_project(project_dir: str, style: str) -> dict:
                     rp = os.path.normcase(os.path.realpath(p))
                     if rp not in seen_fight:
                         seen_fight.add(rp)
-                        fighting_poses.append({"name": fn, "path": p, "mtime": os.path.getmtime(p)})
+                        bak_p = os.path.join(fdir, "_before_ai", f"{os.path.splitext(fn)[0]}.png")
+                        fighting_poses.append({
+                            "name": fn,
+                            "path": p,
+                            "backup_path": bak_p if os.path.isfile(bak_p) else "",
+                            "mtime": os.path.getmtime(p),
+                        })
     if not fighting_poses:
         fp = gi.find_derived_file(base_dir, "fighting_pose", "fighting_pose.png")
         if os.path.isfile(fp):
-            fighting_poses.append({"name": "fighting_pose.png", "path": fp, "mtime": os.path.getmtime(fp)})
+            bak_p = os.path.join(os.path.dirname(fp), "_before_ai", "fighting_pose.png")
+            fighting_poses.append({
+                "name": "fighting_pose.png",
+                "path": fp,
+                "backup_path": bak_p if os.path.isfile(bak_p) else "",
+                "mtime": os.path.getmtime(fp),
+            })
 
     ai_backup_frames = (
         sorted(fn[:-4] for fn in os.listdir(bak_dir) if fn.lower().endswith(".png"))

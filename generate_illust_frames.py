@@ -69,7 +69,7 @@ _LOWER_AND_HAND_KEYS = (
     "fullbody", "full body", "standing",
 )
 
-CUSTOM_PART_KEYS = ("hair", "eyes", "top", "bottom", "gloves", "boots", "extra")
+CUSTOM_PART_KEYS = ("body_tags", "hair", "eyes", "top", "bottom", "gloves", "boots", "extra")
 BODY_PROMPT_TAGS = {
     "standard": "",
     "slim": "slim",
@@ -221,10 +221,14 @@ def join_custom_parts(
 ) -> str:
     """Assemble comma-separated character prompt from structured parts, optionally weighting part colors."""
     body_tag = BODY_PROMPT_TAGS[normalize_body_type(parts.get("body"))]
+    explicit_body = str(parts.get("body_tags") or "").strip()
     extra_body, extra_other = split_body_tags(parts.get("extra", ""))
-    if not include_lower and extra_body:
-        extra_body = ", ".join(p for p in split_top_level_tags(extra_body) if not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
-    body_front = ", ".join(s for s in (body_tag, extra_body) if s and s.strip())
+    if not include_lower:
+        if explicit_body:
+            explicit_body = ", ".join(p for p in split_top_level_tags(explicit_body) if not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
+        if extra_body:
+            extra_body = ", ".join(p for p in split_top_level_tags(extra_body) if not any(w in p.lower() for w in _LOWER_AND_HAND_KEYS))
+    body_front = ", ".join(s for s in (body_tag, explicit_body, extra_body) if s and s.strip())
     raw_hair = parts.get("hair", "")
     if (parts.get("hair_back") or "").strip():
         raw_hair = gmf.compose_modular_hair_prompt(raw_hair, parts.get("hair_back", ""), parts.get("hair_bangs", ""))
@@ -669,6 +673,109 @@ def cutout_solid_bg(im: Image.Image, cut_bottom: bool = True, neutral_floor: int
     return Image.fromarray(rgba, mode="RGBA")
 
 
+_CHROMA_BG_PROMPTS = {
+    "green": "simple background, solid background, no shadow, (green background:1.25), no background",
+    "magenta": "simple background, solid background, no shadow, (magenta background:1.25), no background",
+    "blue": "simple background, solid background, no shadow, (blue background:1.25), no background",
+    "white": "simple background, white background",
+}
+_CHROMA_BG_NEGS = {
+    "green": (
+        "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, "
+        "green trim, green laces, green hair tie, green ribbon, green hem, green clothes, green skirt, green bra, green boots, green gloves, green outline, green tint"
+    ),
+    "magenta": (
+        "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, "
+        "magenta trim, magenta laces, magenta hair tie, magenta ribbon, magenta hem, magenta clothes, magenta skirt, magenta bra, magenta boots, magenta gloves, magenta outline, pink tint"
+    ),
+    "blue": (
+        "white background, black background, grey background, gradient background, drop shadow, cast shadow, floor shadow, "
+        "blue trim, blue laces, blue hair tie, blue ribbon, blue hem, blue clothes, blue skirt, blue bra, blue boots, blue gloves, blue outline, blue tint"
+    ),
+    "white": "",
+}
+_CHROMA_BG_RGB = {
+    "green": (0, 230, 0),
+    "magenta": (235, 0, 235),
+    "blue": (0, 90, 255),
+}
+
+
+def _choose_illust_chroma_bg(params: dict, parts_obj: dict, is_expr: bool = False) -> str:
+    import generate_union_motion as gum
+    manual = str(params.get("chroma_bg") or "auto").strip().lower()
+    ns = type("P", (), {
+        "chroma_bg": manual,
+        "hair_prompt": parts_obj.get("hair", ""),
+        "accent_color": parts_obj.get("top", ""),
+        "shorts_color": parts_obj.get("bottom", ""),
+        "glove_color": parts_obj.get("gloves", ""),
+        "cuff_color": "",
+        "boot_color": parts_obj.get("boots", ""),
+        "eye_color": parts_obj.get("eyes", ""),
+        "skirt_prompt": parts_obj.get("bottom", ""),
+        "extra": f"{parts_obj.get('body_tags', '')} {parts_obj.get('extra', '')}",
+    })()
+    key = gum._pick_chroma_bg(ns)
+    # Protect anime blush, lips, and pink tones on auto-mode expressions by preferring ToonOut on white.
+    if is_expr and manual == "auto" and key == "magenta":
+        return "white"
+    return key
+
+
+def _cutout_illust_chroma(
+    im: Image.Image,
+    key: str,
+    comfy_dir: str = "",
+    is_expr: bool = False,
+    anchor_alpha: np.ndarray | None = None,
+    expr_model: str | None = None,
+) -> Image.Image:
+    if key == "white":
+        if is_expr:
+            return cutout_expr_clean(im, expr_model, anchor_alpha=anchor_alpha)
+        return cutout_portrait_clean(im, comfy_dir=comfy_dir)
+    import generate_union_motion as gum
+    rgb = np.asarray(im.convert("RGB"))
+    chroma_im = gum._cutout_chromakey_rgba(rgb, key)
+    if is_expr and key == "magenta" and expr_model:
+        try:
+            pb = gmf.predict_fg_prob(im.convert("RGB"), expr_model, std_norm=True, use_sigmoid=True)
+            rgba = np.asarray(chroma_im).copy()
+            # Protect confident interior face/blush/lip pixels from magenta chroma bleed.
+            protect = (pb > 0.80).astype(np.uint8)
+            rgba[:, :, 3] = np.maximum(rgba[:, :, 3], protect * 255)
+            chroma_im = Image.fromarray(rgba, mode="RGBA")
+        except Exception:
+            pass
+    if is_expr and anchor_alpha is not None:
+        ah, aw = anchor_alpha.shape[:2]
+        rgba = np.asarray(chroma_im).copy()
+        if rgba.shape[:2] == (ah, aw):
+            clip = np.clip(anchor_alpha * 1.15, 0.0, 1.0)
+            rgba[:, :, 3] = np.minimum(rgba[:, :, 3], (clip * 255.0).astype(np.uint8))
+            chroma_im = Image.fromarray(rgba, mode="RGBA")
+    return chroma_im
+
+
+def ai_clean_portrait_file(png_path: str, comfy_dir: str = "", backup_path: str = "") -> str:
+    """Cutout a standing or fighting-pose portrait PNG to transparent RGBA, backing up the original once."""
+    if backup_path and not os.path.isfile(backup_path):
+        os.makedirs(os.path.dirname(backup_path), exist_ok=True)
+        shutil.copy2(png_path, backup_path)
+    src_path = backup_path if (backup_path and os.path.isfile(backup_path)) else png_path
+    with Image.open(src_path) as im:
+        if im.mode == "RGBA":
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            bg.paste(im, mask=im.getchannel("A"))
+            src_im = bg
+        else:
+            src_im = im.convert("RGB")
+        cleaned = cutout_portrait_clean(src_im, comfy_dir=comfy_dir)
+    cleaned.save(png_path, "PNG")
+    return png_path
+
+
 def _whiten_studio_bg(im: Image.Image, comfy_dir: str = "") -> Image.Image:
     """Flatten border studio backdrops onto pure #FFFFFF, falling back to ONNX segmentation when mottled grey."""
     rgb_im = im.convert("RGB")
@@ -962,17 +1069,6 @@ ENGINE_PRESETS = {
         "expr_lora": 0.80,
         "no_glow_neg": "",
     },
-    "animagine31": {
-        "ckpt": "animagine-xl-3.1.safetensors",
-        "lora_illust": r"bloomblow\bloomblow_illust_animagine31_v1.safetensors",
-        "lora_motion": r"bloomblow\bloomblow_motion_animagine31_v1.safetensors",
-        "ip_file": "ip-adapter-plus_sdxl_vit-h.safetensors",
-        "cfg": 6.5,
-        "stand_lora": 1.05,
-        "fight_lora": 0.85,
-        "expr_lora": 0.85,
-        "no_glow_neg": "",
-    },
 }
 
 
@@ -1119,18 +1215,22 @@ def run_standing(
     add_nipples = no_bra and ("no nipple" not in cust_low) and ("nippleless" not in cust_low)
     stand_topless = "(topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
     bare_extra = ", nipples" if (add_nipples and "nipple" not in cust_low) else ""
+    bg_key = _choose_illust_chroma_bg(params, parts_obj, is_expr=False)
+    bg_suffix = _CHROMA_BG_PROMPTS[bg_key]
     parts = [
         params.get("base_prefix", "").strip(),
         stand_topless,
         stand_body_str + bare_extra if stand_body_str else "",
-        _clean_bg_suffix(params.get("base_suffix", "")),
+        bg_suffix,
     ]
     pos = ", ".join(p for p in parts if p) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
+    chroma_neg = _CHROMA_BG_NEGS.get(bg_key, "")
     neg = ", ".join(filter(None, [
         _illust_consistency_negs(parts_obj, stand_body_str, include_lower=True),
         params.get("negative", "").strip(),
         "punching, throwing punch, extended arm, lunging, crouching, hunched",
+        chroma_neg,
     ]))
     if no_bra:
         neg = ", ".join(filter(None, [
@@ -1144,7 +1244,7 @@ def run_standing(
     dst = os.path.join(stand_dir, os.path.basename(out_name))
 
     if log:
-        log(f"워크플로우 1 실행: 일러스트 생성 중 (engine={engine_key}, cfg={cfg}, lora={lora_str:.2f}, seed={seed})...")
+        log(f"워크플로우 1 실행: 일러스트 생성 중 (engine={engine_key}, chroma={bg_key}, cfg={cfg}, lora={lora_str:.2f}, seed={seed})...")
     src = exec_illust_comfy(
         pos, neg, seed, steps, cfg, lora_str, comfy_dir,
         prefix="BloomBlowAutoTmp/illust", is_cancelled=is_cancelled,
@@ -1155,7 +1255,7 @@ def run_standing(
             log("일러스트 생성이 사용자에 의해 중지됨")
         return None
     with Image.open(src) as im_s:
-        _whiten_studio_bg(im_s, comfy_dir).save(dst, "PNG")
+        _cutout_illust_chroma(im_s, bg_key, comfy_dir=comfy_dir, is_expr=False).save(dst, "PNG")
     with open(dst + ".json", "w", encoding="utf-8") as mf:
         json.dump(
             {"custom_prompt": custom_str, "custom_parts": parts_obj, "body_type": body_type, "seed": seed},
@@ -1193,9 +1293,15 @@ def run_derived(
     fight_gear_ref_fn = "bbstudio_derived_fight_gear_ref.png"
     fight_ref_fn = ref_fn
     with Image.open(ref_image) as im_r:
-        white_r = _whiten_studio_bg(im_r, comfy_dir)
+        # Composite transparent RGBA standing refs onto pure #FFFFFF for IP-Adapter while keeping the exact alpha mask.
+        if im_r.mode == "RGBA":
+            cut_r = im_r.convert("RGBA")
+            white_r = Image.new("RGB", cut_r.size, (255, 255, 255))
+            white_r.paste(cut_r, mask=cut_r.getchannel("A"))
+        else:
+            white_r = _whiten_studio_bg(im_r, comfy_dir)
+            cut_r = cutout_solid_bg(white_r)
         white_r.save(os.path.join(gmf.COMFY_INPUT, ref_fn))
-        cut_r = cutout_solid_bg(white_r) if im_r.mode != "RGBA" else im_r.convert("RGBA")
         ref_skin_lab = _measure_skin_lab(cut_r)
         bx0, by0, bx1, by1 = cut_r.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox() or (0, 0, white_r.width, white_r.height)
         crop_box = (
@@ -1273,6 +1379,8 @@ def run_derived(
     ip_weight = float(params.get("ip_weight", 0.60))
     skip_existing = bool(params.get("skip_existing", False))
     override_tag = params.get("slot_prompt", "").strip()
+    raw_slot_prompts = params.get("slot_prompts")
+    slot_prompts_map = raw_slot_prompts if isinstance(raw_slot_prompts, dict) else {}
 
     req_slots = params.get("slots") or ["all"]
     slot_map = {s[0]: s for s in DERIVED_SLOTS}
@@ -1297,6 +1405,9 @@ def run_derived(
     neutral_init_fn = ""
     neutral_mask_fn = ""
     neutral_canny_fn = ""
+    fight_bg_key = _choose_illust_chroma_bg(params, parts_obj, is_expr=False)
+    expr_bg_key = _choose_illust_chroma_bg(params, parts_obj, is_expr=True)
+    init_bg_rgb = _CHROMA_BG_RGB.get(expr_bg_key, (255, 255, 255))
 
     def _prep_neutral_anchor():
         nonlocal neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_path
@@ -1308,7 +1419,7 @@ def run_derived(
         neutral_canny_fn = "bbstudio_derived_neutral_canny.png"
         with Image.open(neutral_path) as im_n:
             if im_n.mode == "RGBA":
-                bg = Image.new("RGB", im_n.size, (255, 255, 255))
+                bg = Image.new("RGB", im_n.size, init_bg_rgb)
                 bg.paste(im_n, mask=im_n.getchannel("A"))
             else:
                 bg = im_n.convert("RGB")
@@ -1355,7 +1466,8 @@ def run_derived(
             if log:
                 log(f"[{idx}/{len(targets)}] 스킵: {sid}")
             continue
-        tag = override_tag if (len(targets) == 1 and override_tag) else default_tag
+        mapped_tag = str(slot_prompts_map.get(sid) or "").strip()
+        tag = (override_tag if (len(targets) == 1 and override_tag) else mapped_tag) or default_tag
         init_fn, mask_fn, canny_fn, denoise, use_ip = "", "", "", 1.0, ip_weight
         use_wt, use_face_ref, use_face_ip = "linear", "", 0.0
         use_canny_str, use_canny_end = 0.45, 0.70
@@ -1401,13 +1513,15 @@ def run_derived(
                 lead_str = ", ".join(lead_parts)
             fight_topless = ", (topless:1.35), bare chest, bare torso, uncovered breasts" if no_bra else ""
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=True, garments_first=False, balanced=True) or custom
-            pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {suffix}"
+            fight_bg_suffix = _CHROMA_BG_PROMPTS[fight_bg_key]
+            pos = f"{common_pre}, {lead_str}{fight_topless}, {fight_custom}{bare_extra}, {fight_bg_suffix}"
             preset_neg = preset_cfg.get("neg", "")
             use_neg = ", ".join(filter(None, [
                 _illust_consistency_negs(parts_obj, fight_custom, include_lower=True),
                 neg,
                 "" if "looking at viewer" in pl_low else "looking at viewer, eye contact",
                 "cropped, out of frame",
+                _CHROMA_BG_NEGS.get(fight_bg_key, ""),
                 preset_neg,
             ]))
             if no_bra:
@@ -1417,29 +1531,19 @@ def run_derived(
                 )
             use_ref = fight_ref_fn
             use_lora = max(0.72, lora_str * 0.90) if no_bra else lora_str
-            if engine_key == "wai17":
-                # Respect caller lora_str & ip_weight without silent overrides/clamping.
-                use_ip = ip_weight
-                use_end = 0.70
-                use_wt = "style transfer"
-                use_face_ref = ""
-                use_face_ip = 0.0
-                use_face_end = 0.70
-                use_face_wt = "style transfer"
-            else:
-                # Dual style transfer (full standing + 2x2 head/gear collage) locks hair length/silhouette, cuffs, waistband, boots
-                use_ip = min(max(ip_weight, 0.38), 0.48)
-                use_end = 0.74
-                use_wt = "style transfer"
-                use_face_ref = face_ref_fn if no_bra else fight_gear_ref_fn
-                use_face_ip = 0.28 if no_bra else min(max(ip_weight, 0.32), 0.38)
-                use_face_end = 0.74
-                use_face_wt = "style transfer"
+            # Respect caller lora_str & ip_weight without silent overrides/clamping.
+            use_ip = ip_weight
+            use_end = 0.70
+            use_wt = "style transfer"
+            use_face_ref = ""
+            use_face_ip = 0.0
+            use_face_end = 0.70
+            use_face_wt = "style transfer"
         else:
             # WAI v170: keep full user character parts (esp. glove colors) and let `upper body` prompt frame cleanly.
-            is_wai_expr = engine_key == "wai17"
-            expr_custom = join_custom_parts(parts_obj, include_lower=is_wai_expr)
-            pos = f"{common_pre}, {expr_pose}, {expr_custom}{bare_extra}, {tag}, {suffix}"
+            expr_custom = join_custom_parts(parts_obj, include_lower=True)
+            expr_bg_suffix = _CHROMA_BG_PROMPTS[expr_bg_key]
+            pos = f"{common_pre}, {expr_pose}, {expr_custom}{bare_extra}, {tag}, {expr_bg_suffix}"
             slot_negs = []
             if sid in ("07_hit", "08_joy"):
                 slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
@@ -1451,40 +1555,25 @@ def run_derived(
                 slot_negs.append("smile, happy, gentle smile, open mouth, sad, worried, droopy eyes, half-closed eyes, shadow over eyes, gloomy, dark shadow on face")
             elif sid == "05_flat":
                 slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
-            facing_neg = (
-                "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame"
-                if is_wai_expr else
-                "(looking at viewer, eye contact:1.30), (profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, looking away, (facing left:1.35), looking left, cropped chest, edge of frame"
-            )
-            lower_neg = "" if is_wai_expr else "full body, legs, thighs, shorts, skirt, pants, boots, shoes, standing, lower body, (boxing gloves, gloves, raised fist, raised arm:1.35)"
+            facing_neg = "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame"
             use_neg = ", ".join(filter(None, [
-                _illust_consistency_negs(parts_obj, expr_custom, include_lower=is_wai_expr),
+                _illust_consistency_negs(parts_obj, expr_custom, include_lower=True),
                 neg,
                 *slot_negs,
                 facing_neg,
-                lower_neg,
+                _CHROMA_BG_NEGS.get(expr_bg_key, ""),
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 bare_neg_tags.lstrip(", ") if no_bra else "",
                 "choker" if "choker" not in custom.lower() else "",
             ]))
-            if engine_key == "wai17":
-                if sid != "01_neutral" and neutral_init_fn:
-                    use_lora = lora_str
-                    denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)
-                    use_ip = ip_weight
-                    init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "linear", 0.58
-                else:
-                    use_lora = lora_str
-                    use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, ip_weight, "linear", 0.60
-            elif sid != "01_neutral" and neutral_init_fn:
-                use_lora = max(0.65, lora_str * 0.80)
+            if sid != "01_neutral" and neutral_init_fn:
+                use_lora = lora_str
                 denoise = 0.82 if sid == "02_talk" else (0.72 if sid == "05_flat" else 0.80)
-                use_ip = min(ip_weight, 0.34 if sid == "02_talk" else (0.40 if sid == "05_flat" else 0.38))
-                init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "style transfer", 0.52
+                use_ip = ip_weight
+                init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "linear", 0.58
             else:
-                # Lock 01_neutral's hair length/bangs to Standing via bust style-transfer (avoid face_ref linear crop which leaks raised gloves)
-                use_lora = max(0.55, lora_str * 0.72)
-                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, min(max(ip_weight, 0.44), 0.54), "style transfer", 0.72
+                use_lora = lora_str
+                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, ip_weight, "linear", 0.60
 
         # Decouple derived slots from standing's exact noise layout while keeping custom user seeds and stable all/expr_all offsets.
         if ref_seed is not None and seed_base == int(ref_seed):
@@ -1510,15 +1599,17 @@ def run_derived(
         if kind == "expr":
             with Image.open(src) as im_e:
                 anc_a = None if sid == "01_neutral" else neutral_alpha
-                cleaned_im = cutout_expr_clean(im_e, expr_model, anchor_alpha=anc_a)
+                cleaned_im = _cutout_illust_chroma(
+                    im_e, expr_bg_key, comfy_dir=comfy_dir, is_expr=True,
+                    anchor_alpha=anc_a, expr_model=expr_model,
+                )
             if sid == "01_neutral" and "right" in expr_pose.lower():
                 d0 = _head_facing_delta(np.asarray(cleaned_im.convert("RGB")), np.asarray(cleaned_im.getchannel("A")) > 128)
                 # Allow front OR right-facing gaze; only retry when clearly looking left.
-                need_retry = (d0 < -0.08) if engine_key == "wai17" else (d0 < 0.0 or d0 > 0.165)
+                need_retry = d0 < -0.08
                 if need_retry:
                     if log:
-                        reason = "과도한 우측 측면" if d0 > 0.165 else "좌측 시선"
-                        log(f"[01_neutral] {reason} 감지({d0:+.3f}) → 정면/우측 각도 재시도 (seed={slot_seed + 31})...")
+                        log(f"[01_neutral] 좌측 시선 감지({d0:+.3f}) → 정면/우측 각도 재시도 (seed={slot_seed + 31})...")
                     src2 = _exec_slot(
                         pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
                         ref_fn=expr_face_ref_fn, ip_weight=min(max(ip_weight, 0.42), 0.50), ip_end=0.72, ip_weight_type="style transfer",
@@ -1529,9 +1620,12 @@ def run_derived(
                     )
                     if src2:
                         with Image.open(src2) as im_e2:
-                            cleaned2 = cutout_expr_clean(im_e2, expr_model, anchor_alpha=None)
+                            cleaned2 = _cutout_illust_chroma(
+                                im_e2, expr_bg_key, comfy_dir=comfy_dir, is_expr=True,
+                                anchor_alpha=None, expr_model=expr_model,
+                            )
                         d1 = _head_facing_delta(np.asarray(cleaned2.convert("RGB")), np.asarray(cleaned2.getchannel("A")) > 128)
-                        if (engine_key == "wai17" and d1 > d0) or (0.0 <= d1 <= 0.165) or (d0 > 0.165 and 0.0 <= d1 < d0) or (d0 < 0.0 and d1 >= 0.0):
+                        if d1 > d0:
                             cleaned_im = cleaned2
                         elif d0 < 0.0:
                             cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
@@ -1542,9 +1636,9 @@ def run_derived(
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0
                 _prep_neutral_anchor()
         else:
-            # Flatten border-connected neutral studio backdrop onto pure #FFFFFF and align fighting skin tone to standing
+            # Cut out chroma background directly to transparent RGBA and align fighting skin tone to standing.
             with Image.open(src) as im_f:
-                w_im = _whiten_studio_bg(im_f, comfy_dir)
+                w_im = _cutout_illust_chroma(im_f, fight_bg_key, comfy_dir=comfy_dir, is_expr=False)
                 if sid == "fighting_pose":
                     w_im = _align_skin_tone(w_im, ref_skin_lab, strength=0.95)
                 w_im.save(dst, "PNG")
