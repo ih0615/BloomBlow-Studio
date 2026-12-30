@@ -1815,6 +1815,42 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, 400)
             return
 
+        if parsed.path == "/api/workflow/color_match":
+            with _LOCK:
+                if _JOB["running"]:
+                    self._send_json({"error": "모션/AI 작업 진행 중에는 색맞춤을 실행할 수 없습니다."}, 409)
+                    return
+            try:
+                pdir = body.get("project_dir", DEFAULT_PROJECT_DIR)
+                assert _is_safe_path(pdir), "허용되지 않은 경로"
+                _, motions_dir = _resolve_motions_dir(pdir)
+                prev_dir = os.path.join(motions_dir, "_dark_preview")
+                ref_frame = str(body.get("ref_frame") or "idle-1").strip()
+                strength = max(0.1, min(1.0, float(body.get("strength", 0.85))))
+                cnt = gum.match_motions_color_to_ref(motions_dir, prev_dir, ref_frame=ref_frame, strength=strength, log=_log)
+                n_gif = gmf.export_motion_gifs(prev_dir, motions_dir)
+                self._send_json({"ok": True, "count": cnt, "ref_frame": ref_frame, "gifs": n_gif})
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
+        if parsed.path == "/api/workflow/color_match_revert":
+            with _LOCK:
+                if _JOB["running"]:
+                    self._send_json({"error": "모션/AI 작업 진행 중에는 원복할 수 없습니다."}, 409)
+                    return
+            try:
+                pdir = body.get("project_dir", DEFAULT_PROJECT_DIR)
+                assert _is_safe_path(pdir), "허용되지 않은 경로"
+                _, motions_dir = _resolve_motions_dir(pdir)
+                prev_dir = os.path.join(motions_dir, "_dark_preview")
+                cnt = gum.revert_motions_color_match(motions_dir, prev_dir, log=_log)
+                n_gif = gmf.export_motion_gifs(prev_dir, motions_dir) if cnt else 0
+                self._send_json({"ok": True, "count": cnt, "gifs": n_gif})
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
         if parsed.path == "/api/derived/flip_expr":
             try:
                 self._send_json(_flip_expr_pngs(body))

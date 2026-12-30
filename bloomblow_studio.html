@@ -951,6 +951,8 @@
         <button id="btnResumeMotion" class="primary" onclick="runMotionResume()" style="display:none;" title="아직 없는 프레임만 이어서 생성">▶ 미완료 이어 생성</button>
         <button onclick="refreshGifs()">🎞 GIF 24종 갱신</button>
         <button id="btnAiCleanAll" onclick="runAiClean('filtered')" title="남는 CPU(ONNX)로 배경 할로·닫힌 구멍만 선택 정리">✨ AI 배경 정리 (CPU)</button>
+        <button id="btnColorMatch" onclick="runColorMatch()" title="idle-1 기준 LAB 색 군집 자동 매칭 (GIF 색 깜빡임 완화 · 자동 백업)">🎨 색맞춤 (idle-1)</button>
+        <button id="btnColorRevert" onclick="revertColorMatch()" title="색맞춤 직전 원본으로 복구">↩ 색 원복</button>
         <button id="btnAiRevertAll" onclick="runAiRevert('filtered')" style="display:none;" title="AI 배경 정리 직전 원본으로 복구">↩ <span id="aiRevertLabel">전체 AI 원복</span> (<span id="aiBackupCount">0</span>)</button>
         <button onclick="openIngameModal('motion')" title="링 배경 위 모션·인게임 미리보기">🎮 인게임</button>
         <button id="btnClearMotion" onclick="clearProjectStage('motion_all')" style="color:#fca5a5;border-color:#7f1d1d;" title="생성된 모션 프레임·미리보기·GIF·AI 백업을 모두 삭제">🗑 모션 전체 제거</button>
@@ -2324,10 +2326,8 @@ function renderTagPresetModal() {
       btn.onclick = () => {
         if (grp.isFightPreset) {
           applyFightPosePreset(val);
-        } else if (sec.mode === 'set') {
-          setInputVal(grp.targetId, val);
         } else {
-          toggleTagInInput(grp.targetId, val);
+          applyPresetWithRule(grp, sec.mode, val);
         }
         if (_tpRulesOpen) {
           loadRuleIntoForm(grp.isFightPreset ? (FIGHT_POSE_PRESETS[val]?.pos || val) : val);
@@ -2362,7 +2362,7 @@ function renderTagPresetModal() {
       btn.className = 'preset-chip' + (active ? ' active' : '') + (c.nsfw ? ' nsfw' : '') + (hasRule ? ' has-rule' : '');
       btn.textContent = c.label;
       btn.onclick = () => {
-        toggleTagInInput(grp.targetId, c.value);
+        applyPresetWithRule(grp, 'toggle', c.value);
         if (_tpRulesOpen) loadRuleIntoForm(c.value);
         renderTagPresetModal();
       };
@@ -2407,6 +2407,40 @@ function setInputVal(id, val) {
   syncTagEditor(id, false);
   if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
   scheduleSaveProjectState();
+}
+
+function applyPresetWithRule(grp, mode, val) {
+  const posEl = document.getElementById(grp.targetId);
+  if (!posEl || posEl.disabled) return;
+  const negId = grp.targetId + 'Neg';
+  const negEl = document.getElementById(negId);
+  if (mode === 'set') {
+    setInputVal(grp.targetId, val);
+  } else {
+    toggleTagInInput(grp.targetId, val);
+  }
+  const nowItems = parseTagItems(posEl.value).map(it => it.text.toLowerCase());
+  const isNowActive = (mode === 'set') || nowItems.includes(String(val || '').trim().toLowerCase());
+  const hit = isNowActive ? findRuleForVal(_activePresetKey, val) : null;
+  if (hit) {
+    let changed = false;
+    if (String(hit.positive || '').trim()) {
+      posEl.value = dedupePromptTags(posEl.value, hit.positive);
+      syncTagEditor(grp.targetId, false);
+      changed = true;
+    }
+    if (negEl && !negEl.disabled && String(hit.negative || '').trim()) {
+      negEl.value = (mode === 'set')
+        ? dedupePromptTags(hit.negative)
+        : dedupePromptTags(negEl.value, hit.negative);
+      syncTagEditor(negId, false);
+      changed = true;
+    }
+    if (changed) {
+      if (typeof onSharedPromptInput === 'function') onSharedPromptInput();
+      scheduleSaveProjectState();
+    }
+  }
 }
 
 function toggleTagInInput(id, tag) {
@@ -4883,6 +4917,33 @@ async function refreshGifs() {
     const res = await api('/api/workflow/gifs', 'POST', { project_dir: document.getElementById('projectDir').value.trim() });
     await loadProject();
     document.getElementById('jobTitle').textContent = `GIF ${res.count}종 갱신 완료`;
+  } catch (e) { alert(e.message); }
+}
+
+async function runColorMatch() {
+  const btn = document.getElementById('btnColorMatch');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '🎨 색맞춤 중...'; }
+  try {
+    const res = await api('/api/workflow/color_match', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+      ref_frame: 'idle-1',
+      strength: 0.85,
+    }, 180000);
+    await loadProject();
+    document.getElementById('jobTitle').textContent = `색맞춤 완료: ${res.count}장 (${res.ref_frame} 기준) · GIF ${res.gifs}종 갱신`;
+  } catch (e) { alert(e.message); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = orig; } }
+}
+
+async function revertColorMatch() {
+  try {
+    const res = await api('/api/workflow/color_match_revert', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+    }, 180000);
+    if (!res.count) { alert('복구할 색맞춤 백업이 없습니다.'); return; }
+    await loadProject();
+    document.getElementById('jobTitle').textContent = `색맞춤 원복 완료: ${res.count}장 · GIF ${res.gifs}종 갱신`;
   } catch (e) { alert(e.message); }
 }
 

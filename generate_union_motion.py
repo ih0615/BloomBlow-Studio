@@ -20,29 +20,29 @@ import generate_motion_frames as gmf
 # Per-motion / per-frame expression map (positive, negative)
 FRAME_EXPR_MAP: dict[str, tuple[str, str]] = {
     "idle": ("calm confident slight smile, focused eyes, closed mouth", "crying, screaming, closed eyes"),
-    "step": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "step": ("focused determined expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
     "back": ("alert guarded expression, focused eyes, closed mouth", "smiling brightly, sleepy, closed eyes"),
-    "sway": ("focused sharp eyes, dodging expression, parted lips", "sleepy, crying, closed eyes"),
-    "ducking": ("intense focused expression, lowered brow, clenched teeth", "smiling brightly, sleepy, closed eyes"),
-    "guard_low": ("determined guarded expression, furrowed brows, closed mouth", "smiling brightly, sleepy, closed eyes"),
-    "guard_high": ("focused defensive expression, furrowed brows, tense mouth", "smiling brightly, sleepy, closed eyes"),
-    "jab": ("determined fierce expression, furrowed brows, open mouth shouting", "sleepy, closed eyes, smiling softly"),
-    "straight": ("fierce intense shouting expression, sharp furrowed brows, open mouth", "sleepy, closed eyes, smiling softly"),
-    "hook": ("aggressive shouting expression, furrowed brows, open mouth", "sleepy, closed eyes, smiling softly"),
-    "body": ("intense lunging expression, furrowed brows, clenched teeth", "sleepy, closed eyes, smiling softly"),
-    "right_upper": ("fierce powerful shouting expression, furrowed brows, open mouth", "sleepy, closed eyes, smiling softly"),
-    "hit_small": ("startled wincing expression, squinting eyes, parted lips", "smiling, happy, calm"),
-    "hit_hook_small": ("wincing pained expression, squeezed eyes, open mouth, blush", "smiling, happy, calm"),
-    "hit_bit": ("pained recoil expression, furrowed brows, clenched teeth", "smiling, happy, calm"),
-    "hit_hook_big": ("heavy impact pained expression, closed eyes, open mouth screaming, blush", "smiling, happy, calm"),
-    "hit_body": ("winded pained expression, hunched, clenched teeth, grimace", "smiling, happy, calm"),
-    "goesdown": ("collapsing pained expression, closed eyes, open mouth, sweat", "smiling, happy, fierce"),
-    "backfall": ("closed eyes, squeezed shut eyes, pained expression, slightly open mouth, blush", "open eyes, smiling, happy"),
-    "canvas_rise": ("exhausted panting expression, half-closed weary eyes, slightly open mouth, sweat", "big smile, cheerful, closed eyes"),
-    "getup": ("determined exhausted expression, furrowed brows, sweat, parted lips", "big smile, cheerful"),
+    "sway": ("focused eyes, dodging expression, parted lips", "sleepy, crying, closed eyes"),
+    "ducking": ("focused expression, lowered brow, closed mouth", "smiling brightly, sleepy, closed eyes"),
+    "guard_low": ("determined guarded expression, slight frown, closed mouth", "smiling brightly, sleepy, closed eyes"),
+    "guard_high": ("focused defensive expression, slight frown, closed mouth", "smiling brightly, sleepy, closed eyes"),
+    "jab": ("determined expression, focused eyes, slightly parted lips", "sleepy, closed eyes, smiling softly, screaming, wide open mouth"),
+    "straight": ("determined sharp expression, focused brows, slightly open mouth", "sleepy, closed eyes, smiling softly, screaming, wide open mouth"),
+    "hook": ("determined expression, focused brows, slightly open mouth", "sleepy, closed eyes, smiling softly, screaming, wide open mouth"),
+    "body": ("focused lunging expression, slight frown, closed mouth", "sleepy, closed eyes, smiling softly, screaming"),
+    "right_upper": ("determined expression, focused brows, slightly open mouth", "sleepy, closed eyes, smiling softly, screaming, wide open mouth"),
+    "hit_small": ("wincing pained expression, squinted eyes, furrowed brows, slightly parted lips", "smiling, happy, calm, neutral expression, screaming, teeth"),
+    "hit_hook_small": ("wincing pained expression, tightly closed eyes, furrowed brows, slightly open mouth", "smiling, happy, calm, neutral expression, screaming, wide open mouth, teeth"),
+    "hit_bit": ("pained recoil expression, furrowed brows, tense closed mouth, sharp wince", "smiling, happy, calm, neutral expression, screaming, teeth"),
+    "hit_hook_big": ("heavy impact pained expression, tightly closed eyes, furrowed brows, slightly open mouth", "smiling, happy, calm, neutral expression, screaming, wide open mouth, teeth"),
+    "hit_body": ("winded pained expression, hunched, furrowed brows, tight closed mouth", "smiling, happy, calm, neutral expression, screaming, teeth"),
+    "goesdown": ("exhausted pained expression, closed eyes, parted lips, sweat", "smiling, happy, fierce, screaming"),
+    "backfall": ("closed eyes, pained expression, parted lips", "open eyes, smiling, happy, screaming"),
+    "canvas_rise": ("tired weary expression, half-closed eyes, parted lips, sweat", "big smile, cheerful, closed eyes"),
+    "getup": ("determined tired expression, focused eyes, parted lips", "big smile, cheerful"),
     "lose": ("defeated sad downcast expression, closed eyes, head bowed, slight frown", "smiling, happy, fierce, shouting"),
-    "win": ("bright cheerful happy smile, sparkling eyes, joyful expression, open mouth smile", "sad, angry, exhausted, frowning, closed eyes"),
-    "down_appeal": ("confident playful smirk, relaxed eyes, poised smile", "sad, crying, exhausted, pained"),
+    "win": ("gentle cheerful smile, warm eyes, happy expression", "sad, angry, exhausted, frowning, closed eyes"),
+    "down_appeal": ("confident slight smirk, focused eyes, calm smile", "sad, crying, exhausted, pained"),
 }
 
 # Complete pixel-verified per-frame pose descriptions for all 69 `_bald_base` / `_openpose_base` frames.
@@ -121,15 +121,15 @@ FRAME_POSE_DESCS: dict[str, str] = {
 
 # Per-frame expression overrides for transition/guard frames where the motion's climax expression would look wrong.
 FRAME_EXPR_OVERRIDE: dict[str, tuple[str, str]] = {
-    "body-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
-    "jab-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
-    "jab-2": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
-    "hook-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
-    "straight-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
-    "right_upper-1": ("focused determined expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "body-1": ("focused determined expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "jab-1": ("focused determined expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "jab-2": ("focused determined expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "hook-1": ("focused determined expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "straight-1": ("focused determined expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "right_upper-1": ("focused determined expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
     "hit_small-1": ("alert guarded expression, focused eyes, closed mouth", "smiling brightly, sleepy, closed eyes"),
     "hit_bit-1": ("alert guarded expression, focused eyes, closed mouth", "smiling brightly, sleepy, closed eyes"),
-    "sway-3": ("calm focused expression, alert eyes, closed mouth", "sleepy, crying, closed eyes"),
+    "sway-3": ("calm focused expression, focused eyes, closed mouth", "sleepy, crying, closed eyes"),
     "getup-4": ("determined resolute expression, focused eyes, parted lips", "big smile, cheerful, closed eyes"),
     "lose-1": ("tired downcast expression, slight frown", "smiling, happy, fierce, shouting"),
     "lose-2": ("sad downcast expression, tired eyes, slight frown", "smiling, happy, fierce, shouting"),
@@ -208,14 +208,17 @@ def _cutout_chromakey_rgba(rgb: np.ndarray, key: str) -> Image.Image:
         bg_excess = float(min(bg[0], bg[2]) - bg[1])
     # If the model ignored the requested chroma key and drew a neutral/white backdrop,
     # never run interior chroma-distance keying (it punches out white gloves and skin highlights).
+    # Desaturated olive/sage green backdrops (e.g. [180,194,136]) still qualify via G-B>=30 & G-R>=8.
     min_bg_exc = 15.0 if key in ("green", "blue") else 25.0
-    if bg_excess < min_bg_exc:
+    is_olive_green = (key == "green") and (bg_excess >= 8.0) and (float(bg[1] - bg[2]) >= 30.0)
+    if (bg_excess < min_bg_exc) and not is_olive_green:
         return _cutout_flat_bg_rgba(rgb, tol=30.0)
     if key == "green":
         excess = gf - np.maximum(rf, bf)
         is_core = (dist < 22.0) | ((dist < 40.0) & (excess > min(28.0, bg_excess - 6.0))) | ((excess > 35.0) & (gf > 95.0))
         # Shaded olive ground shadows only count when connected to the image border.
-        is_soft = is_core | ((excess > 18.0) & (gf > 65.0))
+        soft_thr = max(8.0, min(18.0, bg_excess - 4.0))
+        is_soft = is_core | ((excess > soft_thr) & (gf > 65.0))
     elif key == "blue":
         # Tight thresholds avoid eating cool blue-grey shading on white shorts/boots.
         excess = bf - np.maximum(rf, gf)
@@ -485,6 +488,128 @@ def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str, str
     return body_front, ", ".join(pos_parts), extra_other, ", ".join(neg_parts)
 
 
+def _match_rgba_lab_kmeans(src_rgba: np.ndarray, ref_centers: np.ndarray, ref_sub: np.ndarray, ref_lbls: np.ndarray, n_clusters: int = 5, strength: float = 0.85) -> np.ndarray:
+    """Transfer reference LAB color-cluster chroma statistics to src while keeping alpha, ink, and white highlights."""
+    sa = src_rgba[:, :, 3] > 200
+    s_lab = cv2.cvtColor(cv2.cvtColor(src_rgba[:, :, :3], cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
+    fg_mask_flat = (sa & (s_lab[:, :, 0] >= 18)).reshape(-1)
+    if int(np.sum(fg_mask_flat)) < 500:
+        return src_rgba.copy()
+    flat_s = s_lab.reshape(-1, 3)
+    sp = flat_s[fg_mask_flat]
+    w = np.array([0.85, 1.15, 1.15], dtype=np.float32)
+    dists = np.linalg.norm((sp[:, None, :] - ref_centers[None, :, :]) * w[None, None, :], axis=-1)
+    nearest = np.argmin(dists, axis=-1)
+    min_d = np.min(dists, axis=-1)
+
+    out_lab = s_lab.copy()
+    fg_idx = np.where(fg_mask_flat)[0]
+    is_white = (s_lab[:, :, 0] > 230) & (np.abs(s_lab[:, :, 1] - 128) < 8) & (np.abs(s_lab[:, :, 2] - 128) < 8)
+    for k in range(n_clusters):
+        sel_r = (ref_lbls.ravel() == k)
+        sel_s = (nearest == k) & (min_d < 36.0)
+        if int(np.sum(sel_r)) < 120 or int(np.sum(sel_s)) < 120:
+            continue
+        rm_a, rs_a = float(np.mean(ref_sub[sel_r, 1])), max(1.0, float(np.std(ref_sub[sel_r, 1])))
+        rm_b, rs_b = float(np.mean(ref_sub[sel_r, 2])), max(1.0, float(np.std(ref_sub[sel_r, 2])))
+        sm_a, ss_a = float(np.mean(sp[sel_s, 1])), max(1.0, float(np.std(sp[sel_s, 1])))
+        sm_b, ss_b = float(np.mean(sp[sel_s, 2])), max(1.0, float(np.std(sp[sel_s, 2])))
+        m_full = np.zeros(flat_s.shape[0], dtype=np.float32)
+        m_full[fg_idx[sel_s]] = 1.0
+        wf = cv2.GaussianBlur(m_full.reshape(s_lab.shape[:2]), (5, 5), 0)
+        wf[is_white] = 0.0
+        va = (s_lab[:, :, 1] - sm_a) * min(1.0, rs_a / ss_a) + rm_a
+        vb = (s_lab[:, :, 2] - sm_b) * min(1.0, rs_b / ss_b) + rm_b
+        out_lab[:, :, 1] = out_lab[:, :, 1] * (1.0 - strength * wf) + np.clip(va, 0, 255) * (strength * wf)
+        out_lab[:, :, 2] = out_lab[:, :, 2] * (1.0 - strength * wf) + np.clip(vb, 0, 255) * (strength * wf)
+
+    res = src_rgba.copy()
+    res[:, :, :3] = cv2.cvtColor(cv2.cvtColor(np.clip(out_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
+    return res
+
+
+def match_motions_color_to_ref(
+    out_dir: str,
+    prev_dir: str,
+    ref_frame: str = "idle-1",
+    n_clusters: int = 5,
+    strength: float = 0.85,
+    log=None,
+) -> int:
+    """Normalize motion frames' LAB color clusters to ref_frame with one-time backup under _color_match_backup."""
+    ref_p = gmf.motion_frame_path(out_dir, ref_frame)
+    assert os.path.isfile(ref_p), f"기준 프레임({ref_frame}.png)이 없습니다."
+    bk_root = os.path.join(out_dir, "_color_match_backup")
+    os.makedirs(prev_dir, exist_ok=True)
+    # Read ref from backup if available so repeated runs always match the original reference palette.
+    ref_bk = os.path.join(bk_root, ref_frame.split("-", 1)[0], f"{ref_frame}.png")
+    ref_src = ref_bk if os.path.isfile(ref_bk) else ref_p
+    with Image.open(ref_src) as im_r:
+        ref_rgba = np.asarray(im_r.convert("RGBA"))
+    ra = ref_rgba[:, :, 3] > 200
+    r_lab = cv2.cvtColor(cv2.cvtColor(ref_rgba[:, :, :3], cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
+    r_fg = r_lab[ra & (r_lab[:, :, 0] >= 18)]
+    assert len(r_fg) >= 500, f"기준 프레임({ref_frame}) 전경 픽셀이 부족합니다."
+    cv2.setRNGSeed(42)
+    rng = np.random.default_rng(42)
+    r_sub = r_fg[rng.choice(len(r_fg), min(8000, len(r_fg)), replace=False)]
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 25, 1.0)
+    _, r_lbls, r_centers = cv2.kmeans(r_sub, n_clusters, None, criteria, 3, cv2.KMEANS_PP_CENTERS)
+
+    import shutil
+    cnt = 0
+    for root, dirs, files in os.walk(out_dir):
+        dirs[:] = [d for d in dirs if not d.startswith("_")]
+        for fn in sorted(files):
+            if not fn.lower().endswith(".png") or "-" not in fn[:-4]:
+                continue
+            fr = fn[:-4]
+            if fr == ref_frame:
+                continue
+            fp = os.path.join(root, fn)
+            rel = os.path.relpath(fp, out_dir)
+            bk_p = os.path.join(bk_root, rel)
+            if not os.path.isfile(bk_p):
+                os.makedirs(os.path.dirname(bk_p), exist_ok=True)
+                shutil.copy2(fp, bk_p)
+            with Image.open(bk_p) as im_s:
+                src_rgba = np.asarray(im_s.convert("RGBA"))
+            fixed = _match_rgba_lab_kmeans(src_rgba, r_centers, r_sub, r_lbls, n_clusters=n_clusters, strength=strength)
+            fixed_im = Image.fromarray(fixed, mode="RGBA")
+            fixed_im.save(fp, "PNG")
+            _build_dark_preview(fixed_im).save(os.path.join(prev_dir, f"{fr}_dark.png"), "PNG")
+            cnt += 1
+    if log:
+        log(f"색맞춤 완료: 기준={ref_frame}, {cnt}장 정규화 (백업: _color_match_backup)")
+    return cnt
+
+
+def revert_motions_color_match(out_dir: str, prev_dir: str, log=None) -> int:
+    """Restore original motion PNGs from _color_match_backup and rebuild dark previews."""
+    import shutil
+    bk_root = os.path.join(out_dir, "_color_match_backup")
+    if not os.path.isdir(bk_root):
+        return 0
+    os.makedirs(prev_dir, exist_ok=True)
+    cnt = 0
+    for root, _, files in os.walk(bk_root):
+        for fn in sorted(files):
+            if not fn.lower().endswith(".png"):
+                continue
+            bk_p = os.path.join(root, fn)
+            rel = os.path.relpath(bk_p, bk_root)
+            dst_p = os.path.join(out_dir, rel)
+            os.makedirs(os.path.dirname(dst_p), exist_ok=True)
+            shutil.copy2(bk_p, dst_p)
+            with Image.open(dst_p) as im_r:
+                _build_dark_preview(im_r.convert("RGBA")).save(os.path.join(prev_dir, f"{fn[:-4]}_dark.png"), "PNG")
+            cnt += 1
+    shutil.rmtree(bk_root, ignore_errors=True)
+    if log:
+        log(f"색맞춤 원복 완료: {cnt}장 복구")
+    return cnt
+
+
 def run_union_motion_job(
     args,
     frames: list[str],
@@ -508,10 +633,16 @@ def run_union_motion_job(
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(prev_dir, exist_ok=True)
 
-    # Use full-body standing ref (not top-56% head crop) uniformly across all frames so NOOB-IPA sees full outfit colors.
+    # Use full-body standing ref uniformly across all frames so NOOB-IPA sees full outfit colors.
     full_ref_fn = ""
     if args.ref_image and os.path.isfile(args.ref_image):
         full_ref_fn = _safe_stage_square(args.ref_image, "bbunion_stand_full_ref.png", 768)
+    # Auxiliary idle-1 anchor (cutout on white bg) used only on upright frames to prevent floor-hair pull.
+    floor_motions = {"backfall", "goesdown", "canvas_rise", "getup"}
+    idle_anchor_fn = ""
+    idle_existing = gmf.motion_frame_path(out_dir, "idle-1")
+    if skip_existing and os.path.isfile(idle_existing):
+        idle_anchor_fn = _safe_stage_square(idle_existing, "bbunion_idle_anchor.png", 768)
     toonout_p = gmf.find_rembg_model(gmf.COMFY_ROOT, "birefnet-toonout.onnx") or ""
 
     hair_pos = (args.hair_prompt or "").strip()
@@ -523,10 +654,10 @@ def run_union_motion_job(
         "blue": "blue outline, blue tint",
     }.get(bg_key, "")
     bg_neg = (
-        "black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background"
+        "black background, drop shadow, gradient background"
         if bg_key == "white"
         else ", ".join(filter(None, [
-            "white background, black background, dark background, grey background, gray background, drop shadow, cast shadow, ground shadow, gradient background",
+            "white background, black background, drop shadow, gradient background",
             _bleed_negs,
         ]))
     )
@@ -603,33 +734,36 @@ def run_union_motion_job(
             outfit_pos,
             hair_pos,
             extra_other,
-            "flat color, cel shading, even lighting, simple background, solid background, no shadow",
+            "cel shading, defined shading, rich shading, simple background, solid background",
             bg_pos,
         )
         base_neg_raw = getattr(args, "motion_base_negative", None)
+        # WAI priority order: frame-specific & user part negatives first (Chunk 1), generic quality/boilerplate last.
+        expr_anti_gag = "exaggerated expression, comic face, distorted face, wide open mouth, screaming"
         if base_neg_raw is not None:
             neg = _gi_dedupe.dedupe_prompt_tags(
-                base_neg_raw,
                 eye_neg,
-                bg_neg,
-                outfit_neg,
-                getattr(args, "negative", ""),
                 expr_neg,
+                getattr(args, "negative", ""),
+                outfit_neg,
+                bg_neg,
+                expr_anti_gag,
+                base_neg_raw,
             )
         else:
             neg = _gi_dedupe.dedupe_prompt_tags(
-                "bad quality, worst quality, sketch, censor",
                 eye_neg,
-                bg_neg,
-                "glow, aura, halo, dramatic lighting",
-                outfit_neg,
-                getattr(args, "negative", ""),
                 expr_neg,
-                "bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
+                getattr(args, "negative", ""),
+                outfit_neg,
+                bg_neg,
+                expr_anti_gag,
+                "glow, aura, dramatic lighting",
+                "bad quality, worst quality, sketch, censor, bald, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
             )
 
-        # Uniform style transfer from standing ref across all frames (no floor/upright split, no floating upright hair).
-        wt_type = "style transfer"
+        # Use ease out (prompt-friendly identity lock) so dual refs hold body/hair/face without blocking OpenPose.
+        wt_type = "ease out"
         ip_w = float(args.ip_weight if args.ip_weight is not None else 0.55)
         ip_end = 0.80
         use_lora = float(args.lora_strength if args.lora_strength is not None else 0.40)
@@ -697,14 +831,22 @@ def run_union_motion_job(
             }}
             cond_pos, cond_neg = ["13b", 0], ["13b", 1]
         model_out = ["2", 0]
-        if full_ref_fn and ip_w > 0:
+        # Use IPAdapterTiled with idle-1 single anchor on upright frames (no dual-ref token bloat)
+        # and fighting_pose single ref on idle-1 itself and floor frames (no upright-hair pull).
+        use_idle_anchor = bool(idle_anchor_fn and fr != "idle-1" and mot not in floor_motions)
+        if (full_ref_fn or use_idle_anchor) and ip_w > 0:
             wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": ip_file}}
             wf["21"] = {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"}}
-            wf["22"] = {"class_type": "LoadImage", "inputs": {"image": full_ref_fn}}
-            wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
-                "model": ["2", 0], "ipadapter": ["20", 0], "image": ["22", 0], "clip_vision": ["21", 0],
+            if use_idle_anchor:
+                wf["24"] = {"class_type": "LoadImage", "inputs": {"image": idle_anchor_fn}}
+                ip_img = ["24", 0]
+            else:
+                wf["22"] = {"class_type": "LoadImage", "inputs": {"image": full_ref_fn}}
+                ip_img = ["22", 0]
+            wf["23"] = {"class_type": "IPAdapterTiled", "inputs": {
+                "model": ["2", 0], "ipadapter": ["20", 0], "image": ip_img, "clip_vision": ["21", 0],
                 "weight": ip_w, "weight_type": wt_type, "combine_embeds": "concat",
-                "start_at": 0.0, "end_at": ip_end, "embeds_scaling": "K+V",
+                "start_at": 0.0, "end_at": ip_end, "sharpening": 0.0, "embeds_scaling": "K+V",
             }}
             model_out = ["23", 0]
 
@@ -718,7 +860,7 @@ def run_union_motion_job(
         }}
 
         if log:
-            ref_tag = "full" if full_ref_fn else "none"
+            ref_tag = "idle-tiled" if use_idle_anchor else ("full-tiled" if full_ref_fn else "none")
             cn_tag = "pose+depth" if use_depth else "pose"
             log(f"[{idx}/{len(frames)}] Union ({cn_tag}) 실행 중: {fr} (bg={bg_key}, wt={wt_type}, ip={ref_tag}@{ip_w:.2f}, lora={use_lora:.2f}, seed={args.seed})")
             log(f"  POS: {pos}")
@@ -746,6 +888,9 @@ def run_union_motion_job(
             rgba_im = _cutout_chromakey_rgba(raw_rgb, bg_key)
             rgba_im.save(out_png, "PNG")
             _build_dark_preview(rgba_im).save(prev_png, "PNG")
+        if fr == "idle-1" and os.path.isfile(out_png):
+            # Stage cutout RGBA (composited onto clean white) so zero chromakey bg leaks into IP-Adapter.
+            idle_anchor_fn = _safe_stage_square(out_png, "bbunion_idle_anchor.png", 768)
         done += 1
         if set_progress:
             set_progress(idx)

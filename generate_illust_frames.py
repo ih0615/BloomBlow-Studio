@@ -835,8 +835,10 @@ def _cutout_illust_chroma(
     else:
         bg_excess = float(min(bg[0], bg[2]) - bg[1])
     # Fallback to ToonOut when the model ignored the chroma key and drew a white/neutral backdrop.
+    # Desaturated olive/sage green backdrops (e.g. [180,194,136]) still qualify via G-B>=30 & G-R>=8.
     min_bg_exc = 15.0 if key in ("green", "blue") else 25.0
-    if bg_excess < min_bg_exc:
+    is_olive_green = (key == "green") and (bg_excess >= 8.0) and (float(bg[1] - bg[2]) >= 30.0)
+    if (bg_excess < min_bg_exc) and not is_olive_green:
         if is_expr:
             return cutout_expr_clean(im, expr_model, anchor_alpha=anchor_alpha)
         return cutout_portrait_clean(im, comfy_dir=comfy_dir)
@@ -1325,12 +1327,13 @@ def run_standing(
     ) or params.get("prompt", "").strip()
     assert pos, "프롬프트가 비어 있습니다."
     chroma_neg = _CHROMA_BG_NEGS.get(bg_key, "")
+    # WAI priority order: consistency/pose/chroma/rule negatives first, generic quality/boilerplate last.
     neg = dedupe_prompt_tags(
         _illust_consistency_negs(parts_obj, stand_body_str, include_lower=True),
-        params.get("negative", "").strip(),
+        rule_neg,
         "punching, throwing punch, extended arm, lunging, crouching, hunched",
         chroma_neg,
-        rule_neg,
+        params.get("negative", "").strip(),
     )
     out_name = params.get("filename", "").strip() or f"standing_seed{seed}.png"
     if not out_name.lower().endswith(".png"):
@@ -1609,14 +1612,15 @@ def run_derived(
             pos = dedupe_prompt_tags(common_pre, lead_str, fight_custom, rule_pos, fight_bg_suffix)
             # Honor explicit UI fight_pose_negative (even when empty) so deleted preset neg tags do not reappear.
             preset_neg = str(params["fight_pose_negative"]).strip() if "fight_pose_negative" in params else preset_cfg.get("neg", "")
+            # WAI priority order: consistency/pose/rule/chroma negatives first, generic quality/boilerplate last.
             use_neg = dedupe_prompt_tags(
                 _illust_consistency_negs(parts_obj, fight_custom, include_lower=True),
-                neg,
+                preset_neg,
+                rule_neg,
                 "" if "looking at viewer" in pl_low else "looking at viewer, eye contact",
                 "cropped, out of frame",
                 _CHROMA_BG_NEGS.get(fight_bg_key, ""),
-                rule_neg,
-                preset_neg,
+                neg,
             )
             use_ref = fight_ref_fn
             use_lora = lora_str
@@ -1656,15 +1660,16 @@ def run_derived(
                 if "expr_pose_negative" in params
                 else "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, cropped chest, edge of frame"
             )
+            # WAI priority order: facing/slot/consistency/rule/chroma negatives first, generic quality/boilerplate last.
             use_neg = dedupe_prompt_tags(
                 facing_neg,
-                _illust_consistency_negs(expr_parts, expr_custom, include_lower=True),
-                neg,
                 *slot_negs,
-                _CHROMA_BG_NEGS.get(expr_bg_key, ""),
+                _illust_consistency_negs(expr_parts, expr_custom, include_lower=True),
                 expr_rule_neg,
+                _CHROMA_BG_NEGS.get(expr_bg_key, ""),
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 "choker" if "choker" not in custom.lower() else "",
+                neg,
             )
             if sid != "01_neutral" and neutral_init_fn:
                 use_lora = lora_str
