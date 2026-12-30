@@ -750,7 +750,7 @@
         </div>
         <div class="field">
           <label>공통 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
-          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible" oninput="updatePromptPreviews(); scheduleSaveProjectState();" />
+          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, facing slightly right, looking ahead, both eyes visible" oninput="updatePromptPreviews(); scheduleSaveProjectState();" />
         </div>
         <div id="exprPromptInputs" class="expr-prompt-list"></div>
         <details style="background:#0f1219;border:1px solid var(--border);border-radius:6px;padding:6px 8px;" ontoggle="if(this.open) updatePromptPreviews()">
@@ -2270,7 +2270,7 @@ function visibleMotionImgPath(f) {
   return f.preview_path || (f.exists ? f.out_path : '');
 }
 
-const DEFAULT_EXPR_POSE = 'solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible';
+const DEFAULT_EXPR_POSE = 'solo, center composition, (upper body:1.10), bust shot, portrait, facing slightly right, looking ahead, both eyes visible';
 const DEFAULT_EXPR_SLOTS = [
   { slot: '01_neutral', label: '01 미소(평상)', prompt: 'gentle confident slight smile, calm gaze, closed mouth' },
   { slot: '02_talk', label: '02 말하기(필살)', prompt: '(open mouth, shouting:1.18), spirited confident expression, slightly furrowed determined brows, sharp focused eyes' },
@@ -3308,8 +3308,8 @@ function buildDerivedPromptText(slot, tagOverride='') {
   const exprTag = tagOverride || getExprSlotPrompt(slot) || tag;
   const exprPose = (document.getElementById('exprPosePre')?.value.trim() || DEFAULT_EXPR_POSE);
   const rEval = evalPresetRules(parts);
-  const facingNeg = '(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame';
-  let useNeg = dedupePromptTags(neg, facingNeg, 'drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi', rEval.neg);
+  const facingNeg = '(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, facing left, looking left, cropped chest, edge of frame';
+  let useNeg = dedupePromptTags(facingNeg, neg, 'drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi', rEval.neg);
   if (slot === '07_hit' || slot === '08_joy') useNeg = dedupePromptTags(useNeg, '(open eyes:1.30), wide-eyed, pupils, iris');
   return {
     pos: dedupePromptTags(pre, exprPose, exprCustom, rEval.pos, exprTag, suf),

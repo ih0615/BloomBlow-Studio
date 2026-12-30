@@ -1582,7 +1582,7 @@ def run_derived(
 
         expr_pose = (
             params.get("expr_pose_prefix")
-            or "solo, center composition, (upper body:1.10), bust shot, portrait, slight three-quarter view, facing slightly right, looking ahead, both eyes visible"
+            or "solo, center composition, (upper body:1.10), bust shot, portrait, facing slightly right, looking ahead, both eyes visible"
         ).strip()
         use_face_end = 0.72
         use_face_wt = "linear"
@@ -1642,12 +1642,12 @@ def run_derived(
                 slot_negs.append("smile, happy, gentle smile, open mouth, sad, worried, droopy eyes, half-closed eyes, shadow over eyes, gloomy, dark shadow on face")
             elif sid == "05_flat":
                 slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
-            facing_neg = "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, (facing left:1.35), looking left, cropped chest, edge of frame"
+            facing_neg = "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, facing left, looking left, cropped chest, edge of frame"
             use_neg = dedupe_prompt_tags(
+                facing_neg,
                 _illust_consistency_negs(parts_obj, expr_custom, include_lower=True),
                 neg,
                 *slot_negs,
-                facing_neg,
                 _CHROMA_BG_NEGS.get(expr_bg_key, ""),
                 rule_neg,
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
@@ -1712,7 +1712,8 @@ def run_derived(
                                 anchor_alpha=None, expr_model=expr_model,
                             )
                         d1 = _head_facing_delta(np.asarray(cleaned2.convert("RGB")), np.asarray(cleaned2.getchannel("A")) > 128)
-                        if d1 > d0:
+                        # Prefer gentle front-to-slight-right (~+0.05) instead of favoring extreme right turns.
+                        if abs(d1 - 0.05) < abs(d0 - 0.05):
                             cleaned_im = cleaned2
                         elif d0 < 0.0:
                             cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
