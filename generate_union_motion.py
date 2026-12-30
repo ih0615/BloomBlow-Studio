@@ -183,7 +183,7 @@ def _pick_chroma_bg(args) -> str:
     ]).lower()
     for name, toks in (
         ("green", ("green", "lime", "emerald", "olive", "teal", "mint", "aqua")),
-        ("magenta", ("pink", "magenta", "purple", "violet", "lavender", "rose", "fuchsia", "red", "crimson", "maroon")),
+        ("magenta", ("pink", "magenta", "purple", "violet", "lavender", "rose", "fuchsia", "red", "crimson", "maroon", "coral")),
         ("blue", ("blue", "navy", "cyan", "aqua", "teal", "azure", "indigo")),
     ):
         if not any(t in txt for t in toks):
@@ -644,9 +644,10 @@ def run_union_motion_job(
         use_depth = True
         wf = {
             "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_name}},
+            # Keep LoRA style on UNet only, matching illust (strength_clip=0.0 avoids CLIP color bleed).
             "2": {"class_type": "LoraLoader", "inputs": {
                 "model": ["1", 0], "clip": ["1", 1], "lora_name": lora_name,
-                "strength_model": use_lora, "strength_clip": use_lora,
+                "strength_model": use_lora, "strength_clip": 0.0,
             }},
             "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": pos}},
             "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
