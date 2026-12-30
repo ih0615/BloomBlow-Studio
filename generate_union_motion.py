@@ -606,15 +606,27 @@ def run_union_motion_job(
             "flat color, cel shading, even lighting, simple background, solid background, no shadow",
             bg_pos,
         )
-        neg = _gi_dedupe.dedupe_prompt_tags(
-            "bad quality, worst quality, sketch, censor",
-            eye_neg,
-            bg_neg,
-            "glow, aura, halo, dramatic lighting",
-            outfit_neg,
-            expr_neg,
-            "bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
-        )
+        base_neg_raw = getattr(args, "motion_base_negative", None)
+        if base_neg_raw is not None:
+            neg = _gi_dedupe.dedupe_prompt_tags(
+                base_neg_raw,
+                eye_neg,
+                bg_neg,
+                outfit_neg,
+                getattr(args, "negative", ""),
+                expr_neg,
+            )
+        else:
+            neg = _gi_dedupe.dedupe_prompt_tags(
+                "bad quality, worst quality, sketch, censor",
+                eye_neg,
+                bg_neg,
+                "glow, aura, halo, dramatic lighting",
+                outfit_neg,
+                getattr(args, "negative", ""),
+                expr_neg,
+                "bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
+            )
 
         # Uniform style transfer from standing ref across all frames (no floor/upright split, no floating upright hair).
         wt_type = "style transfer"

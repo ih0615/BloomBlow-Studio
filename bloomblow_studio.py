@@ -1002,6 +1002,12 @@ def _run_motion_job(params: dict):
             shorts_color=params.get("shorts_color", ""),
             accent_color=params.get("accent_color", ""),
             extra=params.get("extra", ""),
+            negative=str(params.get("negative") or "").strip(),
+            motion_base_negative=(
+                str(params["motion_base_negative"]).strip()
+                if "motion_base_negative" in params
+                else None
+            ),
             free_outfit=bool(params.get("free_outfit", False)),
             chroma_bg=str(params.get("chroma_bg") or "auto").strip().lower(),
             win_pose=str(params.get("win_pose") or "default").strip(),

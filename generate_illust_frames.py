@@ -1607,7 +1607,8 @@ def run_derived(
             fight_custom = join_custom_parts(parts_obj, include_lower=True, emphasize_parts=False, garments_first=False, balanced=True) or custom
             fight_bg_suffix = _CHROMA_BG_PROMPTS[fight_bg_key]
             pos = dedupe_prompt_tags(common_pre, lead_str, fight_custom, rule_pos, fight_bg_suffix)
-            preset_neg = preset_cfg.get("neg", "")
+            # Honor explicit UI fight_pose_negative (even when empty) so deleted preset neg tags do not reappear.
+            preset_neg = str(params["fight_pose_negative"]).strip() if "fight_pose_negative" in params else preset_cfg.get("neg", "")
             use_neg = dedupe_prompt_tags(
                 _illust_consistency_negs(parts_obj, fight_custom, include_lower=True),
                 neg,
@@ -1634,18 +1635,27 @@ def run_derived(
             expr_rule_pos, expr_rule_neg = apply_preset_rules(expr_parts)
             expr_bg_suffix = _CHROMA_BG_PROMPTS[expr_bg_key]
             pos = dedupe_prompt_tags(common_pre, expr_pose, expr_custom, expr_rule_pos, tag, expr_bg_suffix)
-            slot_negs = []
-            if sid in ("07_hit", "08_joy"):
-                slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
-            if sid == "02_talk":
-                slot_negs.append("(closed mouth:1.35), sealed lips, silent, surprised, shocked, startled, timid, worried, embarrassed, blush")
-            elif sid == "07_hit":
-                slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
-            elif sid == "03_angry":
-                slot_negs.append("smile, happy, gentle smile, open mouth, sad, worried, droopy eyes, half-closed eyes, shadow over eyes, gloomy, dark shadow on face")
-            elif sid == "05_flat":
-                slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
-            facing_neg = "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, cropped chest, edge of frame"
+            slot_negs_map = params.get("slot_negatives") if isinstance(params.get("slot_negatives"), dict) else None
+            if slot_negs_map is not None and sid in slot_negs_map:
+                sn = str(slot_negs_map[sid] or "").strip()
+                slot_negs = [sn] if sn else []
+            else:
+                slot_negs = []
+                if sid in ("07_hit", "08_joy"):
+                    slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
+                if sid == "02_talk":
+                    slot_negs.append("(closed mouth:1.35), sealed lips, silent, surprised, shocked, startled, timid, worried, embarrassed, blush")
+                elif sid == "07_hit":
+                    slot_negs.append("smile, happy, calm expression, relaxed face, head tilted back, tilted head, looking up")
+                elif sid == "03_angry":
+                    slot_negs.append("smile, happy, gentle smile, open mouth, sad, worried, droopy eyes, half-closed eyes, shadow over eyes, gloomy, dark shadow on face")
+                elif sid == "05_flat":
+                    slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
+            facing_neg = (
+                str(params["expr_pose_negative"]).strip()
+                if "expr_pose_negative" in params
+                else "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, cropped chest, edge of frame"
+            )
             use_neg = dedupe_prompt_tags(
                 facing_neg,
                 _illust_consistency_negs(expr_parts, expr_custom, include_lower=True),
