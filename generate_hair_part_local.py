@@ -120,7 +120,7 @@ def pose_prompt_for(fr: str, base_prompt: str) -> str:
 
 def build_workflow(base_fn: str, mask_fn: str, prompt: str, neg: str, seed: int, lora: str, lora_str: float, ip_fn: str = "", ip_weight: float = 0.50, prefix: str = "LocalHairPart/out") -> dict:
     wf = {
-        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "animagine-xl-3.1.safetensors"}},
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "waiIllustriousSDXL_v170.safetensors"}},
         "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": lora, "strength_model": lora_str, "strength_clip": lora_str}},
         "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": prompt}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
@@ -183,7 +183,7 @@ def parse_args():
     p.add_argument("--base-part", default="slickback_base")
     p.add_argument("--frames", nargs="+", default=["idle-1"])
     p.add_argument("--seed", type=int, default=123)
-    p.add_argument("--lora", default=r"bloomblow\bloomblow_motion_animagine31_v1.safetensors")
+    p.add_argument("--lora", default=r"bloomblow\bloomblow_motion_wai17_v1.safetensors")
     p.add_argument("--lora-strength", type=float, default=0.85)
     p.add_argument("--ip-ref", default="", help="Optional IP-Adapter ref PNG path; empty auto-crops idle-1 output")
     p.add_argument("--ip-weight", type=float, default=0.50)

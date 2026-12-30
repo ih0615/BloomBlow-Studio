@@ -208,17 +208,18 @@ def _cutout_chromakey_rgba(rgb: np.ndarray, key: str) -> Image.Image:
         bg_excess = float(min(bg[0], bg[2]) - bg[1])
     # If the model ignored the requested chroma key and drew a neutral/white backdrop,
     # never run interior chroma-distance keying (it punches out white gloves and skin highlights).
-    if bg_excess < 25.0:
+    min_bg_exc = 15.0 if key in ("green", "blue") else 25.0
+    if bg_excess < min_bg_exc:
         return _cutout_flat_bg_rgba(rgb, tol=30.0)
     if key == "green":
         excess = gf - np.maximum(rf, bf)
-        is_core = ((dist < 40.0) & (excess > 28.0)) | ((excess > 35.0) & (gf > 95.0))
+        is_core = (dist < 22.0) | ((dist < 40.0) & (excess > min(28.0, bg_excess - 6.0))) | ((excess > 35.0) & (gf > 95.0))
         # Shaded olive ground shadows only count when connected to the image border.
         is_soft = is_core | ((excess > 18.0) & (gf > 65.0))
     elif key == "blue":
         # Tight thresholds avoid eating cool blue-grey shading on white shorts/boots.
         excess = bf - np.maximum(rf, gf)
-        is_core = ((dist < 36.0) & (excess > 28.0)) | ((excess > 42.0) & (bf > 105.0))
+        is_core = (dist < 18.0) | ((dist < 36.0) & (excess > min(28.0, bg_excess - 6.0))) | ((excess > 42.0) & (bf > 105.0))
         is_soft = is_core
     else:  # magenta
         excess = np.minimum(rf, bf) - gf
@@ -403,18 +404,6 @@ CLOSED_EYE_FRAMES = {
 }
 
 
-def _compose_hair_neg(hair_pos: str) -> str:
-    """Emit minimal conflict-free hairstyle negative guards so side views keep the intended silhouette."""
-    hl = (hair_pos or "").lower()
-    if any(k in hl for k in ("two-side up", "two side up")):
-        return "twintails, high twintails, ponytail, high ponytail, single ponytail"
-    if any(k in hl for k in ("twintail", "twin tail")):
-        return "ponytail, high ponytail, single ponytail"
-    if "ponytail" in hl and "twin" not in hl:
-        return "twintails, high twintails"
-    return ""
-
-
 def _compose_mild_outfit(args, include_eyes: bool = True) -> tuple[str, str, str, str]:
     """Return (body_front, core_outfit, extra_other, neg_parts) ordered for WAI/SDXL Chunk-1 attention.
 
@@ -597,7 +586,6 @@ def run_union_motion_job(
             pose_desc = default_desc
         expr_pos, expr_neg = FRAME_EXPR_OVERRIDE.get(fr) or FRAME_EXPR_MAP.get(mot, ("focused expression", "crying"))
         body_front, outfit_pos, extra_other, outfit_neg = _compose_mild_outfit(args, include_eyes=not is_closed)
-        hair_neg = _compose_hair_neg(hair_pos)
         eye_pos = "(closed eyes:1.25), " if is_closed else ""
         eye_neg = f"(open eyes:1.25), {args.eye_color} eyes, looking at viewer" if (is_closed and args.eye_color) else ("(open eyes:1.25), looking at viewer" if is_closed else ("" if mot == "win" else "looking at viewer"))
         nsfw_tok = "nsfw" if args.topless else ""
@@ -621,7 +609,6 @@ def run_union_motion_job(
         neg = _gi_dedupe.dedupe_prompt_tags(
             "bad quality, worst quality, sketch, censor",
             eye_neg,
-            hair_neg,
             bg_neg,
             "glow, aura, halo, dramatic lighting",
             outfit_neg,
@@ -693,7 +680,7 @@ def run_union_motion_job(
             wf["41"] = {"class_type": "SetUnionControlNetType", "inputs": {"control_net": ["12", 0], "type": "depth"}}
             wf["13b"] = {"class_type": "ControlNetApplyAdvanced", "inputs": {
                 "positive": ["13a", 0], "negative": ["13a", 1], "control_net": ["41", 0],
-                "image": dep_img, "strength": 0.20, "start_percent": 0.0, "end_percent": 0.30,
+                "image": dep_img, "strength": 0.35, "start_percent": 0.0, "end_percent": 0.30,
             }}
             cond_pos, cond_neg = ["13b", 0], ["13b", 1]
         model_out = ["2", 0]

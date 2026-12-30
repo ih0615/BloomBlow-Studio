@@ -121,7 +121,7 @@ def parse_args():
     p.add_argument("--extra", default="", help="Optional extra props/accessories (e.g. black choker, bandage on cheek)")
     p.add_argument("--ref-image", default="", help="Optional reference character illustration for IP-Adapter color/style lock")
     p.add_argument("--ip-weight", type=float, default=0.45, help="IP-Adapter weight when --ref-image is set")
-    p.add_argument("--lora", default=r"bloomblow\bloomblow_motion_animagine31_v1.safetensors")
+    p.add_argument("--lora", default=r"bloomblow\bloomblow_motion_wai17_v1.safetensors")
     p.add_argument("--lora-strength", type=float, default=0.9)
     p.add_argument("--canny-strength", type=float, default=0.55)
     p.add_argument("--denoise", type=float, default=1.0)
@@ -182,7 +182,6 @@ EXTRA_HAIR_COLORS = {
     "emerald": (32, 164, 96),
     "mint": (118, 214, 174),
     "ash": (156, 154, 150),
-    "dark": (34, 38, 46),
 }
 
 
@@ -2694,7 +2693,7 @@ def run_comfy(
         denoise_val = min(args.denoise, (p_den if has_part else (0.85 if seed_hair_match else 1.0)) if has_eyes else (0.85 if has_part else 0.92))
 
     prefix = f"BloomBlowAutoTmp/{frame}"
-    ckpt_name = getattr(args, "ckpt_name", "") or "animagine-xl-3.1.safetensors"
+    ckpt_name = getattr(args, "ckpt_name", "") or "waiIllustriousSDXL_v170.safetensors"
     is_wai = "wai" in ckpt_name.lower() or "illustrious" in ckpt_name.lower()
     cfg_val = float(getattr(args, "cfg", 0.0) or (5.5 if is_wai else 6.5))
     ip_file = getattr(args, "ip_file", "") or ("ip_adapter_Noobtest_800000.bin" if is_wai else "ip-adapter-plus_sdxl_vit-h.safetensors")

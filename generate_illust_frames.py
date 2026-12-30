@@ -425,64 +425,16 @@ def join_custom_parts(
 
 
 def _illust_consistency_negs(parts_obj: dict, custom_str: str, include_lower: bool = True) -> str:
-    """Return compact consistency negative guards kept within CLIP's high-weight chunk."""
+    """Return compact structural negative guards without injecting automatic color negatives."""
     cust_low = custom_str.lower()
     negs = []
     if "choker" not in cust_low and "collar" not in cust_low:
         negs.append("choker, neck ribbon, collar")
     if not any(k in cust_low for k in ("animal ear", "cat ear", "fox ear", "wolf ear", "bunny ear", "dog ear", "horns")):
         negs.append("animal ears, wolf ears, fox ears, cat ears, tail")
-    # Put direct hair-color conflicts in Chunk 1 before longer outfit/skirt guards
-    hair_txt = (parts_obj.get("hair") or "").strip().lower()
-    hair_col = gmf.first_color_name(hair_txt, gmf.EXTRA_HAIR_COLORS)
-    if hair_col:
-        light_fam = {"white", "silver", "grey", "gray", "ash", "platinum"}
-        brown_fam = {"brown", "brunette", "chestnut", "auburn"}
-        skip_hair = light_fam if hair_col in light_fam else (brown_fam if hair_col in brown_fam else {hair_col})
-        tie_c = gmf._extract_tie_color(hair_txt)
-        garment_cols = [
-            tie_c,
-            *(gmf.first_color_name((parts_obj.get(k) or "").lower(), gmf.CLOTH_COLOR_ALIASES) for k in ("top", "bottom", "gloves", "boots")),
-        ]
-        conflict_cols = [c for c in garment_cols if c and c not in skip_hair]
-        for stray in list(dict.fromkeys([*conflict_cols, "blue", "black", "white", "silver", "blonde", "brown", "red", "pink"])):
-            if stray not in skip_hair:
-                tag = f"({stray} hair:1.25)" if stray in conflict_cols else f"{stray} hair"
-                if tag not in negs:
-                    negs.append(tag)
-    if any(k in hair_txt for k in ("ribbon", "bow", "hairband", "hair tie")):
-        tie_col = gmf._extract_tie_color(hair_txt)
-        if tie_col:
-            white_fam = {"white", "silver", "grey", "gray"}
-            skip_rib = white_fam if tie_col in white_fam else {tie_col}
-            for stray in ("red", "white", "black", "blue", "pink", "yellow", "green", "purple"):
-                if stray not in skip_rib:
-                    negs.append(f"{stray} ribbon")
     bot_txt = (parts_obj.get("bottom") or "").strip().lower()
     if include_lower and "skirt" in bot_txt:
         negs.append("(shorts:1.35), (boxing trunks, trunks:1.25), multicolored skirt, belt buckle, belt patch, (overskirt, apron:1.30)")
-        main_bot = re.split(r"\bwith\b", bot_txt, maxsplit=1)[0]
-        bot_col = gmf.first_color_name(main_bot, gmf.CLOTH_COLOR_ALIASES)
-        if bot_col:
-            skip = {"navy"} if bot_col == "navy" else ({"blue", "cyan", "teal", "aqua"} if bot_col in ("blue", "cyan", "teal", "aqua") else {bot_col})
-            # Put colors already used by top/gloves/boots first so CLIP Chunk 1 blocks garment-to-skirt color bleed
-            other_cols = [
-                gmf.first_color_name((parts_obj.get(k) or "").lower(), gmf.CLOTH_COLOR_ALIASES)
-                for k in ("top", "gloves", "boots")
-            ]
-            ordered_strays = list(dict.fromkeys([
-                *(c for c in other_cols if c and c not in skip),
-                "white", "red", "black", "pink", "blue", "navy", "teal", "cyan",
-            ]))
-            for stray in ordered_strays:
-                if stray not in skip:
-                    # Strongly suppress garment-to-skirt bleed when top/gloves/boots use a different bright hue
-                    negs.append(f"({stray} skirt:1.30)" if stray in other_cols else f"{stray} skirt")
-            sec_wb = gmf._rgb_to_label(gmf._infer_secondary_color(bot_txt, gmf.CLOTH_COLOR_ALIASES.get(bot_col)))
-            if sec_wb and sec_wb != bot_col and "waistband" in bot_txt:
-                negs.append(f"({bot_col} waistband:1.25)")
-            if "red" not in bot_txt:
-                negs.append("red waistband")
     return ", ".join(negs)
 
 SEED_MOTION_IDS = (
@@ -883,7 +835,8 @@ def _cutout_illust_chroma(
     else:
         bg_excess = float(min(bg[0], bg[2]) - bg[1])
     # Fallback to ToonOut when the model ignored the chroma key and drew a white/neutral backdrop.
-    if bg_excess < 25.0:
+    min_bg_exc = 15.0 if key in ("green", "blue") else 25.0
+    if bg_excess < min_bg_exc:
         if is_expr:
             return cutout_expr_clean(im, expr_model, anchor_alpha=anchor_alpha)
         return cutout_portrait_clean(im, comfy_dir=comfy_dir)
