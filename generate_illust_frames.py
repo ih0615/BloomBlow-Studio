@@ -1215,7 +1215,8 @@ def exec_illust_comfy(
         neg = f"{neg}, {eng['no_glow_neg']}" if neg else eng["no_glow_neg"]
     wf = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": eng["ckpt"]}},
-        "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": eng["lora_illust"], "strength_model": lora_str, "strength_clip": lora_str}},
+        # Keep LoRA style on UNet only; strength_clip=0.0 prevents CLIP color-bleed contamination across parts.
+        "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": eng["lora_illust"], "strength_model": lora_str, "strength_clip": 0.0}},
         "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": pos}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": neg}},
         "6": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "seed": seed, "steps": steps, "cfg": cfg, "sampler_name": "euler_ancestral", "scheduler": "normal", "positive": ["3", 0], "negative": ["4", 0], "latent_image": ["5", 0], "denoise": denoise}},
@@ -1582,7 +1583,7 @@ def run_derived(
 
         expr_pose = (
             params.get("expr_pose_prefix")
-            or "solo, center composition, (upper body:1.10), bust shot, portrait, facing slightly right, looking ahead, both eyes visible"
+            or "solo, center composition, (upper body:1.10), bust shot, portrait, looking ahead, both eyes visible"
         ).strip()
         use_face_end = 0.72
         use_face_wt = "linear"
@@ -1627,10 +1628,12 @@ def run_derived(
             use_face_end = 0.70
             use_face_wt = "style transfer"
         else:
-            # WAI v170: keep full user character parts (esp. glove colors) and let `upper body` prompt frame cleanly.
-            expr_custom = join_custom_parts(parts_obj, include_lower=True)
+            # WAI v170: omit off-frame bottom/boots from bust-shot expressions to stop color bleed into gloves/bra.
+            expr_parts = {**parts_obj, "bottom": "", "boots": ""}
+            expr_custom = join_custom_parts(expr_parts, include_lower=True)
+            expr_rule_pos, expr_rule_neg = apply_preset_rules(expr_parts)
             expr_bg_suffix = _CHROMA_BG_PROMPTS[expr_bg_key]
-            pos = dedupe_prompt_tags(common_pre, expr_pose, expr_custom, rule_pos, tag, expr_bg_suffix)
+            pos = dedupe_prompt_tags(common_pre, expr_pose, expr_custom, expr_rule_pos, tag, expr_bg_suffix)
             slot_negs = []
             if sid in ("07_hit", "08_joy"):
                 slot_negs.append("(open eyes:1.30), wide-eyed, pupils, iris")
@@ -1642,14 +1645,14 @@ def run_derived(
                 slot_negs.append("smile, happy, gentle smile, open mouth, sad, worried, droopy eyes, half-closed eyes, shadow over eyes, gloomy, dark shadow on face")
             elif sid == "05_flat":
                 slot_negs.append("smile, happy, angry, glaring, furrowed brows, scowl, frown, sweat, half-closed eyes, sleepy")
-            facing_neg = "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, facing left, looking left, cropped chest, edge of frame"
+            facing_neg = "(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, cropped chest, edge of frame"
             use_neg = dedupe_prompt_tags(
                 facing_neg,
-                _illust_consistency_negs(parts_obj, expr_custom, include_lower=True),
+                _illust_consistency_negs(expr_parts, expr_custom, include_lower=True),
                 neg,
                 *slot_negs,
                 _CHROMA_BG_NEGS.get(expr_bg_key, ""),
-                rule_neg,
+                expr_rule_neg,
                 "drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi",
                 "choker" if "choker" not in custom.lower() else "",
             )
@@ -1690,35 +1693,6 @@ def run_derived(
                     im_e, expr_bg_key, comfy_dir=comfy_dir, is_expr=True,
                     anchor_alpha=anc_a, expr_model=expr_model,
                 )
-            if sid == "01_neutral" and "right" in expr_pose.lower():
-                d0 = _head_facing_delta(np.asarray(cleaned_im.convert("RGB")), np.asarray(cleaned_im.getchannel("A")) > 128)
-                # Allow front OR right-facing gaze; only retry when clearly looking left.
-                need_retry = d0 < -0.08
-                if need_retry:
-                    if log:
-                        log(f"[01_neutral] 좌측 시선 감지({d0:+.3f}) → 정면/우측 각도 재시도 (seed={slot_seed + 31})...")
-                    src2 = _exec_slot(
-                        pos=pos, neg=use_neg, seed=slot_seed + 31, steps=steps, cfg=cfg, lora_str=use_lora, comfy_dir=comfy_dir,
-                        ref_fn=expr_face_ref_fn, ip_weight=min(max(ip_weight, 0.42), 0.50), ip_end=0.72, ip_weight_type="style transfer",
-                        face_ref_fn=use_face_ref, face_ip_weight=use_face_ip, face_ip_end=0.62, face_weight_type=use_face_wt,
-                        init_fn=init_fn, mask_fn=mask_fn, canny_fn=canny_fn,
-                        canny_strength=use_canny_str, canny_end=use_canny_end, denoise=denoise,
-                        prefix=f"BloomBlowAutoTmp/{sid}_r", is_cancelled=is_cancelled,
-                    )
-                    if src2:
-                        with Image.open(src2) as im_e2:
-                            cleaned2 = _cutout_illust_chroma(
-                                im_e2, expr_bg_key, comfy_dir=comfy_dir, is_expr=True,
-                                anchor_alpha=None, expr_model=expr_model,
-                            )
-                        d1 = _head_facing_delta(np.asarray(cleaned2.convert("RGB")), np.asarray(cleaned2.getchannel("A")) > 128)
-                        # Prefer gentle front-to-slight-right (~+0.05) instead of favoring extreme right turns.
-                        if abs(d1 - 0.05) < abs(d0 - 0.05):
-                            cleaned_im = cleaned2
-                        elif d0 < 0.0:
-                            cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-                    elif d0 < 0.0:
-                        cleaned_im = cleaned_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             cleaned_im.save(dst, "PNG")
             if sid == "01_neutral":
                 neutral_alpha = np.asarray(cleaned_im.getchannel("A")).astype(np.float32) / 255.0

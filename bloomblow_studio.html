@@ -721,6 +721,7 @@
           <span id="exprStandRefHint" style="color:var(--muted);font-size:11px;margin-left:8px;">(WAI v170: 전체 의상·글러브 색상 유지 + 상반신 구도 태그 적용)</span>
         </div>
         <div class="row" style="gap:6px;">
+          <button id="btnFlipExpr" onclick="flipExprAll()" title="표정 8종·시트를 한 번에 좌우 반전 (재클릭 시 원복)">⇄ 좌우 반전</button>
           <button id="btnAiCleanExpr" onclick="runAiClean('expr_all')" title="남는 CPU(ONNX)로 표정 배경 할로·닫힌 구멍 정리 후 시트 재조립">✨ 표정 AI 배경 정리 (CPU)</button>
           <button id="btnAiRevertExpr" onclick="runAiRevert('expr_all')" style="display:none;" title="표정 AI 정리 직전 원본으로 복구">↩ 표정 AI 원복 (<span id="exprBackupCount">0</span>)</button>
           <button id="btnClearExpr" onclick="clearProjectStage('expr_all')" style="color:#fca5a5;border-color:#7f1d1d;" title="생성된 표정 8종·시트·AI 백업 모두 삭제 (파이팅 포즈 유지)">🗑 표정 전체 제거</button>
@@ -750,7 +751,7 @@
         </div>
         <div class="field">
           <label>공통 구도 · 시선 태그 (01_neutral 앵커 기준)</label>
-          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, facing slightly right, looking ahead, both eyes visible" oninput="updatePromptPreviews(); scheduleSaveProjectState();" />
+          <input id="exprPosePre" value="solo, center composition, (upper body:1.10), bust shot, portrait, looking ahead, both eyes visible" oninput="updatePromptPreviews(); scheduleSaveProjectState();" />
         </div>
         <div id="exprPromptInputs" class="expr-prompt-list"></div>
         <details style="background:#0f1219;border:1px solid var(--border);border-radius:6px;padding:6px 8px;" ontoggle="if(this.open) updatePromptPreviews()">
@@ -2270,7 +2271,7 @@ function visibleMotionImgPath(f) {
   return f.preview_path || (f.exists ? f.out_path : '');
 }
 
-const DEFAULT_EXPR_POSE = 'solo, center composition, (upper body:1.10), bust shot, portrait, facing slightly right, looking ahead, both eyes visible';
+const DEFAULT_EXPR_POSE = 'solo, center composition, (upper body:1.10), bust shot, portrait, looking ahead, both eyes visible';
 const DEFAULT_EXPR_SLOTS = [
   { slot: '01_neutral', label: '01 미소(평상)', prompt: 'gentle confident slight smile, calm gaze, closed mouth' },
   { slot: '02_talk', label: '02 말하기(필살)', prompt: '(open mouth, shouting:1.18), spirited confident expression, slightly furrowed determined brows, sharp focused eyes' },
@@ -3304,11 +3305,12 @@ function buildDerivedPromptText(slot, tagOverride='') {
       neg: dedupePromptTags(neg, `${eyeNeg}cropped, out of frame`, pNeg, rEval.neg),
     };
   }
-  const exprCustom = joinCustomParts(parts, true);
+  const exprParts = { ...parts, bottom: '', boots: '' };
+  const exprCustom = joinCustomParts(exprParts, true);
   const exprTag = tagOverride || getExprSlotPrompt(slot) || tag;
   const exprPose = (document.getElementById('exprPosePre')?.value.trim() || DEFAULT_EXPR_POSE);
-  const rEval = evalPresetRules(parts);
-  const facingNeg = '(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, facing left, looking left, cropped chest, edge of frame';
+  const rEval = evalPresetRules(exprParts);
+  const facingNeg = '(profile:1.40), (side profile:1.40), (side view:1.40), from side, facing sideways, turned away, cropped chest, edge of frame';
   let useNeg = dedupePromptTags(facingNeg, neg, 'drop shadow, background shadow, multiple views, multiple panels, split screen, comic, grid, collage, anger vein, chibi', rEval.neg);
   if (slot === '07_hit' || slot === '08_joy') useNeg = dedupePromptTags(useNeg, '(open eyes:1.30), wide-eyed, pupils, iris');
   return {
@@ -4419,6 +4421,16 @@ async function runAiRevert(scope) {
       if (found && found.path) document.getElementById('derModalImg').src = imgUrl(found.path, Date.now());
     }
     document.getElementById('jobTitle').textContent = `${pl.isExpr ? '표정 ' : ''}AI 정리 이전 원본 ${res.count}개 복구 완료`;
+  } catch (e) { alert(e.message); }
+}
+
+async function flipExprAll() {
+  try {
+    const res = await api('/api/derived/flip_expr', 'POST', {
+      project_dir: document.getElementById('projectDir').value.trim(),
+    });
+    await loadProject();
+    document.getElementById('jobTitle').textContent = `표정 ${res.count || 0}종 좌우 반전 완료`;
   } catch (e) { alert(e.message); }
 }
 

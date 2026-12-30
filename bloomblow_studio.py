@@ -1338,6 +1338,29 @@ def _write_project_state(base_dir: str, state_data: dict):
         json.dump(state_data, f, ensure_ascii=False, indent=2)
 
 
+def _flip_expr_pngs(body: dict) -> dict:
+    from PIL import Image
+    pdir = (body.get("project_dir") or DEFAULT_PROJECT_DIR).strip()
+    assert pdir and _is_safe_path(pdir), "허용되지 않은 프로젝트 경로"
+    base_dir, _ = _resolve_motions_dir(pdir)
+    with _LOCK:
+        if _JOB["running"]:
+            raise RuntimeError("작업 진행 중에는 반전할 수 없습니다.")
+    expr_dir = gi.project_illust_dirs(base_dir)["expressions"]
+    flipped = 0
+    for s in gi.DERIVED_SLOTS:
+        if s[2] != "expr":
+            continue
+        p = os.path.join(expr_dir, f"{s[0]}.png")
+        if os.path.isfile(p):
+            with Image.open(p) as im:
+                im.transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(p, "PNG")
+            flipped += 1
+    assert flipped > 0, "반전할 표정 이미지가 없습니다."
+    gi.assemble_expressions_sheet(expr_dir)
+    return {"ok": True, "count": flipped}
+
+
 def _save_edited_png(img_path: str, png_bytes: bytes, project_dir: str, kind: str) -> dict:
     assert img_path and _is_safe_path(img_path), "허용되지 않은 이미지 경로"
     assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n"), "올바른 PNG 데이터가 아닙니다."
@@ -1782,6 +1805,15 @@ class StudioHandler(BaseHTTPRequestHandler):
             try:
                 cnt = _ai_revert_frames(body)
                 self._send_json({"ok": True, "count": cnt})
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, 400)
+            return
+
+        if parsed.path == "/api/derived/flip_expr":
+            try:
+                self._send_json(_flip_expr_pngs(body))
+            except RuntimeError as exc:
+                self._send_json({"error": str(exc)}, 409)
             except Exception as exc:
                 self._send_json({"error": str(exc)}, 400)
             return
