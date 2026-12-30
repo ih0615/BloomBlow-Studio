@@ -1409,7 +1409,7 @@ def run_derived(
             max(0, bx0 - 24),
             max(0, by0 - 20),
             min(white_r.width, bx1 + 24),
-            min(white_r.height, by0 + int((by1 - by0) * 0.38)),
+            min(white_r.height, by0 + int((by1 - by0) * 0.55)),
         )
         bust_img = white_r.crop(bust_box)
         bust_cut = cut_r.crop(bust_box)
@@ -1663,7 +1663,7 @@ def run_derived(
                 init_fn, mask_fn, canny_fn, use_ref, use_wt, use_end = neutral_init_fn, neutral_mask_fn, neutral_canny_fn, neutral_init_fn, "linear", 0.58
             else:
                 use_lora = lora_str
-                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, ip_weight, "linear", 0.60
+                use_ref, use_ip, use_wt, use_end = expr_face_ref_fn, ip_weight, "ease out", 0.78
 
         # Decouple derived slots from standing's exact noise layout while keeping custom user seeds and stable all/expr_all offsets.
         if ref_seed is not None and seed_base == int(ref_seed):
