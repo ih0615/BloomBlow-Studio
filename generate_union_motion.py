@@ -764,7 +764,7 @@ def run_union_motion_job(
 
         # Use ease out (prompt-friendly identity lock) so dual refs hold body/hair/face without blocking OpenPose.
         wt_type = "ease out"
-        ip_w = float(args.ip_weight if args.ip_weight is not None else 0.55)
+        ip_w = float(args.ip_weight if args.ip_weight is not None else 0.85)
         ip_end = 0.80
         use_lora = float(args.lora_strength if args.lora_strength is not None else 0.40)
         pose_override_p = (

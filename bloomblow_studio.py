@@ -1013,7 +1013,7 @@ def _run_motion_job(params: dict):
             win_pose=str(params.get("win_pose") or "default").strip(),
             lose_pose=str(params.get("lose_pose") or "default").strip(),
             ref_image=params.get("ref_image", "").strip(),
-            ip_weight=float(params.get("ip_weight", 0.55)),
+            ip_weight=float(params.get("ip_weight", 0.85)),
             lora=raw_lora_name,
             lora_strength=eff_lora_str,
             canny_strength=float(params.get("canny_strength", 0.55)),
