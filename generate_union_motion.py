@@ -734,7 +734,7 @@ def run_union_motion_job(
             outfit_pos,
             hair_pos,
             extra_other,
-            "cel shading, defined shading, rich shading, simple background, solid background",
+            "shiny skin, defined shading, rich shading, simple background, solid background",
             bg_pos,
         )
         base_neg_raw = getattr(args, "motion_base_negative", None)
@@ -758,7 +758,7 @@ def run_union_motion_job(
                 outfit_neg,
                 bg_neg,
                 expr_anti_gag,
-                "glow, aura, dramatic lighting",
+                "glow, aura",
                 "bad quality, worst quality, sketch, censor, bald, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes",
             )
 
@@ -831,8 +831,8 @@ def run_union_motion_job(
             }}
             cond_pos, cond_neg = ["13b", 0], ["13b", 1]
         model_out = ["2", 0]
-        # Use IPAdapterTiled with idle-1 single anchor on upright frames (no dual-ref token bloat)
-        # and fighting_pose single ref on idle-1 itself and floor frames (no upright-hair pull).
+        # Use IPAdapterAdvanced with idle-1 single anchor on upright frames (faster & cleaner than 9-tile Tiled)
+        # and fighting_pose/standing single ref on idle-1 itself and floor frames (no upright-hair pull).
         use_idle_anchor = bool(idle_anchor_fn and fr != "idle-1" and mot not in floor_motions)
         if (full_ref_fn or use_idle_anchor) and ip_w > 0:
             wf["20"] = {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": ip_file}}
@@ -843,10 +843,10 @@ def run_union_motion_job(
             else:
                 wf["22"] = {"class_type": "LoadImage", "inputs": {"image": full_ref_fn}}
                 ip_img = ["22", 0]
-            wf["23"] = {"class_type": "IPAdapterTiled", "inputs": {
+            wf["23"] = {"class_type": "IPAdapterAdvanced", "inputs": {
                 "model": ["2", 0], "ipadapter": ["20", 0], "image": ip_img, "clip_vision": ["21", 0],
                 "weight": ip_w, "weight_type": wt_type, "combine_embeds": "concat",
-                "start_at": 0.0, "end_at": ip_end, "sharpening": 0.0, "embeds_scaling": "K+V",
+                "start_at": 0.0, "end_at": ip_end, "embeds_scaling": "K+V",
             }}
             model_out = ["23", 0]
 
@@ -860,7 +860,7 @@ def run_union_motion_job(
         }}
 
         if log:
-            ref_tag = "idle-tiled" if use_idle_anchor else ("full-tiled" if full_ref_fn else "none")
+            ref_tag = "idle" if use_idle_anchor else ("full" if full_ref_fn else "none")
             cn_tag = "pose+depth" if use_depth else "pose"
             log(f"[{idx}/{len(frames)}] Union ({cn_tag}) 실행 중: {fr} (bg={bg_key}, wt={wt_type}, ip={ref_tag}@{ip_w:.2f}, lora={use_lora:.2f}, seed={args.seed})")
             log(f"  POS: {pos}")

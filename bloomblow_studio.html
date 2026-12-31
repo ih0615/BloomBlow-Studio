@@ -1006,7 +1006,7 @@
           <div class="part-acc-body">
             <div>
               <div class="part-io-lbl neg">Negative</div>
-              <input id="motBaseNeg" value="bad quality, worst quality, sketch, censor, glow, aura, halo, dramatic lighting, bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes" placeholder="예: bad quality, extra arms, watermark" oninput="updatePromptPreviews(); scheduleSaveProjectState();" />
+              <input id="motBaseNeg" value="bad quality, worst quality, sketch, censor, glow, aura, bald, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes" placeholder="예: bad quality, extra arms, watermark" oninput="updatePromptPreviews(); scheduleSaveProjectState();" />
             </div>
           </div>
         </details>
@@ -2586,7 +2586,7 @@ function _updateOneSummary(sumId, cntId, negCntId, posVal, negVal) {
   }
 }
 
-const DEFAULT_MOT_BASE_NEG = 'bad quality, worst quality, sketch, censor, glow, aura, halo, dramatic lighting, bald, shaved head, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes';
+const DEFAULT_MOT_BASE_NEG = 'bad quality, worst quality, sketch, censor, glow, aura, bald, bad anatomy, extra arms, extra legs, multiple girls, text, watermark, floating clothes';
 
 function updateMotionSummaries() {
   _updateOneSummary(
